@@ -45,10 +45,8 @@ export const COMMANDS = [
     "Use --here to accept a different workspace. The current model and endpoint\n" +
     "stay unchanged. Check uncertain tool outcomes before continuing. Orion\n" +
     "restores the tool mode for this session.\n" +
-    "Automatic atomic recovery is on by default at tool/turn boundaries. Every\n" +
-    "conversation is kept until you delete it, within History's budget (the\n" +
-    "oldest conversations not pinned go first; /save pins one).\n" +
-    `Set RECOVERY_ENABLED=0 in ${DATA_DIR_LABEL}/config to disable future checkpoints.` },
+    "Orion saves progress automatically at each tool step and turn. Older\n" +
+    "conversations expire when storage fills up. Use /save to pin one." },
   { name: "/settings", description: "Configure Orion", help:
     "Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md." },
   { name: "/config", description: `Show or change a setting in ${DATA_DIR_LABEL}/config`, usage: "[all|<KEY> [value|default]]", help:

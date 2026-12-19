@@ -47,8 +47,6 @@ export function installCommandHandlers(ctx) {
         // budget never removes it, and its later records are kept too.
         ctx.conversationKept = true;
         const saved = saveSession({ ...ctx.sessionState(), kept: true });
-        // With recovery off, this save is the session a host reopens or
-        // deletes the conversation by (reopenSessionId).
         ctx.noteConversationSaved(saved.id);
         ui.activity(`Conversation saved to ${saved.file}`);
         return display("Sessions", `Conversation saved as ${saved.id}.`);
@@ -81,10 +79,7 @@ export function installCommandHandlers(ctx) {
       const restored = saved.summary
         ? [{ role: "user", content: `${SUMMARY_PREFIX}\n${saved.summary}` }, ...saved.messages] : saved.messages;
       const nextRecoveryId = `recovery-${makeSessionId()}`;
-      const checkpointed = readTunables().tunables.recoveryEnabled;
-      if (checkpointed) {
-        (dependencies.saveRecovery ?? saveRecovery)(ctx.savedSessionState(saved, restored), nextRecoveryId, recoveryOwner);
-      }
+      (dependencies.saveRecovery ?? saveRecovery)(ctx.savedSessionState(saved, restored), nextRecoveryId, recoveryOwner);
       ctx.releaseCheckpoint();
       ctx.cancelSideQuestion();
       ctx.generation++;
@@ -105,7 +100,7 @@ export function installCommandHandlers(ctx) {
       ctx.toolMode = saved.toolMode;
       // The conversation is, so far, what that session holds. A scheduled
       // run's session does not count: those are pruned per job.
-      ctx.noteConversationSaved(saved.scheduled ? null : saved.id, { checkpointed });
+      ctx.noteConversationSaved(saved.scheduled ? null : saved.id, { checkpointed: true });
       ctx.resumeNotice = "History was resumed, not executed. Saved host requests/results are historical; never replay them automatically. Unconfirmed/interrupted operations may already have had side effects. Inspect current state before retrying." +
         (mismatch ? ` Saved workspace was ${saved.workspace || "unknown"}; user explicitly chose current workspace ${process.cwd()}. Old paths/results may not apply.` : "");
       ui.reset();

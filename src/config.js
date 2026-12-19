@@ -340,7 +340,6 @@ export function readTunables(config = readSavedConfig()) {
     reasoningEffort: values.REASONING_EFFORT,
     confirmTools: values.CONFIRM_TOOLS,
     confirmToolsSkip: values.CONFIRM_TOOLS_SKIP,
-    recoveryEnabled: values.RECOVERY_ENABLED,
     // Off by default: marking the static preamble as cacheable only helps
     // against a provider/gateway that understands Anthropic-style
     // cache_control blocks, and could confuse one that does not, so it is

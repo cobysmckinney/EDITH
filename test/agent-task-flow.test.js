@@ -332,16 +332,16 @@ test("quitting retries a failed checkpoint once and reuses a current one", async
   agent.persistConversation({ unsavedOnly: true });
   assert.equal(writes, previous);
   fail = true;
-  agent.setApprovalMode("plan");
-  assert.notEqual(loadSession(agent.recoveryId).approvalMode, "plan");
+  agent.updateConversation({ title: "Edited title" });
+  assert.notEqual(loadSession(agent.recoveryId).title, "Edited title");
   fail = false;
   const saved = agent.persistConversation({ unsavedOnly: true });
-  assert.equal(loadSession(saved).approvalMode, "plan");
+  assert.equal(loadSession(saved).title, "Edited title");
   assert.equal(agent.persistConversation({ unsavedOnly: true }), saved);
   assert.equal(writes, previous + 2);
 });
 
-test("quitting after turning recovery off and back on saves the intervening turn", async () => {
+test("legacy recovery settings cannot suppress a checkpoint", async () => {
   config("RECOVERY_ENABLED=1\n");
   const { agent } = await agentWith(async () => final());
   await agent.submit("First turn");
@@ -349,14 +349,15 @@ test("quitting after turning recovery off and back on saves the intervening turn
   const first = loadSession(id);
   config();
   await agent.submit("Second turn");
-  assert.deepEqual(loadSession(id).messages, first.messages);
+  assert.notDeepEqual(loadSession(id).messages, first.messages);
+  assert.deepEqual(loadSession(id).messages, agent.conversation);
   config("RECOVERY_ENABLED=1\n");
   assert.equal(agent.persistConversation({ unsavedOnly: true }), id);
   assert.deepEqual(loadSession(id).messages, agent.conversation);
 });
 
 for (const recovery of [false, true]) {
-  test(`quitting saves an idle folder change with recovery ${recovery ? "on" : "off"}`, async () => {
+  test(`quitting saves an idle folder change with legacy RECOVERY_ENABLED=${Number(recovery)}`, async () => {
     if (recovery) config("RECOVERY_ENABLED=1\n");
     const { agent } = await agentWith(async () => final());
     await agent.submit("Work in this chat");

@@ -132,10 +132,6 @@ export const SETTINGS = Object.freeze([
     label: "Tools that never ask", description: "Comma-separated tool names exempted from CONFIRM_TOOLS, e.g. edit_file,make_directory.",
     group: "Tools and approvals",
     docs: "Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory. No effect with CONFIRM_TOOLS=0. Invalid names are ignored with a warning." },
-  { key: "RECOVERY_ENABLED", type: "boolean", default: true, field: "recoveryEnabled", scope: "request",
-    label: "Automatic recovery", description: "1: private recovery checkpoints are written at tool and turn boundaries; 0: none are.", safeForDiagnostics: true,
-    group: "Requests and context", changedIn: "Settings, Bots and tasks",
-    docs: "1 writes private automatic recovery checkpoints. Set 0 before sensitive work to stop future automatic writes; existing records stay until you delete them, and /save still works." },
   { key: "AGENTS_ENABLED", type: "boolean", default: true, aliases: ["NOTES_ENABLED"], field: "agentsEnabled", scope: "request",
     label: "Share AGENTS.md", description: "1: the AGENTS.md files of the working folder are sent with requests; 0: they are not.", safeForDiagnostics: true,
     group: "Tools and approvals", changedIn: "Settings, Bots and tasks; /agents on|off",
@@ -434,7 +430,7 @@ export function nearestSettingKey(key) {
 
 // Older releases may still read these keys. Leave them in saved config and
 // ignore them without suggesting them for new installations.
-const RETIRED_KEYS = new Set(["KEEP_AWAKE"]);
+const RETIRED_KEYS = new Set(["KEEP_AWAKE", "RECOVERY_ENABLED"]);
 
 // Keys in a config that are no Orion setting: [{ key, suggestion }].
 export function unknownSettingKeys(config = {}) {

@@ -79,7 +79,7 @@ export function installRootFrame(ctx) {
       onToolOutcome(tool, result) {
         if (tool.name === DELEGATE_TOOL_NAME && result?.status !== "complete") current.helpersPartial = true;
       },
-      checkpointTools: (history, tools, resultStart, nextIndex) => ctx.checkpointTools(turn.tunables, history, tools, resultStart, nextIndex, mode),
+      checkpointTools: (history, tools, resultStart, nextIndex) => ctx.checkpointTools(history, tools, resultStart, nextIndex, mode),
       views: { response: () => createResponseView(ui, mode === "bridge"), thinking: () => createThinkingView(ui) },
       requestContext: () => ctx.rootRequestContext(turn),
       compact: (buildMessages, measuredTools) => ctx.compactRootHistory(turn, buildMessages, measuredTools),
@@ -250,7 +250,7 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
     current.pendingUpdate = null;
     ctx.latestTaskUpdate = { taskId: update.taskId, text: update.text, status: 'applied' };
     turn.history.push({ role: 'user', content: update.text, sent_at: new Date().toISOString() });
-    if (!ctx.checkpoint(turn.tunables)) {
+    if (!ctx.checkpoint()) {
       turn.history.pop();
       ctx.latestTaskUpdate = prior;
       current.pendingUpdate = update;

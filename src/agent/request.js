@@ -146,10 +146,9 @@ export function installRequests(ctx) {
     ui.activity(`Request ${current.id}: ${detail}`, cancelled || pausedUntil ? "info" : "error");
   }
 
-  // The recovery checkpoint when a request ends. Never throws: reading the
-  // config can fail here too, and the operation must still end after it.
+  // A checkpoint failure must never prevent the operation from ending.
   function checkpointAfter(current) {
-    try { ctx.checkpoint(current.tunables ?? readTunables().tunables); }
+    try { ctx.checkpoint(); }
     catch (err) { ui.activity(`Request ${current.id}: recovery checkpoint not saved: ${err.message}`, "warning"); }
   }
 

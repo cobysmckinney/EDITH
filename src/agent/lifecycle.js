@@ -6,7 +6,7 @@ import { makeSessionId, pruneRecoverySessions } from "../sessions.js";
 import { CONFIG_PATH, TOOLS_DIR } from "../constants.js";
 import { botKnowledge } from "../bot-knowledge.js";
 import { workspaceAgentsPath } from "../paths.js";
-import { loadConfig, readSavedConfig, normalizeToolMode, readTunables } from "../config.js";
+import { loadConfig, readSavedConfig, normalizeToolMode } from "../config.js";
 import { interactiveSetup } from "./setup.js";
 import { disposeFeatureStates, resetFeatureStates, settleFeatureStates } from "../features/index.js";
 
@@ -77,7 +77,7 @@ export function installLifecycle(ctx) {
     if (ctx.operation) {
       if (ctx.operation.controller.signal.aborted) return;
       ctx.operation.cancelSource = source;
-      if (cancelUnreadFollowUp()) ctx.checkpoint(ctx.operation.tunables ?? readTunables().tunables);
+      if (cancelUnreadFollowUp()) ctx.checkpoint();
       ctx.operation.controller.abort(new DOMException(`Cancelled via ${source}.`, "AbortError"));
       ui.cancelModal();
       ui.setState("Stopping", true);
@@ -85,7 +85,7 @@ export function installLifecycle(ctx) {
     } else if (ctx.cancelPendingResume() || (ctx.openTask?.outcome === "Paused" && ctx.latestTaskUpdate?.status === "received")) {
       // Another command may already have stopped the timer. /stop still
       // returns an unread follow-up belonging to the paused task.
-      if (cancelUnreadFollowUp()) ctx.checkpoint(readTunables().tunables);
+      if (cancelUnreadFollowUp()) ctx.checkpoint();
       ui.message("SYSTEM", "The paused task will not continue automatically. Send a message when you want to go on.");
     } else if (quitWhenIdle) {
       quit();
@@ -108,7 +108,7 @@ export function installLifecycle(ctx) {
     ui.activity(`Workspace\n${process.cwd()}`, "detail");
     ui.activity(`Configuration\n${CONFIG_PATH}`, "detail");
     try { pruneRecoverySessions(); } catch (err) { ui.activity(`Recovery cleanup failed: ${err.message}`, "warning"); }
-    ui.activity(`Sessions: /save, /sessions, /resume. Automatic recovery ${readTunables().tunables.recoveryEnabled ? "enabled" : "disabled"} (RECOVERY_ENABLED).`, "detail");
+    ui.activity("Sessions: /save, /sessions, /resume. Orion saves progress automatically.", "detail");
     ui.activity(`Skills\n${botKnowledge().skills} (${ctx.userSkills.length} active)`, "detail");
     ui.activity(`Tools\n${TOOLS_DIR} (${ctx.userTools.filter(t => !t.error).length} active)`, "detail");
     ui.activity(`AGENTS.md\n${workspaceAgentsPath()}`, "detail");

@@ -646,17 +646,17 @@ test("checkpoint failure fails closed for mutation but permits read-only and pur
   await agent.submit("chat fixture"); assert.equal(agent.conversation.at(-1).content, "pure chat"); agent.quit();
 });
 
-test("recovery opt-out skips automatic writes while explicit save/list/delete remain available", async () => {
+test("a legacy opt-out cannot bypass required pre-dispatch checkpoints", async () => {
   config("RECOVERY_ENABLED=0\n"); let executions = 0; let requests = 0;
   const { agent, ui } = await agentWith(async () => ++requests === 1 ? finishReply(callMessage("a"), "tool_calls") : final(), [tool(() => { executions++; return { ok: true }; })],
-    { saveRecovery: () => { throw new Error("must not be called"); } });
+    { saveRecovery: () => { throw new Error("fixture disk full"); } });
   await agent.submit("sensitive fixture");
-  assert.equal(executions, 1); assert.deepEqual(sessions.listSessions(), []);
+  assert.match(JSON.parse(agent.conversation.find(message => message.role === "tool").content).error, /Fix session storage before retrying/);
+  assert.equal(executions, 0); assert.deepEqual(sessions.listSessions(), []);
   await agent.submit("/save"); const saved = sessions.listSessions()[0]; assert(saved && !saved.recovery);
   await agent.submit("/sessions"); assert(ui.events.some((e) => String(e[2]).includes(saved.id)));
   await agent.submit(`/sessions delete ${saved.id}`); assert.deepEqual(sessions.listSessions(), []);
-  assert.equal(readTunables({ RECOVERY_ENABLED: "invalid" }).tunables.recoveryEnabled, true);
-  assert(readTunables({ RECOVERY_ENABLED: "invalid" }).warnings.some((warning) => warning.includes("RECOVERY_ENABLED")));
+  assert.deepEqual(readTunables({ RECOVERY_ENABLED: "invalid" }).warnings, []);
   agent.quit();
 });
 

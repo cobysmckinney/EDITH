@@ -81,7 +81,7 @@ export function installModes(ctx) {
     ctx.approvalMode = wanted;
     // A task turn saves its mode at the next checkpoint. An idle chat or
     // a maintenance command can close without another recovery write.
-    if (!ctx.operation?.turn && ctx.conversation.length) ctx.checkpoint(readTunables().tunables);
+    if (!ctx.operation?.turn && ctx.conversation.length) ctx.checkpoint();
     publishMeta();
     ui.activity(`Approval mode: ${modeName(wanted)} (${wanted})`);
     return "";

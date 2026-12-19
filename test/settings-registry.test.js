@@ -64,7 +64,7 @@ test("the defaults include eight concurrent tasks", () => {
   assert.deepEqual({ ...tunables, confirmToolsSkip: [...tunables.confirmToolsSkip] }, {
     maxContextChars: 400_000, keepRecentMessages: 8, oldResultChars: 3_000, requestRetries: 3, requestTimeoutMs: 300_000,
     requestDeadlineMs: 1_800_000, temperature: null, topP: null, maxTokens: null, reasoningEffort: null, confirmTools: false,
-    confirmToolsSkip: [], recoveryEnabled: true, promptCaching: false, streamUsage: false, contextTokens: null, compaction: "model",
+    confirmToolsSkip: [], promptCaching: false, streamUsage: false, contextTokens: null, compaction: "model",
     prices: { input: null, cachedInput: null, output: null }, schedulerEnabled: true, notifyChats: true,
     maxContextCharsExplicit: false, streamUsageAuto: true,
   });
@@ -231,7 +231,7 @@ test("debug packs keep the same settings as before, from the registry", () => {
   const keys = Object.keys(safeConfig(text)).filter((key) => /^[A-Z]/.test(key)).sort();
   assert.deepEqual(keys, ["AGENTS_ENABLED", "COMPACTION", "CONFIRM_TOOLS", "CONTEXT_TOKENS", "KEEP_RECENT_MESSAGES",
     "MAX_CONTEXT_CHARS", "MAX_TOKENS", "MAX_TOOL_ROUNDS", "MAX_WORKING_CHATS", "NOTIFY_CHATS", "OLD_RESULT_CHARS", "ON_CLOSE",
-    "PROMPT_CACHING", "REASONING_EFFORT", "RECOVERY_ENABLED", "REQUEST_RETRIES", "REQUEST_TIMEOUT_MS", "SCHEDULER_ENABLED",
+    "PROMPT_CACHING", "REASONING_EFFORT", "REQUEST_RETRIES", "REQUEST_TIMEOUT_MS", "SCHEDULER_ENABLED",
     "SEARCH_PROVIDER", "SHELL_IDLE_MINUTES", "STREAM_USAGE", "TEMPERATURE", "TOOL_MODE", "TOP_P"]);
 });
 

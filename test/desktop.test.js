@@ -26,8 +26,7 @@ test('desktop settings expose key presence only and reject invalid writes', () =
   assert.equal(snapshot.keyConfigured, true);
   assert.equal(snapshot.toolMode, 'bridge', 'the default matches the runtime default');
   assert.equal(JSON.stringify(snapshot).includes('private-key'), false);
-  assert.deepEqual(desktopSettingsChanges({ confirmTools: true, recoveryEnabled: false }),
-    { CONFIRM_TOOLS: '1', RECOVERY_ENABLED: '0' });
+  assert.throws(() => desktopSettingsChanges({ recoveryEnabled: false }), /Invalid settings request/);
   // Endpoint, key and tool mode are provider fields; general settings refuse them.
   for (const key of ['apiUrl', 'apiKey', 'toolMode']) assert.throws(() => desktopSettingsChanges({ [key]: 'x' }), /Invalid settings request/);
   assert.throws(() => desktopSettingsChanges({ searchKey: 'a\nINJECTED=1' }), /single-line/);

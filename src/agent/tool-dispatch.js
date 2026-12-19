@@ -536,7 +536,7 @@ export function installToolDispatch(ctx) {
             not_executed: true, blocked_by_running: true };
         }
         if (!persisted && !readOnly(turn, tool)) {
-          return { error: "Not executed: pre-dispatch recovery checkpoint failed. Fix session storage or explicitly set RECOVERY_ENABLED=0 before retrying.", not_executed: true };
+          return { error: "Not executed: pre-dispatch recovery checkpoint failed. Fix session storage before retrying.", not_executed: true };
         }
         // A call in flight is work for the request's deadline; a delegation
         // is not: its subagent's own rounds and calls are.

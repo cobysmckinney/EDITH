@@ -16,7 +16,7 @@ export default [
   chats('close', 'chats:close', {
     params: [chat()],
     returns: '`{ closed, sessionId, activeChatId }`',
-    notes: 'Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one.',
+    notes: 'Cancels work (bounded, 5 s), saves a recovery checkpoint, quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one.',
   }),
   chats('rename', 'chats:rename', {
     params: [chat(), arg('title')],

@@ -6,7 +6,6 @@ import { allTopics, findTopic, MAX_HELP_QUERY_CHARS } from "../help-topics.js";
 import { DOCS_DIR, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
 import { botKnowledge } from "../bot-knowledge.js";
 import { findProfile, profileLine } from "../subagents/profiles.js";
-import { readTunables } from "../config.js";
 import { readBuiltInSkills } from "../extensions.js";
 import { createTaskEvidence, openActions, uncheckedActions, describeAction } from "../task-evidence.js";
 import { checkAttachmentFiles, describeAttachments, MAX_ATTACHMENTS } from "../attachments.js";
@@ -54,7 +53,7 @@ export function installCommands(ctx) {
     ctx.operation.steeringRevision = (previousRevision ?? 0) + 1;
     ctx.operation.pendingUpdate = { taskId, text: message, status: 'received' };
     ctx.latestTaskUpdate = { taskId, text: message, status: 'received' };
-    if (!ctx.checkpoint(ctx.operation.tunables ?? readTunables().tunables)) {
+    if (!ctx.checkpoint()) {
       ctx.operation.pendingUpdate = previousPending;
       ctx.operation.steeringRevision = previousRevision;
       ctx.latestTaskUpdate = previousUpdate;
@@ -94,7 +93,7 @@ export function installCommands(ctx) {
     if (ctx.operation) return display("Busy", "Stop the current request before starting a new task.");
     ctx.cancelUnreadFollowUp();
     const closed = ctx.closeOpenTask();
-    ctx.checkpoint(readTunables().tunables);
+    ctx.checkpoint();
     return display("Task", closed ? "Your next message starts a new task." : "No unfinished task: your next message starts a new task anyway.");
   }
 
@@ -150,7 +149,7 @@ export function installCommands(ctx) {
     if (!actions) return display("Scope", "Name an open action of the active task by its number in /task, or all. Nothing changed.");
     const previous = ctx.activeTaskEvidence.snapshot();
     for (const action of actions) ctx.activeTaskEvidence.exclude(action.id);
-    if (!ctx.checkpoint(readTunables().tunables)) {
+    if (!ctx.checkpoint()) {
       ctx.activeTaskEvidence = createTaskEvidence(previous.taskId, previous);
       return display("Scope", "Scope change was not saved; the actions remain open.");
     }

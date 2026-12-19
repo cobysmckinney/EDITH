@@ -194,12 +194,12 @@ export function installSubagents(ctx) {
   // The child's checkpoint (see checkpointTools below): the conversation's
   // record is saved when the child has begun an action since the last save,
   // and once more at the next boundary for that action's outcome.
-  function childCheckpoint(child, parent) {
+  function childCheckpoint(child) {
     const begun = child.ownActions.size;
     if (begun > (child.savedActions ?? 0)) { child.savedActions = begun; child.owedSaves = 2; }
     if (!child.owedSaves) return Promise.resolve(true);
     child.owedSaves--;
-    return ctx.checkpointAsync(parent.tunables);
+    return ctx.checkpointAsync();
   }
 
   // The child's own request inputs. Guidance (AGENTS.md) goes with it where
@@ -341,7 +341,7 @@ export function installSubagents(ctx) {
       // changes, exactly as it would Orion's. Only a batch that began an
       // action changes what the record holds: it is saved before the batch
       // and once after (its outcome); read-only rounds save nothing (#531).
-      checkpointTools: () => childCheckpoint(child, parent),
+      checkpointTools: () => childCheckpoint(child),
       ...(model?.selection ? { apiOverrides: { selection: model.selection }, modelName: model.modelName } : {}),
     };
     child.affinity = child;

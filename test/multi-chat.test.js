@@ -909,7 +909,7 @@ test("Delete closes the chat without saving it and deletes every record of its c
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("with recovery off, Delete also deletes the conversation's /save from History (#908)", async () => {
+test("Delete removes the checkpoint and the conversation's /save (#908)", async () => {
   config("RECOVERY_ENABLED=0\n");
   const { listSessions, groupSessionsByConversation } = await import("../src/sessions.js");
   // History as the desktop lists it: grouped, without the conversation id.
@@ -919,7 +919,7 @@ test("with recovery off, Delete also deletes the conversation's /save from Histo
   await manager.command(first, "/save");
   const { conversationId } = manager.get(first).agent;
   const records = () => listSessions().filter((item) => item.conversationId === conversationId).map((item) => item.id);
-  assert.equal(records().length, 1, "the /save is in History");
+  assert.equal(records().length, 2, "both the checkpoint and the /save are there");
   assert.equal((await manager.deleteChat(first)).deleted, true);
   assert.deepEqual(records(), [], "nothing of the conversation is left in History");
   await manager.quitAll({ timeoutMs: 2000 });
@@ -953,14 +953,14 @@ test("the open-chat list switches from a save to recovery only once the running 
   } finally { reply.resolve(); await manager.quitAll({ timeoutMs: 2000 }); }
 });
 
-test("a conversation held while recovery was off is kept when recovery is turned on before quitting (#908)", async () => {
+test("a legacy recovery opt-out cannot leave a reopened chat without its session (#908)", async () => {
   config("RECOVERY_ENABLED=0\n");
   let saved = null;
   const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
   const { manager, first } = await managerWith(async () => final("noted"), { store });
   await manager.submit(first, "a long unsaved conversation").done;
   const { recoveryId } = manager.get(first).agent;
-  assert.equal(existsSync(join(SESSION_DIR, `${recoveryId}.json`)), false, "nothing written while recovery was off");
+  assert.equal(existsSync(join(SESSION_DIR, `${recoveryId}.json`)), true, "the checkpoint exists before quitting");
   config("RECOVERY_ENABLED=1\n");
   await manager.quitAll({ timeoutMs: 2000 });
   const listed = saved.chats.find((chat) => chat.id === first).sessionId;
