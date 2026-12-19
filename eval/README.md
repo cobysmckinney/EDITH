@@ -24,8 +24,9 @@ The quick check on the reference provider, compared with its baseline:
 npm run eval -- --provider <claude provider id> --compare eval/baselines/claude.json
 ```
 
-`<claude provider id>` is the id of the Claude Code provider in
-`~/.edith/providers.json` (leave `--provider` out when it is the active one).
+For `<claude provider id>`, use the Claude Code provider’s ID from
+`providers.json` in [Orion’s data folder](../docs/files.md). Omit `--provider`
+when it’s the active provider.
 The exit code is 1 when a run could not finish (a timeout, a crash); a failed
 check is a finding, not an error, except in a dry run, where every scripted
 task must pass.
