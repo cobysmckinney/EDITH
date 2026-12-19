@@ -30,10 +30,6 @@ export default [
     params: [arg('id', v.string({ pattern: 'BOT_ID' }))],
     invalid: 'Invalid bot.',
   }),
-  // "Run scheduled tasks and bots when Orion is closed": status, and on/off.
+  // Sign-in is automatic. The renderer can inspect OS status only.
   method('autostart.status', 'autostart'),
-  method('autostart.set', 'autostart-set', {
-    params: [arg('enabled', v.boolean())],
-    invalid: 'Invalid setting.',
-  }),
 ];

@@ -145,6 +145,10 @@ test("uninstalling a copy for every user removes the detection value once its fo
   const script = adminRemovalScript(["C:\\Program Files\\Wingman\\electron"], 4321, { detectionRoot: "C:\\Program Files\\Wingman\\app" });
   assert.ok(script.includes("$detectionMain = Join-Path 'C:\\Program Files\\Wingman\\app' 'src\\main.js'"), script);
   assert.ok(script.includes(`if (-not (Test-Path -LiteralPath $detectionMain)) { ${detectionRemovalLine()} }`), script);
+  assert.match(script, /\$signInName = 'Orion scheduler'/);
+  assert.ok(script.includes("HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"));
+  assert.ok(script.includes("[regex]::Escape($detectionMain)"));
+  assert.match(script, /Remove-ItemProperty -LiteralPath \$signInKey -Name \$signInName/);
   assert.doesNotMatch(adminRemovalScript(["C:\\Program Files\\Wingman\\electron"], 4321), /HKLM/, "only for a copy for every user");
 });
 
@@ -166,7 +170,7 @@ function programFilesCopy() {
 test("uninstall lists the detection value for a copy under Program Files, and asks Windows for an administrator", async () => {
   const fixture = programFilesCopy();
   const lines = [], asked = [], direct = [];
-  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: [], readLnk: () => new Map(), processes: [],
+  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: [], readLnk: () => new Map(), processes: [], removeSignIn: async () => false,
     platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {}, write: (text) => lines.push(text),
     elevate: async (options) => { asked.push(options); return { approved: true }; }, runAdmin: async (options) => { direct.push(options); return { approved: true }; } });
   assert.equal(code, 0, lines.join("\n"));
@@ -180,7 +184,7 @@ test("uninstall lists the detection value for a copy under Program Files, and as
 test("run as an administrator already (SYSTEM, from a deployment tool), uninstall asks nobody", async () => {
   const fixture = programFilesCopy();
   const lines = [], asked = [], direct = [];
-  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: [], readLnk: () => new Map(), processes: [],
+  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: [], readLnk: () => new Map(), processes: [], removeSignIn: async () => false,
     platform: "win32", canChange: () => true, later: () => {}, remove: () => {}, write: (text) => lines.push(text),
     elevate: async (options) => { asked.push(options); return { approved: true }; }, runAdmin: async (options) => { direct.push(options); return { approved: true }; } });
   assert.equal(code, 0, lines.join("\n"));

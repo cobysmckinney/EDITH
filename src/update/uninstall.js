@@ -28,12 +28,13 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { installRoot, versionsDir } from "./versions.js";
+import { installRoot, isInstalledCopy, versionsDir } from "./versions.js";
 import { removeTreeSync } from "../core/remove-tree.js";
 import { DATA_DIR_LABEL, dataDir, dataDirCandidates, chosenDataVariable } from "../data-dir.js";
 import { processAlive } from "../process-owner.js";
 import { entryKind, removeLink } from "../data-folder-move.js";
 import { elevatedPowerShellHost, knownMachineFolders, POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, windowsSystemTool } from "../windows-system.js";
+import { ENTRY_NAME, MACHINE_RUN_KEY, removeUserSignInEntry } from "../desktop/autostart.js";
 import { commandRunsInstall, terminalCommandPaths, WINDOWS_LAUNCHERS } from "../desktop/app-identity.js";
 import { readEnv } from "../env-names.js";
 import { terminalInput, releaseTerminalInput } from "../console-input.js";
@@ -46,7 +47,7 @@ import { removeTreeNoFollowLines } from "./remove-tree-powershell.js";
 export const UNINSTALL_USAGE = [
   "Usage: node src/main.js uninstall [--data] [--yes]   (or: orion uninstall)",
   "",
-  "Removes this copy of Orion, its shortcuts, terminal commands and desktop runtime.",
+  "Removes this copy of Orion, its shortcuts, sign-in entry, terminal commands and desktop runtime.",
   `  --data   also delete your Orion data folder (${DATA_DIR_LABEL}: bots, history, memory, skills, settings)`,
   "  --yes    do not ask (for scripts)",
   "Node.js, where installed, stays. A git checkout is never removed.",
@@ -193,12 +194,6 @@ export function scannedEdithProcesses(processes, { root, runtimeDirectory, selfP
   return (processes ?? []).filter(({ pid, command }) => !selfPids.has(pid) &&
     (markers.some((marker) => normal(command).includes(marker)) || (runtime && normal(command).includes(runtime))))
     .map(({ pid }) => ({ pid, what: "an Orion process" }));
-}
-
-// An installed copy carries the release's release.json; a git checkout is a
-// developer's tree and is never touched.
-export function isInstalledCopy(root) {
-  return existsSync(join(root, "release.json")) && !existsSync(join(root, ".git"));
 }
 
 // Whether this account may change folder: writes a probe file and removes it.
@@ -359,6 +354,21 @@ function updateTaskRemovalLines({ task, inbox }) {
   return lines;
 }
 
+// Elevated cleanup is restricted to the installer's Run value and its exact
+// launcher in Program Files. Never remove a renamed or unrelated command.
+function machineSignInRemovalLines() {
+  return [
+    "if ($detectionMain -ieq (Join-Path $installParent 'app\\src\\main.js') -and -not (Test-Path -LiteralPath $detectionMain)) {",
+    `  $signInKey = ${powerShellLiteral(MACHINE_RUN_KEY.replace("HKLM", "HKLM:"))}`,
+    `  $signInName = ${powerShellLiteral(ENTRY_NAME)}`,
+    "  $signInCommand = (Get-ItemProperty -LiteralPath $signInKey -Name $signInName -ErrorAction SilentlyContinue).$signInName",
+    "  if ($signInCommand -and $signInCommand -imatch ('^\"[^\"]+\"\\s+\"' + [regex]::Escape($detectionMain) + '\"\\s+desktop\\s+--hidden$')) {",
+    "    Remove-ItemProperty -LiteralPath $signInKey -Name $signInName -Force -ErrorAction SilentlyContinue",
+    "  }",
+    "}",
+  ];
+}
+
 // The PowerShell that removes them as an administrator once this process
 // (pid) has ended. It checks each path again itself, against the folders
 // Windows names, so it removes nothing else whatever it is given. Program
@@ -392,6 +402,7 @@ export function adminRemovalScript(paths, pid, { updateTask = false, updateInbox
     ...(detectionRoot ? [
       `$detectionMain = Join-Path ${powerShellLiteral(detectionRoot)} 'src\\main.js'`,
       "for ($wait = 0; $wait -lt 30 -and (Test-Path -LiteralPath $detectionMain); $wait++) { Start-Sleep -Seconds 1 }",
+      ...machineSignInRemovalLines(),
       `if (-not (Test-Path -LiteralPath $detectionMain)) { ${detectionRemovalLine()} }`,
     ] : []),
     `if ((Test-Path -LiteralPath $installParent) -and -not (Get-ChildItem -LiteralPath $installParent -Force | Where-Object { $_.Name -notlike '.elevated-*' -and $_.Name -notlike '${ADMIN_TEMP_PREFIX}*' })) { Remove-TreeNoFollow $installParent }`,
@@ -579,6 +590,7 @@ export async function runUninstall(args = [], options = {}) {
   const machineFolder = platform === "win32" ? join(knownMachineFolders(options.systemFolders).programFiles, "Wingman") : null;
   const administrator = Boolean(machineFolder) && existsSync(machineFolder) && (options.canChange ?? canChangeFolder)(machineFolder);
   write(describePlan(plan, { platform, administrator }));
+  write("Sign-in entries for this installation are removed with it.");
   const yes = args.includes("--yes") || args.includes("-y");
   if (!yes && !(options.ask ? true : terminalInput().isTTY)) { write("\nNothing was removed. Run it in a terminal to answer, or add --yes."); return 1; }
   const confirmed = yes || await (options.ask ?? askYes)(`\n${withData ? "Remove Orion and delete your data?" : "Remove Orion?"} [y/N] `);
@@ -586,6 +598,11 @@ export async function runUninstall(args = [], options = {}) {
   // Not inside the folder being deleted.
   if (sameText(platform)(join(resolve(process.cwd()), "")).startsWith(sameText(platform)(join(root, "")))) {
     try { process.chdir(home); } catch { /* stays where it is */ }
+  }
+  let signInFailed = false;
+  if (!runsAsAdministrator) {
+    try { await (options.removeSignIn ?? removeUserSignInEntry)({ root, home, env, platform }); }
+    catch (error) { signInFailed = true; write(`Could not remove the sign-in entry (${error.message}).`); }
   }
   const outcome = removePlanned(plan, { env, platform, remove: options.remove, unlink: options.unlink, later: options.later, walk: !runsAsAdministrator });
   for (const { path, error } of outcome.failed) write(`Could not remove ${path} (${error}).`);
@@ -615,7 +632,7 @@ export async function runUninstall(args = [], options = {}) {
     }
   }
   const leftForAdmin = left.some((item) => item.installFolder);
-  if (outcome.failed.length || leftForAdmin) {
+  if (signInFailed || outcome.failed.length || leftForAdmin) {
     write(`Orion was partly removed; ${leftForAdmin ? "its install folder needs an administrator (see above)" : "the lines above say what is left"}.`);
     return 1;
   }

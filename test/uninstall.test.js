@@ -47,13 +47,25 @@ function installed({ checkout = false } = {}) {
 const run = (fixture, args, extra = {}) => {
   const lines = [];
   return runUninstall(args, { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: fixture.folders, readLnk: () => new Map(),
-    processes: [], write: (text) => lines.push(text),
+    processes: [], removeSignIn: async () => false, write: (text) => lines.push(text),
     // Not run as an administrator, unless a test says so (CI's Windows runner is one).
     elevated: false,
     // A test never asks Windows for an administrator.
     elevate: async () => { throw new Error("a test asked for an administrator"); }, runAdmin: async () => { throw new Error("a test ran administrator steps"); },
     ...extra }).then((code) => ({ code, output: lines.join("\n") }));
 };
+
+test("a matching sign-in entry is removed only after uninstall is confirmed", async () => {
+  const fixture = installed();
+  const calls = [];
+  const removeSignIn = async ({ root }) => { calls.push(root); return true; };
+  const declined = await run(fixture, [], { removeSignIn, ask: async () => false });
+  assert.equal(declined.code, 1);
+  assert.deepEqual(calls, []);
+  const accepted = await run(fixture, ["--yes"], { removeSignIn });
+  assert.equal(accepted.code, 0, accepted.output);
+  assert.deepEqual(calls, [fixture.root]);
+});
 
 test("uninstall removes the shortcut, runtime, command and install folder and keeps ~/.edith", async () => {
   const fixture = installed();

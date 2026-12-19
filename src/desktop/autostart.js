@@ -1,27 +1,8 @@
-// The sign-in entry: "Start Orion in the tray at sign-in" on Windows and
-// macOS, "Run scheduled tasks when Orion is closed" on Linux. Off
-// by default. On Windows and macOS it starts the desktop with no window
-// (`src/main.js desktop --hidden`): Orion waits in the tray and runs the
-// scheduler there (src/desktop/tray-host.js, #776). On Linux it starts the
-// background scheduler (src/scheduler-daemon.js, `node src/main.js scheduler
-// --sign-in`) hidden. It is one more shortcut, like the ones the installers
-// create: it runs the install folder's launcher with the program that runs it
-// (ORION_NODE: on Windows the pinned desktop runtime, elsewhere this
-// computer's Node.js), so it keeps working across updates (the launcher
-// starts the active release) and installs nothing.
-//
-//   Windows  a value under HKCU\Software\Microsoft\Windows\CurrentVersion\Run
-//            (written with reg.exe, which Constrained Language Mode allows).
-//            Task Manager's Startup apps can switch it off too; that shows.
-//   Linux    an XDG autostart entry, ~/.config/autostart/edith-scheduler.desktop
-//   macOS    a LaunchAgent, ~/Library/LaunchAgents/<label>.plist (from the
-//            next sign-in; Orion does not load it into launchd itself)
-//
-// An entry an older release wrote (`scheduler --detach --sign-in` on Windows,
-// `scheduler --sign-in` on macOS) is rewritten at startup while the switch is
-// on (repair), as one under the name from before 5.5 is moved.
-//
-// The renderer sends only a boolean; every path and command is built here.
+// At sign-in an installed copy starts in the tray on Windows and macOS.
+// Linux starts the background scheduler. Each entry uses the install
+// folder's launcher so an update can switch releases without changing it.
+// The installer owns HKLM. The desktop maintains only per-user entries
+// and preserves a startup disable set in the operating system.
 import { readEnv } from "../env-names.js";
 import { execFile, spawn } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
@@ -29,16 +10,19 @@ import { isAbsolute, join, win32, posix } from "node:path";
 import { homedir } from "node:os";
 import { writeWholeFile } from "../core/store.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
-import { backgroundWanted, setBackgroundWanted, runningDaemon } from "../scheduler-daemon.js";
+import { backgroundWanted, enableBackground, runningDaemon } from "../scheduler-daemon.js";
 import { HIDDEN_FLAG, hasTray, trayPlace } from "./tray-host.js";
 import { windowsSystemTool } from "../windows-system.js";
 
 export const ENTRY_NAME = "Orion scheduler";
 export const LEGACY_ENTRY_NAME = "EDITH scheduler";
-const EARLIER_ENTRIES = ["Wingman scheduler", LEGACY_ENTRY_NAME];
-const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
-const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
-const LAUNCH_AGENT_LABEL = "computer.ascii.edith.scheduler";
+export const EARLIER_ENTRIES = Object.freeze(["Wingman scheduler", LEGACY_ENTRY_NAME]);
+export const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
+export const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
+export const MACHINE_RUN_KEY = String.raw`HKLM\Software\Microsoft\Windows\CurrentVersion\Run`;
+export const MACHINE_APPROVED_KEY = String.raw`HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
+export const LAUNCH_AGENT_LABEL = "computer.ascii.edith.scheduler";
+export const LINUX_DESKTOP_FILE = "edith-scheduler.desktop";
 const NO_NODE = "Start Orion from its shortcut to use this; Orion then knows which program starts it.";
 
 // The command the entry runs: [executable, ...arguments]. Where there is a
@@ -50,6 +34,18 @@ export function signInCommand({ node, root, platform = process.platform }) {
   const launcher = joinPath(root, "src", "main.js");
   if (hasTray(platform)) return [node, launcher, "desktop", ...(platform === "darwin" ? ["--detach"] : []), HIDDEN_FLAG];
   return [node, launcher, "scheduler", "--sign-in"];
+}
+
+// Whether a stored sign-in command line runs this installation's src/main.js.
+function commandRunsThisInstall(commandText, root, platform) {
+  if (!commandText || !root) return false;
+  if (platform === "win32") {
+    const parts = /^\s*(?:"[^"]+"|\S+)\s+(?:"([^"]+)"|(\S+))(?:\s|$)/.exec(commandText);
+    return Boolean(parts) && win32.normalize(parts[1] ?? parts[2]).toLowerCase() === win32.join(root, "src", "main.js").toLowerCase();
+  }
+  const launcher = posix.join(root, "src", "main.js");
+  if (platform === "darwin") return commandText.split("\n")[1] === xml(launcher);
+  return /^"(?:\\.|[^"\\])*"\s+("(?:\\.|[^"\\])*")(?:\s|$)/.exec(commandText)?.[1] === desktopArgument(launcher);
 }
 
 // --- Windows: the Run key ------------------------------------------------------
@@ -73,55 +69,90 @@ export function registryValue(stdout, name) {
   return null;
 }
 
-function windowsEntry({ reg = runReg, name = ENTRY_NAME }) {
-  const previous = name === ENTRY_NAME ? EARLIER_ENTRIES : [];
-  async function readValue(valueName) {
-    const value = registryValue((await reg(["query", RUN_KEY, "/v", valueName])).stdout, valueName);
+// Task Manager's Startup apps records "disabled" here: first byte odd.
+function isStartupDisabled(approved) {
+  return approved?.type === "REG_BINARY" && /^[0-9A-F]{2}/i.test(approved.data) && (parseInt(approved.data.slice(0, 2), 16) & 1) === 1;
+}
+
+function windowsEntry({ reg = runReg, name = ENTRY_NAME, root }) {
+  // Only the installer writes HKLM. A desktop repair can change its own
+  // user's entries, including ones written before the rename to Orion.
+  const names = name === ENTRY_NAME ? [name, ...EARLIER_ENTRIES] : [name];
+  const read = async (key, valueName) => registryValue((await reg(["query", key, "/v", valueName])).stdout, valueName);
+  async function userEntry(valueName) {
+    const value = await read(RUN_KEY, valueName);
     if (!value) return null;
-    // Task Manager's Startup apps records "disabled" here: first byte odd.
-    const approved = registryValue((await reg(["query", APPROVED_KEY, "/v", valueName])).stdout, valueName);
-    const switchedOff = approved?.type === "REG_BINARY" && /^[0-9A-F]{2}/i.test(approved.data) && (parseInt(approved.data.slice(0, 2), 16) & 1) === 1;
-    return { command: value.data, switchedOffElsewhere: switchedOff, approved };
+    const approved = await read(APPROVED_KEY, valueName);
+    return { name: valueName, command: value.data, approved, switchedOffElsewhere: isStartupDisabled(approved) };
   }
-  async function removeValue(valueName) {
-    await reg(["delete", RUN_KEY, "/v", valueName, "/f"]);
-    await reg(["delete", APPROVED_KEY, "/v", valueName, "/f"]);
+  async function machineEntry(expected) {
+    const value = await read(MACHINE_RUN_KEY, name);
+    if (!value || !expected || value.data.toLowerCase() !== expected.toLowerCase()) return null;
+    const approvals = await Promise.all([read(MACHINE_APPROVED_KEY, name), read(APPROVED_KEY, name)]);
+    return { command: expected, switchedOffElsewhere: approvals.some(isStartupDisabled) };
   }
-  async function removeEarlier() {
-    for (const key of previous) await removeValue(key);
+  // A disabled legacy entry must stay disabled after a rename or when the
+  // machine install replaces it. Never overwrite an existing disable with an
+  // enabled value and never remove the approval that applies to both scopes.
+  async function keepDisabled(found) {
+    return !found.switchedOffElsewhere || found.name === name ||
+      (await reg(["add", APPROVED_KEY, "/v", name, "/t", "REG_BINARY", "/d", found.approved.data, "/f"])).ok;
+  }
+  async function removeUser(found, keepApproval = false) {
+    if (!(await reg(["delete", RUN_KEY, "/v", found.name, "/f"])).ok) {
+      throw new Error("Windows did not let Orion remove its sign-in entry.");
+    }
+    if (!keepApproval && found.approved) await reg(["delete", APPROVED_KEY, "/v", found.name, "/f"]);
   }
   return {
-    async read() {
-      for (const key of [name, ...previous]) {
-        const entry = await readValue(key);
-        if (entry) return { ...entry, legacy: key !== name };
+    async read(expected) {
+      const machine = await machineEntry(expected);
+      if (machine) return machine;
+      for (const valueName of names) {
+        const found = await userEntry(valueName);
+        if (found) return found;
       }
       return null;
     },
-    async write(command) {
+    async repair(command) {
+      const expected = windowsCommandLine(command);
+      const machine = await machineEntry(expected);
+      let changed = false;
+      for (const valueName of names) {
+        const found = await userEntry(valueName);
+        if (!found) continue;
+        if (machine) {
+          if (!commandRunsThisInstall(found.command, root, "win32") || !await keepDisabled(found)) continue;
+          await removeUser(found, valueName === name);
+          changed = true;
+        } else if (valueName === name) {
+          if (found.command === expected) return false;
+          break;
+        } else {
+          if (!await keepDisabled(found)) return false;
+          await this.rewrite(command);
+          await removeUser(found);
+          return true;
+        }
+      }
+      if (machine) return changed;
       await this.rewrite(command);
-      // Switched off in Task Manager earlier: turning it on here means on.
-      await reg(["delete", APPROVED_KEY, "/v", name, "/f"]);
-      await removeEarlier();
+      return true;
     },
-    // The command alone: Task Manager's switch stays as the user left it.
     async rewrite(command) {
       if (!(await reg(["add", RUN_KEY, "/v", name, "/t", "REG_SZ", "/d", windowsCommandLine(command), "/f"])).ok) {
         throw new Error("Windows did not let Orion add its sign-in entry (HKCU Run key).");
       }
     },
-    // Copy Task Manager's switch before the command. If copying fails,
-    // leave the old entry alone so a disabled startup stays disabled.
-    async migrate({ approved }, command) {
-      if (approved?.type === "REG_BINARY" && !(await reg(["add", APPROVED_KEY, "/v", name, "/t", approved.type, "/d", approved.data, "/f"])).ok) return false;
-      await this.rewrite(command);
-      await removeEarlier();
-      return true;
-    },
     async remove() {
-      await removeValue(name);
-      await removeEarlier();
-      if (await this.read()) throw new Error("Windows did not let Orion remove its sign-in entry (HKCU Run key).");
+      let removed = false;
+      for (const valueName of names) {
+        const found = await userEntry(valueName);
+        if (!found || !commandRunsThisInstall(found.command, root, "win32")) continue;
+        await removeUser(found);
+        removed = true;
+      }
+      return removed;
     },
     expected: windowsCommandLine,
   };
@@ -134,7 +165,8 @@ function writeFileAtomically(path, text) {
 }
 
 function readFileOrNull(path) {
-  try { return readFileSync(path, "utf8"); } catch { return null; }
+  try { return readFileSync(path, "utf8"); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
 // An Exec= argument (Desktop Entry Specification): quoted, with ", `, $
@@ -151,7 +183,7 @@ function linuxEntry({ home, env }) {
   // The spec ignores a relative XDG_CONFIG_HOME. isAbsolute: on Linux, a
   // leading "/"; a test run on Windows passes its own kind of folder.
   const base = env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : join(home, ".config");
-  const path = join(base, "autostart", "edith-scheduler.desktop");
+  const path = join(base, "autostart", LINUX_DESKTOP_FILE);
   return {
     path,
     async read() {
@@ -159,13 +191,14 @@ function linuxEntry({ home, env }) {
       if (text === null) return null;
       return { command: /^Exec=(.*)$/m.exec(text)?.[1] ?? "", switchedOffElsewhere: /^(Hidden=true|X-GNOME-Autostart-enabled=false)$/m.test(text) };
     },
-    async write(command) { writeFileAtomically(path, desktopEntryText(command)); },
     // The Exec line alone: a desktop's own switch for the entry (Hidden,
     // X-GNOME-Autostart-enabled) stays as the user left it.
     async rewrite(command) {
       const text = readFileOrNull(path) ?? "";
       const exec = `Exec=${command.map(desktopArgument).join(" ")}`;
-      writeFileAtomically(path, /^Exec=.*$/m.test(text) ? text.replace(/^Exec=.*$/m, () => exec) : desktopEntryText(command));
+      if (/^Exec=.*$/m.test(text)) writeFileAtomically(path, text.replace(/^Exec=.*$/m, () => exec));
+      else if (/^\[Desktop Entry\]$/m.test(text)) writeFileAtomically(path, text.replace(/^\[Desktop Entry\]$/m, () => `[Desktop Entry]\n${exec}`));
+      else writeFileAtomically(path, desktopEntryText(command));
     },
     async remove() { rmSync(path, { force: true }); },
     expected: (command) => command.map(desktopArgument).join(" "),
@@ -197,58 +230,38 @@ function macEntry({ home }) {
       return { command: parts.join("\n"), switchedOffElsewhere: false };
     },
     // The desktop in the menu bar is an app the user sees, not a background job.
-    async write(command) { writeFileAtomically(path, launchAgentText(command, home, { interactive: command.includes(HIDDEN_FLAG) })); },
-    // A LaunchAgent file has no switch of its own to keep.
-    async rewrite(command) { await this.write(command); },
+    async rewrite(command) { writeFileAtomically(path, launchAgentText(command, home, { interactive: command.includes(HIDDEN_FLAG) })); },
     async remove() { rmSync(path, { force: true }); },
     expected: (command) => command.map(xml).join("\n"),
   };
 }
 
-// --- The switch ---------------------------------------------------------------------
+// --- Sign-in registration ---------------------------------------------------------------------
 
 // options: platform, node (the program that runs the launcher: ORION_NODE,
 // set by the launcher; src/launcher-executable.js), root (the install folder, not a versions/<commit> one), home,
 // env (where XDG_CONFIG_HOME is read; for tests), reg (Windows registry
 // runner, for tests), spawn (for tests).
 export function createSignInStart({ platform = process.platform, node = readEnv(process.env, "NODE"), root, home = homedir(), env = process.env, reg, entryName = ENTRY_NAME, spawnProcess = spawn } = {}) {
-  const entry = platform === "win32" ? windowsEntry({ reg, name: entryName }) : platform === "linux" ? linuxEntry({ home, env }) : platform === "darwin" ? macEntry({ home }) : null;
+  const entry = platform === "win32" ? windowsEntry({ reg, name: entryName, root }) : platform === "linux" ? linuxEntry({ home, env }) : platform === "darwin" ? macEntry({ home }) : null;
   const command = node && root ? signInCommand({ node, root, platform }) : null;
 
   // { supported, enabled, reason?, current?, switchedOffElsewhere?, running, tray }
   // enabled: the entry exists. current: it runs this install's launcher with
-  // this Node.js. running: a background scheduler is running now (on Windows
-  // and macOS, Orion in the tray). tray: where the entry starts Orion
-  // ("the notification area", "the menu bar"), or null where it starts the
-  // background scheduler (Linux).
+  // this Node.js. running: a background scheduler is running now (on Windows and macOS, Orion in the
+  // tray). tray: where the entry starts Orion ("the notification area",
+  // "the menu bar"), or null where it starts the background scheduler (Linux).
   async function status() {
     const running = Boolean(runningDaemon());
     const tray = hasTray(platform) ? trayPlace(platform) : null;
     if (!entry) return { supported: false, enabled: false, reason: "Not available on this operating system.", running, tray };
-    const found = await entry.read();
-    const base = { supported: Boolean(command), enabled: Boolean(found), running, tray,
-      ...(found ? { current: Boolean(command) && found.command === entry.expected(command), switchedOffElsewhere: found.switchedOffElsewhere } : {}) };
-    return command ? base : { ...base, reason: NO_NODE };
+    if (!command) return { supported: false, enabled: false, running, tray, reason: NO_NODE };
+    const found = await entry.read(entry.expected(command));
+    return { supported: true, enabled: Boolean(found), running, tray,
+      ...(found ? { current: found.command === entry.expected(command), switchedOffElsewhere: found.switchedOffElsewhere } : {}) };
   }
 
-  async function enable() {
-    if (!entry) throw new Error("Not available on this operating system.");
-    if (!command) throw new Error(NO_NODE);
-    setBackgroundWanted(true);
-    await entry.write(command);
-    return status();
-  }
-
-  // The entry goes, and a background scheduler it started stops by itself
-  // once it is between runs (src/cli.js).
-  async function disable() {
-    setBackgroundWanted(false);
-    if (entry) await entry.remove();
-    return status();
-  }
-
-  // The window is closing with the switch on: start the background scheduler
-  // now rather than at the next sign-in. It takes over the scheduler lock once
+  // On Linux the background scheduler takes over the lock once
   // this window lets it go. Nothing starts when one is already running, or
   // where the entry starts the desktop: there Orion stays in the tray
   // itself while it has work (src/desktop/tray-host.js).
@@ -262,21 +275,29 @@ export function createSignInStart({ platform = process.platform, node = readEnv(
     return true;
   }
 
-  // At startup: an entry that points elsewhere (Node.js moved, or an
-  // older install folder) is rewritten for this install, while the switch is
-  // on, and one under the name from before the rename to Orion is moved to
-  // the new name. Never creates an entry the user did not turn on, and never
-  // turns one back on that they switched off in Task Manager or their
-  // desktop's settings: only enable() does that (#681).
+  // The desktop calls this only from an installed copy. The state record
+  // lets the scheduler and older launchers recognize an active sign-in entry.
   async function repair() {
-    if (!entry || !command || !backgroundWanted()) return false;
-    const found = await entry.read();
-    if (!found) return false;
-    if (found.legacy) return entry.migrate(found, command);
-    if (found.command === entry.expected(command)) return false;
-    await entry.rewrite(command);
-    return true;
+    if (!entry || !command) return false;
+    let changed = false;
+    if (platform === "win32") changed = await entry.repair(command);
+    else if ((await entry.read())?.command !== entry.expected(command)) {
+      await entry.rewrite(command);
+      changed = true;
+    }
+    if (!backgroundWanted()) await enableBackground();
+    return changed;
   }
 
-  return { status, enable, disable, startNow, repair, paths: entry?.path ? { entry: entry.path } : {} };
+  return { status, startNow, repair };
+}
+
+// Remove only a launcher belonging to the copy being uninstalled.
+export async function removeUserSignInEntry({ root, home = homedir(), env = process.env, platform = process.platform, reg } = {}) {
+  if (!root) return false;
+  if (platform === "win32") return windowsEntry({ reg, root }).remove();
+  const entry = platform === "linux" ? linuxEntry({ home, env }) : platform === "darwin" ? macEntry({ home }) : null;
+  if (!entry || !commandRunsThisInstall((await entry.read())?.command, root, platform)) return false;
+  await entry.remove();
+  return true;
 }

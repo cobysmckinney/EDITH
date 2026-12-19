@@ -449,7 +449,7 @@ test("the welcome brief counts bots in next up and lists the runs since the user
   const overview = data.overviewView("2026-11-27T10:00:00.000Z", now);
   assert.deepEqual(overview.next, { name: "Inbox bot", at: "2026-11-27T13:00:00.000Z", bot: true, id: bot.id });
   // Only what the welcome screen and the sidebar read is sent (#689).
-  assert.deepEqual(Object.keys(overview).sort(), ["featurePacks", "memories", "newResults", "next", "personalSkills", "recentRuns"]);
+  assert.deepEqual(Object.keys(overview).sort(), ["memories", "newResults", "next", "personalSkills", "recentRuns"]);
   assert.deepEqual(overview.recentRuns, [{ jobId: bot.id, name: "Inbox bot", bot: true, outcome: "Needs attention", started: "2026-11-27T11:00:00.000Z", session: "s-11" }]);
   assert.equal(JSON.stringify(overview).includes("A client wrote"), false, "no report text on the welcome screen");
   // No time given: the last day; an invalid one is ignored.
@@ -467,44 +467,27 @@ test("the scheduler notice says which process runs tasks and what happens while 
     view.schedulerNotice({ enabled: false }),
     view.schedulerNotice({ enabled: true, running: true }),
   ].map(({ text, details }) => [text, details].join(" "));
-  for (const text of notices) assert.doesNotMatch(text, /npm/);
-  assert.match(notices[0], /This window runs scheduled tasks[\s\S]*turn on “Run scheduled tasks when Orion is closed”/);
+  for (const text of notices) assert.doesNotMatch(text, /npm|turn on|Settings/);
+  assert.match(notices[0], /This window runs scheduled tasks[\s\S]*Tasks wait until you open Orion/);
   assert.match(notices[1], /background scheduler runs scheduled tasks[\s\S]*starts when you sign in/);
   assert.match(notices[2], /switched off in the system's startup apps/);
   assert.match(notices[4], /Another Orion window or terminal/);
-  assert.equal(view.offerBackground({ supported: true, enabled: false }, 1), true);
-  assert.equal(view.offerBackground({ supported: true, enabled: false }, 0), false);
-  assert.equal(view.offerBackground({ supported: false, enabled: false }, 3), false);
   for (const tray of [null, "the notification area"]) {
     const unsupported = view.schedulerNotice({ enabled: true }, { tray, supported: false, enabled: false });
     assert.doesNotMatch(unsupported.details, /turn on|Settings/);
     assert.match(unsupported.details, /missed task runs once/);
     assert.equal(view.schedulerNotice({ enabled: true }, { tray, enabled: true, switchedOffElsewhere: true }).tone, "warning");
   }
-  const storage = new Map();
-  const fake = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
-  assert.equal(view.backgroundOfferDismissed(fake), false);
-  view.dismissBackgroundOffer(fake);
-  assert.equal(view.backgroundOfferDismissed(fake), true);
 });
 
-// #775, #776: where Orion has a tray, the notes and the switch say so.
-test("with a tray the scheduler notice, the offer and the switch describe Orion staying in the tray", () => {
+test("the scheduler notice explains the tray and operating system startup controls", () => {
   const place = "the notification area";
   const notice = (background) => view.schedulerNotice({ enabled: true, running: true, here: true }, background).details;
   assert.match(notice({ supported: true, enabled: false, tray: place }),
-    /Orion stays in the notification area when you close the window\.[\s\S]*turn on “Start Orion in the tray at sign-in”/);
+    /Orion stays in the notification area when you close the window\.[\s\S]*tasks wait for Orion to open/);
   assert.match(notice({ supported: true, enabled: true, tray: place }), /It also starts there when you sign in\./);
   assert.match(notice({ supported: true, enabled: true, switchedOffElsewhere: true, tray: "the menu bar" }), /menu bar[\s\S]*switched off in the system's startup apps/);
   assert.doesNotMatch(notice({ supported: true, enabled: false, tray: place }), /background scheduler/);
-  assert.match(view.backgroundOfferText({ tray: place }), /^Start Orion in the tray when you sign in\?/);
-  assert.match(view.backgroundOfferText({ tray: null }), /^Run scheduled tasks when Orion is closed\?/);
-  assert.deepEqual(view.backgroundSwitchText({ supported: true, enabled: false, tray: place }), { label: "Start Orion in the tray at sign-in",
-    description: "Orion starts in the notification area when you sign in so scheduled tasks can run before you open the window." });
-  assert.equal(view.backgroundSwitchText({ supported: true, enabled: false, tray: null }).label, "Run scheduled tasks when Orion is closed");
-  assert.match(view.backgroundSwitchText({ supported: true, enabled: true, switchedOffElsewhere: true, tray: place }).description, /startup apps/);
-  assert.equal(view.backgroundSwitchText({ supported: false, reason: "Start Orion from its shortcut.", tray: place }).description, "Start Orion from its shortcut.");
-  assert.equal(view.backgroundSwitchText(null).description, "");
 });
 
 // A stand-in for reg.exe: a map of values, answering like `reg query`.
@@ -529,12 +512,13 @@ function fakeRegistry() {
 const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
 const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
 
-test("Windows: the switch writes a Run value that starts the install folder's launcher in the tray, and removes it", async () => {
+test("Windows: automatic registration creates a Run value that starts the install folder's launcher in the tray, and removes it", async () => {
   const registry = fakeRegistry();
   const root = String.raw`C:\Users\Some One\Orion`;
   const start = autostart.createSignInStart({ platform: "win32", node: String.raw`C:\Program Files\nodejs\node.exe`, root, reg: registry.reg, home });
   assert.deepEqual(await start.status(), { supported: true, enabled: false, running: false, tray: "the notification area" });
-  const enabled = await start.enable();
+  assert.equal(await start.repair(), true);
+  const enabled = await start.status();
   assert.deepEqual(enabled, { supported: true, enabled: true, running: false, tray: "the notification area", current: true, switchedOffElsewhere: false });
   const value = registry.values.get(`${RUN_KEY}|${autostart.ENTRY_NAME}`);
   assert.equal(value.type, "REG_SZ");
@@ -545,26 +529,67 @@ test("Windows: the switch writes a Run value that starts the install folder's la
   // Switched off in Task Manager's Startup apps.
   registry.values.set(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`, { type: "REG_BINARY", data: "030000000000000000000000" });
   assert.equal((await start.status()).switchedOffElsewhere, true);
-  // Turning it on again here clears that.
-  await start.enable();
-  assert.equal((await start.status()).switchedOffElsewhere, false);
-  assert.deepEqual(await start.disable(), { supported: true, enabled: false, running: false, tray: "the notification area" });
+  assert.equal(await start.repair(), false);
+  assert.equal((await start.status()).switchedOffElsewhere, true);
+  assert.equal(await autostart.removeUserSignInEntry({ platform: "win32", root, reg: registry.reg }), true);
   assert.equal(registry.values.size, 0);
-  assert.equal(daemon.backgroundWanted(), false);
 });
 
-test("Windows: an entry left pointing elsewhere is rewritten while the switch is on, and never created when it is off", async () => {
+test("Windows: all-users startup retires duplicates, keeps system disables and never writes HKLM", async () => {
+  const registry = fakeRegistry();
+  const node = "C:\\Program Files\\Apps\\electron.exe", root = "C:\\Program Files\\Apps\\Orion";
+  const options = { platform: "win32", node, root, reg: registry.reg, home };
+  const command = autostart.windowsCommandLine(autostart.signInCommand(options));
+  const startup = autostart.ENTRY_NAME;
+  const disabled = { type: "REG_BINARY", data: "030000000000000000000000" };
+  const runKey = autostart.MACHINE_RUN_KEY + "|" + startup;
+  const userKey = RUN_KEY + "|" + startup;
+  const approved = APPROVED_KEY + "|" + startup;
+  registry.values.set(runKey, { type: "REG_SZ", data: command });
+  registry.values.set(userKey, { type: "REG_SZ", data: command });
+  registry.values.set(approved, disabled);
+  const start = autostart.createSignInStart(options);
+  assert.equal(await start.repair(), true);
+  assert.equal(registry.values.has(userKey), false, "the same install starts once");
+  assert.equal((await start.status()).switchedOffElsewhere, true);
+  assert.equal(await start.repair(), false, "idempotent");
+  registry.values.delete(approved);
+  registry.values.set(autostart.MACHINE_APPROVED_KEY + "|" + startup, disabled);
+  assert.equal((await start.status()).switchedOffElsewhere, true, "disabled for everyone");
+  registry.values.delete(autostart.MACHINE_APPROVED_KEY + "|" + startup);
+  const legacy = autostart.LEGACY_ENTRY_NAME;
+  registry.values.set(RUN_KEY + "|" + legacy, { type: "REG_SZ", data: command });
+  registry.values.set(APPROVED_KEY + "|" + legacy, disabled);
+  assert.equal(await start.repair(), true);
+  assert.equal(registry.values.has(RUN_KEY + "|" + legacy), false);
+  assert.deepEqual(registry.values.get(approved), disabled, "preserved across scope and name changes");
+  assert.ok(registry.calls.every(([verb, key]) => verb === "query" || key.startsWith("HKCU")));
+});
+
+test("Windows: uninstall removes only an exact match for the launcher's path", async () => {
+  const registry = fakeRegistry();
+  const root = "C:\\Orion", options = { platform: "win32", root, reg: registry.reg };
+  const key = RUN_KEY + "|" + autostart.ENTRY_NAME;
+  for (const path of ["C:\\Other\\src\\main.js", "C:\\Orion\\src\\main.js.backup"]) {
+    registry.values.set(key, { type: "REG_SZ", data: "C:\\node.exe " + path + " desktop --hidden" });
+    assert.equal(await autostart.removeUserSignInEntry(options), false);
+    assert.equal(registry.values.has(key), true);
+  }
+  registry.values.set(key, { type: "REG_SZ", data: 'C:\\node.exe "c:\\ORION\\src\\main.js" desktop --hidden' });
+  assert.equal(await autostart.removeUserSignInEntry(options), true);
+  assert.equal(registry.values.has(key), false);
+});
+
+test("Windows: an entry left pointing elsewhere is rewritten and a missing one is registered", async () => {
   const registry = fakeRegistry();
   const start = autostart.createSignInStart({ platform: "win32", node: "C:\\node\\node.exe", root: "C:\\Orion", reg: registry.reg, home });
   registry.values.set(`${RUN_KEY}|${autostart.ENTRY_NAME}`, { type: "REG_SZ", data: "\"C:\\old\\node.exe\" \"C:\\Old\\src\\main.js\" scheduler" });
-  assert.equal(await start.repair(), false, "the switch is off: left alone");
-  daemon.setBackgroundWanted(true);
   assert.equal((await start.status()).current, false);
   assert.equal(await start.repair(), true);
   assert.equal((await start.status()).current, true);
   registry.values.clear();
-  assert.equal(await start.repair(), false, "no entry: none is created");
-  assert.equal(registry.values.size, 0);
+  assert.equal(await start.repair(), true, "fresh sign-in entry");
+  assert.equal(registry.values.size, 1);
 });
 
 for (const previous of ["EDITH scheduler", "Wingman scheduler"]) {
@@ -575,7 +600,6 @@ for (const previous of ["EDITH scheduler", "Wingman scheduler"]) {
     const disabled = { type: "REG_BINARY", data: "030000000000000000000000" };
     registry.values.set(`${RUN_KEY}|${previous}`, { type: "REG_SZ", data: command });
     registry.values.set(`${APPROVED_KEY}|${previous}`, disabled);
-    daemon.setBackgroundWanted(true);
     let blocked = true;
     const reg = args => blocked && args[0] === "add" && args[1] === APPROVED_KEY ? { ok: false } : registry.reg(args);
     const start = autostart.createSignInStart({ platform: "win32", node, root, reg, home });
@@ -591,19 +615,19 @@ for (const previous of ["EDITH scheduler", "Wingman scheduler"]) {
     assert.equal((await start.status()).switchedOffElsewhere, true);
     assert.equal(await start.repair(), false, "nothing left to move");
     registry.values.set(`${RUN_KEY}|${previous}`, { type: "REG_SZ", data: command });
-    await start.disable();
+    await autostart.removeUserSignInEntry({ platform: "win32", root, reg });
     assert.equal(registry.values.size, 0);
   });
 }
 
 // #681: an update moves Orion to another runtime folder, so the entry's
 // command changes. Putting that right at startup is not the user turning it on.
-test("Windows: repairing an entry's command leaves it switched off in Task Manager; turning it on here still clears that", async () => {
+test("Windows: repairing an entry's command leaves it switched off in Task Manager", async () => {
   const registry = fakeRegistry();
   const root = "C:\\Orion";
   const disabled = { type: "REG_BINARY", data: "030000000000000000000000" };
   const first = autostart.createSignInStart({ platform: "win32", node: "C:\\runtimes\\v1\\electron.exe", root, reg: registry.reg, home });
-  await first.enable();
+  await first.repair();
   registry.values.set(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`, disabled);
   const second = autostart.createSignInStart({ platform: "win32", node: "C:\\runtimes\\v2\\electron.exe", root, reg: registry.reg, home });
   assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [false, true]);
@@ -621,8 +645,7 @@ test("Windows: repairing an entry's command leaves it switched off in Task Manag
   assert.deepEqual([...registry.values.keys()].sort(), [`${APPROVED_KEY}|Orion scheduler`, `${RUN_KEY}|Orion scheduler`]);
   assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [true, true]);
 
-  assert.equal((await second.enable()).switchedOffElsewhere, false, "turning it on here means on");
-  await second.disable();
+  await autostart.removeUserSignInEntry({ platform: "win32", root, reg: registry.reg });
   assert.equal(registry.values.size, 0);
 });
 
@@ -632,25 +655,30 @@ test("Linux: repairing an autostart entry's command keeps it switched off in the
   const first = autostart.createSignInStart({ ...options, node: "/opt/node-22/bin/node" });
   const second = autostart.createSignInStart({ ...options, node: "/opt/node-24/bin/node" });
   for (const switchedOff of [(text) => text.replace("X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-enabled=false"), (text) => `${text}Hidden=true\n`]) {
-    await first.enable();
+    await first.repair();
     writeFileSync(path, switchedOff(readFileSync(path, "utf8")));
     const off = readFileSync(path, "utf8");
     assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [false, true]);
     assert.equal(await second.repair(), true);
     assert.equal(readFileSync(path, "utf8"), off.replace("/opt/node-22/bin/node", "/opt/node-24/bin/node"), "only the command changed");
     assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [true, true]);
-    assert.equal((await second.enable()).switchedOffElsewhere, false, "turning it on here means on");
+    assert.equal(await autostart.removeUserSignInEntry(options), true);
   }
-  await second.disable();
+  // A desktop can disable startup with a Hidden-only override.
+  writeFileSync(path, "[Desktop Entry]\nHidden=true\n");
+  await first.repair();
+  assert.equal((await first.status()).switchedOffElsewhere, true);
+  await autostart.removeUserSignInEntry(options);
 });
 
-test("without the Node.js the launcher started, the switch explains instead of writing", async () => {
+test("without the Node.js the launcher started, registration skips the OS", async () => {
   const registry = fakeRegistry();
   const start = autostart.createSignInStart({ platform: "win32", node: undefined, root: "C:\\Orion", reg: registry.reg, home });
   const status = await start.status();
   assert.equal(status.supported, false);
   assert.match(status.reason, /shortcut/);
-  await assert.rejects(start.enable(), /shortcut/);
+  assert.equal(await start.repair(), false);
+  assert.equal(registry.calls.length, 0);
   const other = autostart.createSignInStart({ platform: "aix", node: "/n", root: "/r", home });
   assert.equal((await other.status()).supported, false);
 });
@@ -660,21 +688,21 @@ test("Linux and macOS: an autostart entry and a LaunchAgent that run the launche
   // GitHub's runners set XDG_CONFIG_HOME to the real ~/.config, so the
   // environment is passed in: without it the entry belongs in <home>/.config.
   const linux = autostart.createSignInStart({ platform: "linux", node: "/usr/bin/node", root, home, env: {} });
-  await linux.enable();
+  await linux.repair();
   const desktop = readFileSync(join(home, ".config", "autostart", "edith-scheduler.desktop"), "utf8");
   assert.match(desktop, /^Exec="\/usr\/bin\/node" "\/opt\/edith \\\$HOME\/src\/main\.js" "scheduler" "--sign-in"$/m);
   assert.match(desktop, /^Terminal=false$/m);
   assert.equal((await linux.status()).current, true);
-  await linux.disable();
+  await autostart.removeUserSignInEntry({ platform: "linux", root, home, env: {} });
   assert.equal(existsSync(join(home, ".config", "autostart", "edith-scheduler.desktop")), false);
   const xdg = autostart.createSignInStart({ platform: "linux", node: "/usr/bin/node", root, home, env: { XDG_CONFIG_HOME: join(home, "xdg") } });
-  await xdg.enable();
+  await xdg.repair();
   assert.equal(existsSync(join(home, "xdg", "autostart", "edith-scheduler.desktop")), true);
-  await xdg.disable();
+  await autostart.removeUserSignInEntry({ platform: "linux", root, home, env: { XDG_CONFIG_HOME: join(home, "xdg") } });
   assert.equal(existsSync(join(home, "xdg", "autostart", "edith-scheduler.desktop")), false);
 
   const mac = autostart.createSignInStart({ platform: "darwin", node: "/usr/local/bin/node", root: "/Users/a&b/Orion", home });
-  await mac.enable();
+  await mac.repair();
   const plist = readFileSync(join(home, "Library", "LaunchAgents", "computer.ascii.edith.scheduler.plist"), "utf8");
   assert.match(plist, /<string>\/Users\/a&amp;b\/Orion\/src\/main\.js<\/string>/);
   assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/);
@@ -684,12 +712,12 @@ test("Linux and macOS: an autostart entry and a LaunchAgent that run the launche
   assert.equal((await mac.status()).tray, "the menu bar");
   assert.equal((await linux.status()).tray, null);
   assert.equal((await mac.status()).current, true);
-  await mac.disable();
+  await autostart.removeUserSignInEntry({ platform: "darwin", root: "/Users/a&b/Orion", home });
   assert.equal((await mac.status()).enabled, false);
 });
 
 // #776: an older release's entry started the Node scheduler. At startup it
-// becomes the tray start, keeping Task Manager's switch, while the switch is on.
+// becomes the tray start, keeping Task Manager's switch.
 test("Windows and macOS: an older release's scheduler --sign-in entry is rewritten to start Orion in the tray", async () => {
   const registry = fakeRegistry();
   const node = String.raw`C:\Program Files\Wingman\electron\win32-x64-v44.4.5-8ea7670d94e5\electron.exe`, root = String.raw`C:\Program Files\Wingman\app`;
@@ -698,8 +726,6 @@ test("Windows and macOS: an older release's scheduler --sign-in entry is rewritt
   const disabled = { type: "REG_BINARY", data: "030000000000000000000000" };
   registry.values.set(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`, disabled);
   const start = autostart.createSignInStart({ platform: "win32", node, root, reg: registry.reg, home });
-  assert.equal(await start.repair(), false, "the switch is off: left alone");
-  daemon.setBackgroundWanted(true);
   assert.equal((await start.status()).current, false);
   assert.equal(await start.repair(), true);
   assert.equal(registry.values.get(`${RUN_KEY}|${autostart.ENTRY_NAME}`).data, `"${node}" "${root}\\src\\main.js" desktop --hidden`);
@@ -715,27 +741,26 @@ test("Windows and macOS: an older release's scheduler --sign-in entry is rewritt
   assert.equal(await mac.repair(), true);
   assert.match(readFileSync(plistPath, "utf8"), /<string>desktop<\/string>\s*<string>--detach<\/string>\s*<string>--hidden<\/string>/);
   assert.equal((await mac.status()).current, true);
-  await mac.disable();
+  await autostart.removeUserSignInEntry({ platform: "darwin", root: "/Applications/Orion", home });
 });
 
-test("closing the window starts no background scheduler where Orion stays in the tray", () => {
+test("closing the window starts no background scheduler where Orion stays in the tray", async () => {
   const spawned = [];
   const spawnProcess = (executable, args, options) => { spawned.push({ executable, args, options }); return { unref() {}, on() {} }; };
-  daemon.setBackgroundWanted(true);
+  await daemon.enableBackground();
   for (const platform of ["win32", "darwin"]) {
     const start = autostart.createSignInStart({ platform, node: "/usr/bin/node", root: "/opt/edith", home, spawnProcess, reg: fakeRegistry().reg });
     assert.equal(start.startNow(), false, platform);
   }
   assert.equal(spawned.length, 0);
-  daemon.setBackgroundWanted(false);
 });
 
-test("closing the window starts the background scheduler only when the switch is on and none runs", () => {
+test("closing the window starts the background scheduler only after registration when none runs", async () => {
   const spawned = [];
   const spawnProcess = (executable, args, options) => { spawned.push({ executable, args, options }); return { unref() {}, on() {} }; };
   const start = autostart.createSignInStart({ platform: "linux", node: "/usr/bin/node", root: "/opt/edith", home, spawnProcess });
   assert.equal(start.startNow(), false, "off");
-  daemon.setBackgroundWanted(true);
+  await daemon.enableBackground();
   assert.equal(start.startNow(), true);
   assert.deepEqual(spawned[0].args, ["/opt/edith/src/main.js", "scheduler", "--sign-in"]);
   assert.equal(spawned[0].options.detached, true);
