@@ -42,10 +42,12 @@ async function until(code, what = code, tries = 400) {
   for (let i = 0; i < tries; i++) { if (await js(code)) return; await pause(25); }
   throw new Error(`Timed out: ${what}`);
 }
-// The page is drawn and nothing in it is still loading.
-async function settle() {
-  await until("!document.querySelector('[aria-busy=true], .page-loading, .splash')", 'the page settles', 200).catch(() => {});
-  await pause(250);
+// A turn stays busy while it waits for the approval under test. Everything
+// else must finish loading before we inspect the page.
+async function settle(approval = false) {
+  const busy = approval ? '[aria-busy=true]:not(.turn)' : '[aria-busy=true]';
+  await until(`!document.querySelector('${busy}, .page-loading, .splash')`, 'the page settles');
+  await nextPaint();
 }
 
 function describe(violation) {
@@ -78,6 +80,13 @@ async function namesWithoutTitles(screen) {
   }
 }
 
+// A hidden window can draw just once a second. Request a paint from the
+// offline demo, discarding the single pixel, then wait for two real frames.
+async function nextPaint() {
+  await window.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 });
+  await js("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))");
+}
+
 // A pending window resize can arrive before the zoom's own resize. Wait
 // for the actual dimensions, then let the responsive controls catch up.
 async function zoomTo(factor) {
@@ -85,7 +94,7 @@ async function zoomTo(factor) {
   window.webContents.setZoomFactor(factor);
   await until(`Math.abs(innerWidth - ${width / factor}) <= 1 && Math.abs(innerHeight - ${height / factor}) <= 1`,
     `the ${width}×${height} viewport at ${factor * 100}% zoom`);
-  await js("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))");
+  await nextPaint();
 }
 
 // Reflow at 200%: the page does not scroll sideways.
@@ -161,12 +170,12 @@ async function keyboard(screen, required = [], from = 'panel-browser') {
   if (stops.length === 0) notes.push(`${screen}: Tab reaches nothing`);
 }
 
-async function check(screen, { keys = true, required = [], from } = {}) {
+async function check(screen, { keys = true, required = [], from, approval = false } = {}) {
   screens++;
-  await settle();
+  await settle(approval);
   for (const theme of ['dark', 'light']) {
     nativeTheme.themeSource = theme;
-    await pause(150);
+    await until(`matchMedia('(prefers-color-scheme: ${theme})').matches`, `${theme} theme applied`);
     await audit(screen, theme);
   }
   nativeTheme.themeSource = 'dark';
@@ -184,8 +193,8 @@ async function checkNewChat() {
   // Reusing an empty chat schedules focus for its next frame. Opening a
   // menu in that frame takes precedence over the older focus request.
   await js(`document.querySelector('[data-bot-id=main] .chat-open').click();
-    document.getElementById('attach').click();
-    new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`);
+    document.getElementById('attach').click()`);
+  await nextPaint();
   await until("document.activeElement.id === 'attach-files'", 'the next frame keeps focus in the open menu');
   await press('Escape', 27);
   await until("!document.querySelector('.attach-menu')", 'the attachment menu closes');
@@ -832,9 +841,13 @@ async function run() {
   // Finish this work before asking Orion for something else.
   await js("document.getElementById('settle-chat').click()");
   await until("!!document.getElementById('input') && !document.querySelector('#messages .turn')", 'Orion is ready again');
+  await until("!!document.getElementById('done-undo')", 'Undo appears');
+  await check('finished work in History', { from: 'settings', required: ['#done-undo', '.done-toast [aria-label=Dismiss]'] });
+  await js("document.querySelector('.done-toast [aria-label=Dismiss]').click()");
+  await until("!document.getElementById('done-undo')", 'the Undo notice closes');
   await send("Clear out last year's build folders under builds.");
   await until("!!document.getElementById('prompt')", 'the approval');
-  await check('approval', { keys: false });
+  await check('approval', { keys: false, approval: true });
   await keyboard('approval');
   // Every full-width panel keeps the route to a waiting approval in view.
   const size = window.getContentSize();
