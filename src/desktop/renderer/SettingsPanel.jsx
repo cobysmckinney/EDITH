@@ -158,8 +158,7 @@ function SafetySettings({ values, commit, onTab }) {
 }
 
 // These links edit one profile. The switches underneath affect every bot.
-function BotSettings({ bot, onManageBot, values, commit, preferences, onPreferences, onError, onEditGuidance }) {
-  const save = changes => onPreferences(changes).catch(onError);
+function BotSettings({ bot, onManageBot, values, commit, preferences, onPreferences, onEditGuidance }) {
   return <>
     {bot && onManageBot && <section className="settings-bot" id="settings-current-bot" aria-labelledby="settings-current-bot-title">
       <BotAvatar id={bot.id} size={40} />
@@ -179,11 +178,11 @@ function BotSettings({ bot, onManageBot, values, commit, preferences, onPreferen
     <SettingsGroup id="settings-history" title="Messages and History">
       {preferences && onPreferences && <>
         <SettingSelect id="auto-done-days" label="Move idle work to History" description="For the main bot only. Pinned, unread and active work stays open."
-          value={preferences.autoDoneDays} onChange={days => save({ autoDoneDays: Number(days) })} choices={AUTO_DONE_LABELS} />
+          value={preferences.autoDoneDays} onChange={days => onPreferences({ autoDoneDays: Number(days) })} choices={AUTO_DONE_LABELS} />
         <Toggle id="model-done" label="Let Orion mark work Done" description="After you read the main bot’s reply and leave, move finished work to History. Pinned work stays open."
-          checked={preferences.modelDone !== false} onChange={value => save({ modelDone: value })} />
+          checked={preferences.modelDone !== false} onChange={value => onPreferences({ modelDone: value })} />
         <Toggle label="Show usage and cost" description="Show totals under replies and in the bot menu."
-          checked={preferences.showUsage} onChange={value => save({ showUsage: value })} />
+          checked={preferences.showUsage} onChange={value => onPreferences({ showUsage: value })} />
       </>}
       <Toggle setting="RECOVERY_ENABLED" label="Save progress automatically" description="Resume interrupted work from a checkpoint after a crash or restart."
         checked={values.recoveryEnabled} onChange={value => commit({ recoveryEnabled: value })} />
@@ -237,19 +236,19 @@ function Steps({ label, choices, value, onChoose, preview }) {
 
 // Appearance (#747, board M6): the theme, saved with the window's
 // preferences, and the text size, which is the window's zoom level.
-export function Appearance({ preferences, onPreferences, textSize, onTextSize, onError, bot }) {
+export function Appearance({ preferences, onPreferences, textSize, onTextSize, bot }) {
   const { animate, setAnimate } = useBotProfiles();
   if (!preferences || !onPreferences) return null;
   const between = textSize && !textSize.size ? ` Now ${textSize.percent}%.` : '';
   return <SettingsGroup title="Appearance" description={preferences.theme === 'system' ? 'Follows your computer’s light or dark setting.' : ''}>
     <div id="setting-theme">
-      <Steps label="Theme" choices={THEMES} preview={<BotAvatar id={bot?.id} size={19} />} value={preferences.theme ?? 'system'} onChoose={theme => onPreferences({ theme }).catch(onError)} />
+      <Steps label="Theme" choices={THEMES} preview={<BotAvatar id={bot?.id} size={19} />} value={preferences.theme ?? 'system'} onChoose={theme => onPreferences({ theme })} />
     </div>
     <Toggle id="animate-bots" label={<span className="motion-label inline-row">Animate bot avatars <BotAvatar id={bot?.id} state="working" size={26} /></span>}
       description="Eyes move while bots work. Reduced motion keeps them still."
       checked={animate} onChange={setAnimate} />
     {onTextSize && <SettingRow label="Text size" description={`Use ${zoomHint} to adjust text size.${between}`}>
-      <Steps label="Text size" choices={TEXT_SIZES} value={textSize?.size ?? ''} onChoose={size => onTextSize(size).catch(onError)} />
+      <Steps label="Text size" choices={TEXT_SIZES} value={textSize?.size ?? ''} onChoose={onTextSize} />
     </SettingRow>}
   </SettingsGroup>;
 }
@@ -420,10 +419,8 @@ export function SettingsStatus({ saving, error, saved }) {
   </p>;
 }
 
-export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTab, onSave: commit, bot, onManageBot, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, update, pending = [], onError, refresh,
+export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTab, onSave: commit, bot, onManageBot, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, update, values = initial, onError, refresh,
   preferences = null, onPreferences = null, unknownWindows = [], textSize = null, onTextSize = null, configWarnings = [] }) {
-  // Removing a rejected edit reveals the last saved value for that field.
-  const values = initial && pending.length ? Object.assign({}, initial, ...pending) : initial;
   const [id, label] = settingsTab(target.tab) ?? SETTINGS_TABS[0];
   const page = useRef(null);
   useLayoutEffect(() => {
@@ -473,7 +470,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTa
       <div id={`settings-panel-${id}`} className="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${id}`}>
         <h2 className="settings-panel-title">{label}</h2>
         <ConfigWarnings warnings={configWarnings} />
-        {id === 'general' && <Appearance bot={bot} preferences={preferences} onPreferences={onPreferences} textSize={textSize} onTextSize={onTextSize} onError={onError} />}
+        {id === 'general' && <Appearance bot={bot} preferences={preferences} onPreferences={onPreferences} textSize={textSize} onTextSize={onTextSize} />}
         {id === 'models' && <ProvidersSettings view={providers} onChanged={onProvidersChanged} onUse={onUseModel} onError={onError} />}
         {id === 'models' && <ContextWindowSettings requested={target.anchor === 'context-window'} unknown={unknownWindows} view={providers} onChanged={onProvidersChanged} onError={onError} />}
         {id === 'connections' && <ConnectionsSettings onError={onError} />}
@@ -485,7 +482,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTa
         {needsValues && (!settingsReady ? <p className="page-note">Loading settings…</p> : <>
           {id === 'general' && values.onClose !== undefined && <WindowSettings values={values} commit={commit} />}
           {id === 'bots' && <BotSettings bot={bot} onManageBot={onManageBot} values={values} commit={commit}
-            onEditGuidance={onEditGuidance} preferences={preferences} onPreferences={onPreferences} onError={onError} />}
+            onEditGuidance={onEditGuidance} preferences={preferences} onPreferences={onPreferences} />}
           {id === 'safety' && <SafetySettings values={values} commit={commit} onTab={onTab} />}
           {id === 'model-details' && <ContextSettings values={values} saved={initial} commit={commit} />}
           {id === 'web' && <WebSettings values={values} saved={initial} commit={commit} />}

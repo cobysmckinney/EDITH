@@ -536,12 +536,12 @@ function installChatHandlers() {
   handle('chats:delete', chatId => chats.deleteChat(chatId));
   // The window's own preferences; a shorter automatic Done applies at once.
   handle('preferences:get', () => preferences.read());
-  handle('preferences:set', async changes => {
+  handle('preferences:set', orderedSettingsWriter(async changes => {
     const view = await preferences.set(changes);
     if (changes?.autoDoneDays !== undefined) runAutoDone();
     if (changes?.theme !== undefined) showTheme(view.theme);
     return view;
-  });
+  }));
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
   handle('chats:open-session', async (id, here = false) => { checkSessionId(id); const chat = await chats.openSession(id, { here }); sendSessions(); return chat; });

@@ -488,6 +488,24 @@ async function checkAddressSuggestions() {
   } finally { await js(`${calls}.restore()`); }
 }
 
+// A second click can put back the original choice before the first save returns.
+async function checkThemeChanges() {
+  const calls = 'window.a11yDemo.calls';
+  const theme = "document.querySelector('#setting-theme [aria-pressed=true]')?.textContent";
+  await js("window.a11yDemo.holdRequests('preferences')");
+  try {
+    await js("document.querySelector('#setting-theme button:last-child').click()");
+    await until(`${calls}.length === 1 && ${theme} === 'Dark'`, 'preview dark theme');
+    await js("document.querySelector('#setting-theme button:first-child').click()");
+    await until(`${calls}.length === 2 && ${theme} === 'System'`, 'restore system before the first save');
+    await js(`${calls}[0]({ theme: 'dark' })`);
+    await settle();
+    if (await js(`${theme} !== 'System'`)) failures.push('the first save reversed the second theme choice');
+    await js(`window.orion.preferences().then(original => ${calls}[1](original))`);
+    await until("document.querySelector('.settings-status')?.textContent.includes('Saved')", 'theme saved');
+  } finally { await js(`${calls}.restore()`); }
+}
+
 async function checkSettingsSearch() {
   const size = window.getContentSize();
   window.setContentSize(320, 430);
@@ -921,7 +939,10 @@ async function run() {
       await js(`document.getElementById(${JSON.stringify(tab)}).click()`);
       await until(`document.getElementById(${JSON.stringify(tab)})?.getAttribute('aria-selected') === 'true'`, `${tab} opens`);
       await check(`settings: ${tab.replace(/^settings-tab-/, '')}`);
-      if (tab === 'settings-tab-general') await checkForcedColors('.setting-toggle input');
+      if (tab === 'settings-tab-general') {
+        await checkForcedColors('.setting-toggle input');
+        await checkThemeChanges();
+      }
       if (tab === 'settings-tab-bots') await checkSaving();
       if (tab === 'settings-tab-models') await checkProviderEdit();
       if (tab === 'settings-tab-updates') await checkForcedColors('.channel-option input');

@@ -19,7 +19,7 @@ const NOTHING = () => {};
 // The place's page: Memory, Bots (with the scheduled tasks), Skills, Scripts and Changes
 // (Windows admin pack), History, Help or Settings; null for the chat.
 function placeContent({ page, bot, refresh, featurePacks, sessions, requests, handlers, onError, directory, timetable, list, onMain, onBack,
-  providers, onProvidersChanged, update, onStartTour, preferences, onPreferences, unknownWindows, textSize, onTextSize }) {
+  providers, onProvidersChanged, update, onStartTour, unknownWindows }) {
   const windowsAdmin = featurePacks?.windowsAdmin === true;
   switch (page) {
     case 'memory': return <MemoryPage refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={NOTHING} onOpenSession={handlers.openSession} />;
@@ -34,8 +34,9 @@ function placeContent({ page, bot, refresh, featurePacks, sessions, requests, ha
     case 'settings': return <SettingsPanel initial={requests.settings} target={requests.settingsTarget} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}
       bot={bot} onManageBot={handlers.manageBot} onEditGuidance={handlers.editGuidance} refresh={refresh} configWarnings={requests.configWarnings}
       providers={providers} onProvidersChanged={onProvidersChanged} onUseModel={handlers.switchModel} onStartTour={onStartTour}
-      update={update} pending={requests.pendingSettings}
-      preferences={preferences} onPreferences={onPreferences} unknownWindows={unknownWindows} textSize={textSize} onTextSize={onTextSize} />;
+      update={update} values={requests.displayed.settings} unknownWindows={unknownWindows}
+      preferences={requests.displayed.preferences} onPreferences={requests.savePreferences}
+      textSize={requests.displayed.textSize} onTextSize={requests.chooseTextSize} />;
     default: return null;
   }
 }
@@ -81,7 +82,7 @@ export function SectionPage(props) {
       <SidebarOpener />
       <IconButton id="place-back" icon="back" size={18} label={returnToList ? 'Back to bots' : returnToSettings ? 'Back to Settings' : 'Back to bot'} onClick={onBack} title="Back (Esc)" />
       <h1>{title}</h1>
-      {props.page === 'settings' && <SettingsStatus saving={props.requests.pendingSettings.length > 0}
+      {props.page === 'settings' && <SettingsStatus saving={props.requests.saving}
         error={props.requests.settingsError} saved={props.requests.settingsSaved} />}
     </header>
     {content}

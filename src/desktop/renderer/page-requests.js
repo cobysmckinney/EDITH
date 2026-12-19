@@ -3,19 +3,22 @@
 // on one item, History with its search taking the
 // keyboard, and for the chat a message to compose, a file to attach or a
 // search match to reveal. Each request is { ..., nonce } and lasts one visit.
-import { useCallback, useEffect, useState } from 'react';
-import { useStableCallback } from './ui.jsx';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLoader, useStableCallback } from './ui.jsx';
 import { latestOnly } from './latest-only.js';
 import { orion } from './bots-view.js';
 import { USAGE_SETTINGS_TAB, SCHEDULE_PLACE } from './nav-view.js';
 
 const api = window.orion;
+const DEFAULT_PREFERENCES = { autoDoneDays: 7, showUsage: false, modelDone: true, theme: 'system' };
 
 const warningList = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
 
 // page: what the window shows (useWorkspaceLayout); openPage shows a page;
 // closeSidebarIfNarrow makes room for it; storeRef: the chat store, current.
 export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef }) {
+  const { data: preferences, setData: setPreferences } = useLoader(api.preferences);
+  const { data: textSize, setData: setTextSize } = useLoader(api.textSize);
   const [settings, setSettings] = useState(null);
   const [settingsReads] = useState(latestOnly);
   const [settingsError, setSettingsError] = useState('');
@@ -61,22 +64,35 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
       if (current()) receiveSettings(view);
     } catch (error) { if (current()) setSettingsError(error.message); }
   }, []);
-  const saveSettings = useStableCallback(async values => {
-    // Each response is a snapshot. Overlay the remaining edits until their
-    // own responses arrive, without keeping the search key in React state.
+  // Overlay edits in submission order until their own replies arrive.
+  // A rejected edit then reveals only that field's last saved value.
+  const commit = useStableCallback(async (group, values) => {
     const preview = { ...values };
-    delete preview.searchKey;
-    setPendingSettings(pending => [...pending, preview]);
+    delete preview.searchKey; // Never keep credentials with the pending edits.
+    const edit = { group, preview };
+    setPendingSettings(pending => [...pending, edit]);
     setSettingsError('');
     try {
-      const view = await api.saveSettings(values);
-      settingsReads.start(); // A read from reopening Settings may still be on its way.
-      receiveSettings(view);
+      if (group === 'preferences') setPreferences(await api.setPreferences(values));
+      else if (group === 'textSize') setTextSize(await api.setTextSize(values.size));
+      else {
+        const view = await api.saveSettings(values);
+        settingsReads.start(); // An earlier read may still be on its way.
+        receiveSettings(view);
+      }
       setSettingsSaved(true);
       return true;
     } catch (error) { setSettingsError(error.message); return false; }
-    finally { setPendingSettings(pending => pending.filter(edit => edit !== preview)); }
+    finally { setPendingSettings(pending => pending.filter(item => item !== edit)); }
   });
+  const saveSettings = useCallback(values => commit('settings', values), [commit]);
+  const savePreferences = useCallback(values => commit('preferences', values), [commit]);
+  const chooseTextSize = useCallback(size => commit('textSize', { size }), [commit]);
+  const displayed = useMemo(() => {
+    const views = { settings, preferences: preferences ?? DEFAULT_PREFERENCES, textSize };
+    for (const { group, preview } of pendingSettings) views[group] = { ...views[group], ...preview };
+    return views;
+  }, [settings, preferences, textSize, pendingSettings]);
 
   // The bot may have just opened, before the active id reaches the window.
   const compose = useCallback((text, { chatId = storeRef.current.selectedChatId, append = false } = {}) => {
@@ -128,7 +144,8 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   }), []);
 
   return {
-    navigate, settings, settingsError, settingsSaved, configWarnings, pendingSettings, settingsTarget, setSettingsTab, saveSettings,
+    navigate, settings, displayed, settingsError, settingsSaved, configWarnings, saving: pendingSettings.length > 0,
+    settingsTarget, setSettingsTab, saveSettings, savePreferences, setTextSize, chooseTextSize,
     composeRequest, compose, consumeCompose, revealRequest, revealIn, consumeReveal, attachRequest, requestAttach,
     botFocus, showBots, memoryFocus, showMemory, helpRequest, showHelp, historySearch, searchHistory,
   };

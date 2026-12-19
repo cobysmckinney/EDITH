@@ -1,0 +1,1 @@
+Changes to appearance and bot preferences show immediately. If you make a second choice before the first finishes saving, Orion keeps your latest choice visible and reports any save problem in the Settings header.

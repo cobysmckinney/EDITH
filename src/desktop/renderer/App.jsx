@@ -136,21 +136,7 @@ function useUncleanExitNotice(onDetails) {
   return { notice, dismiss, details };
 }
 
-// The window's own preferences, and its text size (the zoom level, which
-// Ctrl+= and Ctrl+- also change): { level, percent, size }.
-function useWindowPreferences() {
-  const [preferences, setPreferences] = useState({ autoDoneDays: 7, showUsage: false, modelDone: true, theme: 'system' });
-  const [textSize, setTextSize] = useState(null);
-  useEffect(() => {
-    api.preferences().then(setPreferences, () => { /* the defaults stay */ });
-    api.textSize?.().then(setTextSize, () => { /* shown once it changes */ });
-  }, []);
-  const save = useCallback(changes => api.setPreferences(changes).then(view => { setPreferences(view); return view; }), []);
-  const chooseTextSize = useCallback(size => api.setTextSize(size).then(view => { setTextSize(view); return view; }), []);
-  return { preferences, save, textSize, setTextSize, chooseTextSize };
-}
-
-// "<title>" is Done and in History, with Undo (board M2).
+// Undo returns completed work from History.
 function DoneNotice({ notice, onUndo, onDismiss }) {
   if (!notice) return null;
   return <div className="toast done-toast" role="status">
@@ -197,7 +183,6 @@ export function App() {
   const { providers, setProviders } = useProviders(report, chat?.model, refresh);
   const handlers = useChatHandlers({ store, storeRef, dispatch, report, layout, pages: requests, reloadBots, setProviders });
   const openMain = useCallback(() => handlers.openBot(orion.id), []);
-  const windowPreferences = useWindowPreferences();
   // Models whose context window is not known, for Settings, AI model (#742); a
   // new list only when the models change.
   const windowsKey = unknownWindows(store.chats).map(item => `${item.providerId}\n${item.model}`).join('\n');
@@ -288,7 +273,7 @@ export function App() {
       case 'settings': navigate('settings', undefined, 'search'); break;
       case 'shortcuts': requests.showHelp('shortcuts'); break;
       case 'zoom-in': case 'zoom-out': case 'zoom-reset':
-        api.zoom(id.slice(5)).then(view => { windowPreferences.setTextSize(view); setToast(`Text size ${view.percent}%`); }, report); break;
+        api.zoom(id.slice(5)).then(view => { requests.setTextSize(view); setToast(`Text size ${view.percent}%`); }, report); break;
       default: break;
     }
   });
@@ -348,7 +333,7 @@ export function App() {
     return <FirstRunWindow firstRun={firstRun} providers={providers} onProvidersChanged={setProviders}
       launched={launched} version={store.updateStatus?.current?.version} onSplashGone={setSplashGone} />;
   }
-  return <NavigationContext.Provider value={navigate}><PreferencesContext.Provider value={windowPreferences.preferences}><ChatActionsContext.Provider value={handlers.chatActions}><SidebarOpenerContext.Provider value={sidebarOpener}><WhatsNewContext.Provider value={whatsNew}>
+  return <NavigationContext.Provider value={navigate}><PreferencesContext.Provider value={requests.displayed.preferences}><ChatActionsContext.Provider value={handlers.chatActions}><SidebarOpenerContext.Provider value={sidebarOpener}><WhatsNewContext.Provider value={whatsNew}>
     <MinuteClock><div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${panelShown ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
     {!sidebarOverlay && page === 'chat' && chat && <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>}
     <Announcer list={list} selectedChatId={selectedId} />
@@ -388,10 +373,8 @@ export function App() {
           <ErrorBoundary area="page" resetKey={page}>
           <SectionPage page={page} bot={summary?.botId ? shownBot : mainBot} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions}
             requests={requests} handlers={handlers} onError={report} directory={directory} timetable={timetable} list={list}
-            onMain={openMain}
-            providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
-            preferences={windowPreferences.preferences} onPreferences={windowPreferences.save} unknownWindows={windowsUnknown}
-            textSize={windowPreferences.textSize} onTextSize={windowPreferences.chooseTextSize} />
+            onMain={openMain} providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
+            unknownWindows={windowsUnknown} />
           </ErrorBoundary>
         </div>
         {browserShown && <ErrorBoundary key={selectedId} area="browser"><BrowserPanel view={browser.view.chatId === selectedId ? browser.view : { ...EMPTY_BROWSER_VIEW, chatId: selectedId }} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}
