@@ -86,6 +86,15 @@ export function toolFinishedOutput(tool, result, nested, { activityVisible = fal
   return { failed, error, lines };
 }
 
+export function showToolOutput({ error, lines }, { run, ui, out, color }) {
+  if (run) run.steps++;
+  if (error) {
+    if (run) run.errors++;
+    ui.message("ERROR", error);
+  }
+  for (const { text, tone } of lines) out(color[tone](text));
+}
+
 // The wording of a tool approval. always: whether "always" is offered;
 // alwaysText: what it saves ("skips this prompt ..."); unavailableText: why
 // it is not offered. With an effect (src/approval-wording.js) the heading is
@@ -156,6 +165,28 @@ export function credentialPrompt({ host, address } = {}, clean = terminalText) {
   return {
     title: `Credential for ${clean(host ?? "")}${address ? ` (${clean(address)})` : ""}`,
     note: "Stored encrypted for your Windows account (DPAPI); the model only sees the credential name. An empty user name cancels.",
+  };
+}
+
+// Both terminal front ends supply a line reader. A password never appears
+// in a default label and must be entered after its prompt is visible.
+export function terminalPrompts({ read, announce, clean = terminalText }) {
+  return {
+    async ask(label, secret = false, { initial, cancelMessage } = {}) {
+      const hint = !secret && typeof initial === "string" && initial ? ` [default: ${initial}]` : "";
+      const answer = await read(clean(label) + clean(hint), { secret, fresh: secret });
+      if (answer === null) throw new Error(cancelMessage || "Cancelled.");
+      return answer || (secret ? initial || "" : "");
+    },
+
+    async requestCredential({ host, address, signal } = {}) {
+      if (signal?.aborted) return null;
+      announce(credentialPrompt({ host, address }, clean));
+      const username = await read("User name (DOMAIN\\user)", { signal, fresh: true, commands: false });
+      if (!username?.trim() || signal?.aborted) return null;
+      const password = await read("Password", { signal, fresh: true, secret: true });
+      return password && !signal?.aborted ? { username: username.trim(), password } : null;
+    },
   };
 }
 

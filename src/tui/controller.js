@@ -14,13 +14,12 @@ import { terminalText, formatToolApproval, createColorizer } from "../ui-helpers
 import { createMarkdownRenderer } from "../terminal-markdown.js";
 import { commandSuggestions, compactLine, describeTool } from "../repl-style.js";
 import { toolStepSummary } from "../tool-presentation.js";
-import { isToolFailure } from "../tool-results.js";
 import { outcomeTone } from "../outcomes.js";
 import { isReplyRole } from "../ui-roles.js";
 import { appendTail } from "../desktop/step-progress.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
-  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally, problemText,
+  toolFinishedOutput, showToolOutput, approvalText, optionAnswer, learnedText, continuationText, terminalPrompts, editGuidanceExternally, problemText,
 } from "../terminal-ui-shared.js";
 import * as editor from "./editor.js";
 
@@ -590,28 +589,22 @@ export function createTuiController({ now = Date.now } = {}) {
 
     // Live output of a running step (run_shell and the like): its last lines.
     toolProgress(tool, text) {
-      const step = [...steps].reverse().find((item) => item.tool === tool && item.status === "running");
+      const step = steps.findLast((item) => item.tool === tool && item.status === "running");
       if (!step) return;
       step.progress = appendTail(step.progress, text, { maxChars: 600, maxLines: 3 });
       changed();
     },
 
     toolFinished(tool, result, nested) {
-      if (run) run.steps++;
-      const failed = isToolFailure(result);
-      const step = [...steps].reverse().find((item) => item.tool === tool && item.status === "running")
-        ?? [...steps].reverse().find((item) => item.tool?.name === tool?.name && item.status === "running");
+      const output = toolFinishedOutput(tool, result, nested, { activityVisible });
+      const step = steps.findLast((item) => item.tool === tool && item.status === "running")
+        ?? steps.findLast((item) => item.tool?.name === tool?.name && item.status === "running");
       if (step) {
-        step.status = failed ? "failed" : "done";
+        step.status = output.failed ? "failed" : "done";
         step.progress = "";
-        step.summary = compactLine(toolStepSummary(tool, result, failed), 100);
+        step.summary = compactLine(toolStepSummary(tool, result, output.failed), 100);
       }
-      const { error, lines } = toolFinishedOutput(tool, result, nested, { activityVisible });
-      if (error) {
-        if (run) run.errors++;
-        ui.message("ERROR", error);
-      }
-      for (const line of lines) out(color[line.tone](line.text));
+      showToolOutput(output, { run, ui, out, color });
       changed();
     },
 
@@ -776,12 +769,7 @@ export function createTuiController({ now = Date.now } = {}) {
       return openCard(card, signal);
     },
 
-    async ask(label, secret = false, options = {}) {
-      const initial = !secret && typeof options.initial === "string" && options.initial ? ` [default: ${options.initial}]` : "";
-      const answer = await readLine(`${plain(label)}${plain(initial)}`, { secret, fresh: secret });
-      if (answer === null) throw new Error(options.cancelMessage || "Cancelled.");
-      return answer || (secret ? options.initial || "" : "");
-    },
+    ...terminalPrompts({ read: readLine, clean: plain, announce: ({ title, note }) => ui.notice(title, note) }),
 
     // ask_user (src/agent/ask-user.js): a number or ↑↓ picks a choice, other
     // text is the answer, and an empty answer leaves it unanswered.
@@ -800,19 +788,6 @@ export function createTuiController({ now = Date.now } = {}) {
     setContinuation(value) {
       const text = continuationText(value, plain);
       if (text) out(color.dim(`  ${text}`));
-    },
-
-    // A remote host's credential: the password is read hidden and never kept
-    // in history. Resolves { username, password } or null (cancelled).
-    async requestCredential({ host, address, signal } = {}) {
-      if (signal?.aborted) return null;
-      const prompt = credentialPrompt({ host, address }, plain);
-      ui.notice(prompt.title, prompt.note);
-      const username = await readLine("User name (DOMAIN\\user)", { signal, fresh: true, commands: false });
-      if (username === null || !username.trim()) return null;
-      const password = await readLine("Password", { signal, secret: true, fresh: true });
-      if (password === null || !password) return null;
-      return { username: username.trim(), password };
     },
 
     async pickModel(models, total) {

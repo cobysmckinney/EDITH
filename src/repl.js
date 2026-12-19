@@ -10,7 +10,7 @@ import { outcomeTone } from "./outcomes.js";
 import { isReplyRole } from "./ui-roles.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
-  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally, problemText,
+  toolFinishedOutput, showToolOutput, approvalText, optionAnswer, learnedText, continuationText, terminalPrompts, editGuidanceExternally, problemText,
 } from "./terminal-ui-shared.js";
 
 const ROLE_COLORS = {
@@ -198,9 +198,9 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   }
 
   // With no line in progress the prompt opens before this returns.
-  function readFresh(promptText, options = {}) {
-    const read = () => readLine(promptText, { ...options, fresh: true });
-    if (!hasDraft()) return read();
+  function readPrompt(label, options) {
+    const read = () => readLine(`  ${label}: `, options);
+    if (!options.fresh || !hasDraft()) return read();
     return settleDraft(options.signal).then((settled) => settled ? read() : null);
   }
 
@@ -380,13 +380,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     },
 
     toolFinished(tool, result, nested) {
-      if (run) run.steps++;
-      const { error, lines } = toolFinishedOutput(tool, result, nested, { activityVisible });
-      if (error) {
-        if (run) run.errors++;
-        ui.message("ERROR", error);
-      }
-      for (const line of lines) out(color[line.tone](line.text));
+      showToolOutput(toolFinishedOutput(tool, result, nested, { activityVisible }), { run, ui, out, color });
     },
 
     showStatus() {
@@ -527,15 +521,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       }
     },
 
-    async ask(label, secret = false, options = {}) {
-      const initial = !secret && typeof options.initial === "string" && options.initial
-        ? ` [default: ${options.initial}]`
-        : "";
-      const promptText = `  ${terminalText(label)}${terminalText(initial)}: `;
-      const answer = await (secret ? readFresh(promptText, { secret }) : readLine(promptText));
-      if (answer === null) throw new Error(options.cancelMessage || "Cancelled.");
-      return answer || (secret ? options.initial || "" : "");
-    },
+    ...terminalPrompts({ read: readPrompt, announce: ({ title, note }) => out(`\n${color.bold(title)}\n${note}`) }),
 
     // ask_user (src/agent/ask-user.js): the question, its numbered choices,
     // then one line: a number picks a choice, other text is the answer, and
@@ -554,20 +540,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     setContinuation(value) {
       const text = continuationText(value);
       if (text) out(color.dim(`  ${text}`));
-    },
-
-    // Secure credential prompt for a remote host: the password is read with
-    // hidden input and never echoed or kept in history. Resolves
-    // { username, password } or null (cancelled).
-    async requestCredential({ host, address, signal } = {}) {
-      if (signal?.aborted) return null;
-      const prompt = credentialPrompt({ host, address });
-      out(`\n${color.bold(prompt.title)}\n${prompt.note}`);
-      const username = await readFresh("  User name (DOMAIN\\user): ", { signal, commands: false });
-      if (username === null || !username.trim()) return null;
-      const password = await readFresh("  Password: ", { signal, secret: true });
-      if (password === null || !password) return null;
-      return { username: username.trim(), password };
     },
 
     async pickModel(models, total) {
