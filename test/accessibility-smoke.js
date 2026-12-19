@@ -99,6 +99,8 @@ async function zoomTo(factor) {
 
 // Reflow at 200%: the page does not scroll sideways.
 async function reflow(screen) {
+  // A check can be nested inside a keyboard scenario already at 200%.
+  const originalZoom = window.webContents.getZoomFactor();
   await zoomTo(2);
   try {
     const overflow = await js(`(() => {
@@ -113,7 +115,7 @@ async function reflow(screen) {
     })()`);
     if (overflow) failures.push(`${screen}: scrolls sideways at 200% zoom: ${overflow}`);
   } finally {
-    await zoomTo(1);
+    await zoomTo(originalZoom);
   }
 }
 
@@ -204,6 +206,7 @@ async function checkNewChat() {
   window.setContentSize(680, 860);
   await zoomTo(2);
   try {
+    const compactWidth = await js('innerWidth');
     await until("!!document.querySelector('.show-sidebar')", 'the compact sidebar gives way to the chat');
     await js("document.querySelector('.show-sidebar').focus()");
     await shortcut('K', true);
@@ -302,7 +305,7 @@ async function checkNewChat() {
     await until("!document.getElementById('side-panel') && document.activeElement.id === 'input'", 'Escape closes the answer');
     await js("document.getElementById('input').select()");
     await window.webContents.insertText(draft);
-    await until(`document.getElementById('input').value === ${JSON.stringify(draft)}`, 'the compact draft');
+    await until(`innerWidth === ${compactWidth} && document.getElementById('input').value === ${JSON.stringify(draft)}`, 'the draft at 200% zoom');
     compactHeight = await js("document.getElementById('input').clientHeight");
   } finally {
     await zoomTo(1);

@@ -13,8 +13,11 @@ async function openWindow() {
   const offline = session.fromPartition('orion-demo');
   offline.webRequest.onBeforeRequest(({ url }, reply) => reply({ cancel: !url.startsWith(base) && !url.startsWith('data:') }));
   offline.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
-  const window = new BrowserWindow({ show: false, width: 1280, height: 860, backgroundColor: '#000000',
+  const window = new BrowserWindow({ show: false, backgroundColor: '#000000',
     webPreferences: { session: offline, backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  // Windows clamps the initial window to the display. Size the hidden
+  // content after creation so the wide layout fits even on a small runner.
+  window.setContentSize(1280, 860);
   const page = window.webContents;
   page.setWindowOpenHandler(() => ({ action: 'deny' }));
   page.on('will-navigate', event => event.preventDefault());
