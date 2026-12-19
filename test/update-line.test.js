@@ -131,10 +131,10 @@ test("App saves the restore before Restart and brings the chat and draft back", 
   assert.match(app, /restoreUnsent\(/);
 });
 
-function controlsFor(status, api) {
+function controlsFor(status, updates) {
   const errors = [], draft = { chatId: "chat-00000000000a", text: "Keep this thought" };
   let pending, saves = 0;
-  const actions = createUpdateActions(api, {
+  const actions = createUpdateActions({ updates }, {
     current: () => status,
     beforeRestart() { saves++; return saveRestartRestore(draft); },
     onStatus: next => { status = next; },

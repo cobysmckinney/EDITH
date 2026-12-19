@@ -230,7 +230,7 @@ export function App() {
     return saveRestartRestore({ chatId, text });
   }, []);
   const [pendingUpdate, setPendingUpdate] = useState(null);
-  const [updateActions] = useState(() => createUpdateActions(api.updates, {
+  const [updateActions] = useState(() => createUpdateActions(api, {
     current: () => storeRef.current.updateStatus, beforeRestart: prepareRestart, onPending: setPendingUpdate, onError: report,
     onStatus: view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() }),
   }));

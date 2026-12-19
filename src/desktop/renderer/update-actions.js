@@ -34,17 +34,17 @@ export function createUpdateActions(api, { current, onStatus, onPending, onError
     // A delayed startup query must never displace a newer status event.
     async load() {
       if (current()) return;
-      return reading ??= api.status().then(next => {
+      return reading ??= api.updates.status().then(next => {
         if (!current()) onStatus(next);
       }).finally(() => { reading = null; });
     },
-    check: () => run(api.check, { phase: 'checking' }),
-    choose: channel => run(() => api.setChannel(channel), { phase: 'checking', channel }),
-    install: () => run(api.install, { phase: 'installing', progress: { phase: 'installing' } }),
-    turnOn: () => run(api.turnOnAutomatic, { phase: 'installing', progress: { phase: 'turning-on' } }),
-    restart: () => restart(api.restart),
-    retry: () => restart(api.retry),
-    dismiss: () => api.dismissFallback().catch(onError),
+    check: () => run(api.updates.check, { phase: 'checking' }),
+    choose: channel => run(() => api.updates.setChannel(channel), { phase: 'checking', channel }),
+    install: () => run(api.updates.install, { phase: 'installing', progress: { phase: 'installing' } }),
+    turnOn: () => run(api.updates.turnOnAutomatic, { phase: 'installing', progress: { phase: 'turning-on' } }),
+    restart: () => restart(api.updates.restart),
+    retry: () => restart(api.updates.retry),
+    dismiss: () => api.updates.dismissFallback().catch(onError),
   };
 }
 
