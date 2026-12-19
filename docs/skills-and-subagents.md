@@ -2,7 +2,13 @@
 
 ## Skills
 
-A skill (workflow) is Markdown instructions Orion follows for a kind of task. Six ship with Orion: ticket-triage, browser-research, inbox-triage, data-entry, weekly-review and troubleshooting. Personal skills are files in `~/.orion/skills`. Browse them on the Skills page or with `/skills`, and start one with `/skills run <name> <task>`:
+A skill is a set of Markdown instructions a bot can follow for a recurring task. Every bot has six built-in skills for ticket triage, web research, inbox triage, data entry, weekly reviews and troubleshooting.
+
+Right-click a bot in the sidebar to open **Skills** or **Memory**. Its chat and scheduled tasks share its personal skills, memories and suggestions. Ask the bot a question such as “What did we decide about the May digest?” to recall its past conversations and scheduled work.
+
+Your existing skills and memories stay with Orion in `~/.orion/skills` and `~/.orion/memory`. Each additional bot starts with empty folders under `~/.orion/bots/<id>/`. You can give two bots different instructions under the same skill name.
+
+In a chat, use `/skills` to list workflows and `/skills run <name> <task>` to start one.
 
 ```
 /skills run ticket-triage Review the unassigned queue; propose changes only.
@@ -19,15 +25,17 @@ summary: Reconciles the ledger and sends the close report.
 
 Without them the title is the skill's first `# heading`, else its id, and the summary is its description, else its first paragraph. Both are worked out on this computer, never by the model, and only the Skills page shows them; Orion keeps them when it updates a learned skill but never writes them itself. A skill saved by `/learn` also shows the source it was learned from.
 
-Matching task words select the relevant built-in instructions; naming a workflow selects it too, and the model can load any workflow from the skill index with `use_skill`. Other workflows appear as short catalog entries to save context; personal skills too, until their names match the task or `/skills run` selects them. Selected skills get the prompt budget first. Each request carries at most 6,000 characters of selected workflow text: one workflow at a time, those loaded with `use_skill` first; one that does not fit is named instead, and a personal skill longer than that is read from its file when the task needs it. Built-in names are reserved: choose a different name for a personal variant. A file in `~/.orion/skills` that cannot be loaded (longer than 32,000 characters, or with a malformed `edith-skill-metadata` block) is left out; Activity names it with the reason once, and `/skills` lists it under Skipped files. Skills are instructions for the model, not app integrations or enforced timers; give them your application, rubric and permitted changes.
+Name a workflow in your message or use `/skills run` to select it. The model can also select a workflow from the bot’s catalog with `use_skill`. Each request carries up to 6,000 characters of selected instructions. A longer personal skill can be read from its file as needed. Other skills appear as short catalog entries.
+
+Choose a different name for a personal variant of a built-in skill. If a file exceeds 32,000 characters or has a malformed `edith-skill-metadata` block, Activity explains why the file was skipped. The `/skills` command lists it under Skipped files.
 
 ## Learning skills from your work
 
-Orion learns from its own work. After a finished task with at least five tool calls, a correction from you, a skill whose steps failed and were then fixed, or "remember how to do this", one background model call (same provider and model, at most 2,000 output tokens) reviews a redacted record of the task and may create or update a skill in `~/.orion/skills` or save a memory.
+After a finished task with at least five tool calls, a correction from you, a skill whose steps failed and were then fixed, or “remember how to do this”, one background model call reviews a redacted record of the task. It uses the same provider and model with up to 2,000 output tokens and may create or update a personal skill or save a memory for that bot.
 
-Learned skills carry their origin, version and usage counts in front matter; earlier versions stay in `~/.orion/skills/.history`. Skills containing secrets, approval bypasses or Orion settings are rejected; built-in skills are never changed. `/skills undo <name>` restores a skill's previous version. `/skills curate` merges near-duplicate learned skills and archives those unused for 60 days in `~/.orion/skills/.archive` (nothing is deleted). A merge is written from the full text of the skills it replaces; when they are too long together to send in one pass, the merge is queued for review on the Skills page instead of applied.
+Learned skills carry their origin, version and usage counts in front matter. Earlier versions stay in `.history` in that bot’s skills folder. Orion rejects skills containing secrets, approval bypasses or Orion settings and keeps built-in skills unchanged. Use `/skills undo <name>` to restore a previous version. The `/skills curate` command merges near-duplicate learned skills and moves those unused for 60 days to `.archive`. If the full text of a proposed merge is too long for one pass, the bot queues it for review under **Skills**.
 
-`LEARNING` (auto, suggest or off in Settings, Learning details) and the `LEARNING_*` keys in [Configuration](configuration.md#learning) set how much it learns. `session_search` lets Orion recall earlier conversations by keyword (its index is in `~/.orion/index`, brought up to date at each search; a deleted or pruned session leaves it at once).
+`LEARNING` and the `LEARNING_*` keys in [Configuration](configuration.md#learning) set how much the bots learn. They share a daily review limit. The `session_search` tool refreshes a local keyword index in `~/.orion/index` and searches the current bot’s sessions. Deleting or pruning a session removes it from the index.
 
 ## Learning from documents: /learn
 
@@ -39,15 +47,15 @@ Learned skills carry their origin, version and usage counts in front matter; ear
 /learn how I just filed that expense report
 ```
 
-The source is whatever you describe: a folder of SOPs or manuals, one document (text, PDF, Word, Excel, PowerPoint), a web page, a workflow you spell out, what was just done in the conversation, or attached files. There is no separate import step: `/learn` starts an ordinary task, and Orion reads the source with its usual tools, one document at a time, and saves one skill per procedure (usually one per SOP) in `~/.orion/skills` with `save_skill`.
+You can describe a folder of manuals, a document (text, PDF, Word, Excel, PowerPoint), a web page, a workflow, work from the conversation or attached files. During the task the bot reads one document at a time with its usual tools and uses `save_skill` to save one skill per procedure in its skills folder.
 
 Each skill has the built-in workflows' shape (When to use, Before starting, Procedure, Pitfalls, Verification), ends with the document it came from, and keeps the source's order, roles, thresholds and required approvals as steps where Orion stops and asks; nothing the source does not say is added. Orion then follows a learned skill whenever a task matches it.
 
-Saves follow the chat's approval mode: in ask mode every skill is shown first; in auto mode they are saved and listed in the report. Skills are saved only while the `/learn` task runs (`/continue` keeps it; any other message ends it); outside it, `save_skill` always asks. Learning a changed source again updates the same skills, and earlier versions stay in their history (`/skills undo <name>`). The background learning loop never rewrites a `/learn` skill (it may suggest a change for your review) and `/skills curate` never merges or archives one. In the desktop app, Skills, Learn from documents starts the command.
+During a `/learn` task, the bot saves skills automatically subject to your safety rules and lists them in its report. Continue with `/continue`. A new message ends the learning task. Outside that task, `save_skill` asks for confirmation. Learning a changed source again updates the same skills and keeps earlier versions for `/skills undo <name>`. Background reviews can suggest changes to a skill learned from a source, but only you can approve them. The curator leaves these skills alone. In the desktop app, open **Skills** and choose **Learn from documents**.
 
 ## Teaching a skill: /author-skill
 
-`/author-skill <name> [description]` teaches Orion a new skill by describing the task in conversation. Orion asks follow-up questions (and may explore a live application or website itself) until it understands the task, then saves `~/.orion/skills/<name>.md` with `save_skill`, with your approval. The name is lowercase letters, digits and dashes. Like a learned skill, it is refused if it holds a password, key or token, tells Orion to skip approvals, or changes Orion's own settings, and it is saved with a history (`/skills undo <name>`). Existing skills are never overwritten.
+Use `/author-skill <name> [description]` to teach a bot a new skill in conversation. The bot asks follow-up questions until it understands the task, then asks permission to save `<name>.md` in its skills folder. Use lowercase letters, digits and dashes in the name. The same safety checks and undo command apply as for other learned skills. Existing skills keep their contents.
 
 ## Subagents
 
