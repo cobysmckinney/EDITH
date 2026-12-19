@@ -31,7 +31,7 @@ New specialists start with a separate working folder and browser profile. Older 
 
 Finish any work in progress before switching. Saving closes the bot's tabs and stops its active browser downloads. Switching back restores its previous folder and browser profile. Renaming or deleting the bot leaves its files in place. Clearing data in a shared profile signs out everyone using it.
 
-To remove a specialist, choose **Manage → Profile → Delete bot**. Review the task count and what will be kept. If the bot has used a separate browser, you can clear its site data, cache and browsing history here, even after switching to shared sign-ins. Shared browser data stays in place.
+To remove a specialist, choose **Manage → Profile → Delete bot**. Expand **Review tasks** to see the names and schedules that would be removed. If a task is added or replaced during review, Orion stops the deletion and refreshes the list. If the bot has used a separate browser, you can clear its site data, cache and browsing history here, even after switching to shared sign-ins. Shared browser data stays in place.
 
 ## Scheduled tasks
 

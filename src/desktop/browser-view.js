@@ -15,12 +15,10 @@
 // address and title, and loads again when used or its chat is viewed), and
 // a chat's tabs close when it is settled (Done) or closed (#810).
 //
-// Sign-ins live in the browser's own profile (~/.edith/browser): cookies and
-// site data stay on this computer and are never read by Orion or sent to a
-// model; the model sees only the pages it is shown. The profile, its
-// sign-ins and the bookmarks are one for every chat (plan decision D7): a
-// site's account state is shared, so one chat signing out of a site signs
-// the others out of it too.
+// A bot and its scheduled runs use the same profile for sign-ins. A
+// specialist can have its own or use Orion's shared one. Bookmarks are
+// shared across profiles. Cookies and site data stay in the browser.
+// The model sees only the pages it is shown.
 //
 // Each tab is a WebContentsView. The tab on display sits in the main window
 // at the bounds the renderer reports. Every other tab sits in a hidden

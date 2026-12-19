@@ -444,8 +444,8 @@ function removeJobPlan(id, check) {
   return { change, result: foundJob(found, id) };
 }
 
-export function removeJob(id, path = SCHEDULE_PATH) {
-  return writeJobs(removeJobPlan(id), path);
+export function removeJob(id, path = SCHEDULE_PATH, check) {
+  return writeJobs(removeJobPlan(id, check), path);
 }
 
 export async function removeJobAsync(id, path = SCHEDULE_PATH, check) {
@@ -677,12 +677,13 @@ export function listScheduledTasksTool(_args, { state } = {}) {
 // remove: how the job is removed. The tool is registered with the
 // scheduler's removal, which also stops a run in progress (features/bots.js);
 // this module only knows the store.
-export function cancelScheduledTaskTool(args = {}, remove = removeJob, owner = null) {
+export function cancelScheduledTaskTool(args = {}, remove, owner = null) {
   try {
-    const target = findJob(args.id);
-    if (owner && target?.ownerBotId !== owner) return { error: `No scheduled task with id ${args.id}. Use list_scheduled_tasks.` };
-    if (isBotJob(target)) return { error: `${args.id} is a bot; delete it with bot_delete.` };
-    const job = remove(args.id);
+    const check = (_, target) => {
+      if (owner && target.ownerBotId !== owner) throw new Error(`No scheduled task with id ${args.id}. Use list_scheduled_tasks.`);
+      if (isBotJob(target)) throw new Error(`${args.id} is a bot; delete it with bot_delete.`);
+    };
+    const job = remove ? remove(args.id, check) : removeJob(args.id, undefined, check);
     return { action: "task_cancelled", id: job.id, name: job.name };
   }
   catch (error) { return { error: error.message }; }

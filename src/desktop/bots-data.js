@@ -3,7 +3,7 @@
 // never trusted.
 import { isRecord as record } from '../is-record.js';
 import {
-  listBots, tasksOf, findBot, createBotAsync, updateBotAsync, changeBotComputer, queueBotRunAsync, deleteBotAsync, writeNotebookAsync, restorePreviousNotebookAsync, restoreNotebookVersionAsync, notebookHistory,
+  listBots, botRemovalCheck, findBot, createBotAsync, updateBotAsync, changeBotComputer, queueBotRunAsync, deleteBotAsync, writeNotebookAsync, restorePreviousNotebookAsync, restoreNotebookVersionAsync, notebookHistory,
   notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReportedAsync, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
@@ -144,24 +144,11 @@ async function removeBot(bot, review, closeBot, clearBotProfile) {
   if (!validRemoval(review)) throw new Error('Invalid bot removal.');
   const profile = review?.clearBrowser ? checkProfileKey(bot.computer?.key) : null;
   if (profile && !clearBotProfile) throw new Error('The bot’s browser is unavailable.');
-  let expected;
-  const check = jobs => {
-    const bots = listBots(jobs);
-    const current = bots.find(other => other.id === bot.id);
-    if (!current) throw new Error('That bot no longer exists.');
-    const ids = tasksOf(bot.id, jobs).map(task => task.id);
-    if (current.schedule) ids.push(bot.id);
-    expected ??= new Set(review?.taskIds ?? ids);
-    if ((review && ids.length !== review.tasks) || ids.length !== expected.size || ids.some(id => !expected.has(id))) {
-      throw new Error('The task list changed. Review this bot’s tasks before deleting it.');
-    }
-    if (profile && current.computer?.key !== profile) throw new Error('This bot’s browser changed. Review it before deleting.');
-    if (profile && bots.some(other => other !== current && other.computer?.key === profile)) throw new Error('Another bot uses this browser profile.');
-  };
-  check(readJobs());
+  const check = botRemovalCheck(bot, review, profile);
+  check();
   await closeBot?.(bot.id);
   if (profile) {
-    check(readJobs());
+    check();
     await clearBotProfile(profile);
   }
   try { await deleteBotAsync(bot.id, check); }

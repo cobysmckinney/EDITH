@@ -1,31 +1,24 @@
 # Do a task regularly
 
-Orion can do a job on a schedule, or whenever you ask, without a reminder each time.
-
-- A **bot** learns from each run: it keeps a notebook, gets better at the job, and sends you reports, where you can ask about a run or tell it what to change.
-- A **scheduled task** runs the same instructions each time.
-
-**Manage bots** lists both. Only bots appear in the sidebar.
+Choose which bot should do the work. Use **Orion** for everyday requests or create a specialist with its own instructions and notebook. A bot can run several tasks on different schedules. You can also use it without scheduling anything.
 
 ## Make one
 
-Message Orion with a schedule.
+Select the bot and tell it what to do and when.
 
 ```
 Every weekday at 8:00, summarize the news about our three competitors.
 ```
 
-```
-Make a bot that checks the supplier portal every Monday and lists new orders.
-```
+To set it up yourself, choose **Tasks → New task** beside the bot’s name. Enter a name, instructions, timing and approval mode. Save the task. You can add another one here or switch bots to schedule work elsewhere.
 
-Orion agrees the job and its schedule with you, then creates it. Or choose **New bot** in the sidebar. Leave **Learns from each run** on to create a bot or turn it off to schedule a fixed task. A bot can also have no schedule and wait until you run it.
+For a website that needs a sign-in, open **Browser** with that bot selected. Sign in before the first run. See [Have Orion use a website](use-a-website.md).
 
 ## Runs
 
-- Runs happen while Orion is open. On Windows and macOS, closing the window keeps Orion in the notification area while a job is scheduled.
-- Each run ends with a notification. Select a bot to read its reports. Task results appear in **Manage bots**.
-- **Run now**, **Pause**, **Resume** and **Edit** are in **Manage bots**. **Tools → Upcoming** lists what runs next.
-- Nobody is there to approve during a run, so each job has its own mode, **Works on its own** or **Asks first**, chosen in its editor. What would ask is skipped and reported.
+- Choose **Tasks** to edit a schedule, pause it or run it now. A change there leaves the bot’s other tasks alone. **Tools → Upcoming** shows what runs next across all bots.
+- Runs happen while Orion is running. On Windows and macOS, it stays in the notification area while work is scheduled. Website tasks need the desktop app.
+- A scheduled run skips and reports any step that needs approval. Review the task’s **Approval mode** before relying on it.
+- Open the notification to see the result. A specialist also posts reports in its messages. You can ask follow-up questions there.
 
 For an example from start to finish, see [Check my inbox every morning](inbox-every-morning.md). The reference is in [Bots and scheduled tasks](../bots-and-schedules.md).

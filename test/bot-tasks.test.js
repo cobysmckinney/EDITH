@@ -101,8 +101,13 @@ test("a specialist's schedule tools use the host's binding, never an owner suppl
   assert.match(tools.update_scheduled_task({ id: theirs.id, name: "Oops" }, context).error, /No scheduled task/);
   assert.match(tools.cancel_scheduled_task({ id: theirs.id }, context).error, /No scheduled task/);
   assert.equal(theirs.name, schedule.findJob(theirs.id).name);
-  assert.equal(tools.bot_get({ id: a.id }).tasks[0].id, result.id);
-  assert.match(bots.botChatBrief(a), /Papers/);
+  const info = tools.bot_get({ id: a.id });
+  assert.equal(info.tasks[0].id, result.id);
+  assert.equal(info.task_count, 1);
+  assert.equal(info.browser_profile, "shared");
+  assert.match(feature.context().text, /Research \(manual\) \+ 1 separate task/);
+  assert.match(bots.botChatBrief(a), /Mission schedule: manual[\s\S]*Papers/);
+  assert.doesNotMatch(bots.botChatBrief(a), /runs only when asked/);
   assert.doesNotMatch(bots.botChatBrief(b), /Papers/);
   assert.equal(tools.schedule_task(fields("No"), { ...context, headless: () => true }).not_executed, true);
   assert.equal(tools.cancel_scheduled_task({ id: result.id }, context).action, "task_cancelled");

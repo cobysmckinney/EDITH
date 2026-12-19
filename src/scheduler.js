@@ -463,8 +463,8 @@ export function stopJobRun(job, { kill = killProcessTree } = {}) {
 // the scheduler and the run both check it before they record or announce
 // anything (runDue, runJobHere). The records of its runs go with it, for a
 // task as for a bot; the job is removed even when they cannot be deleted.
-export function removeScheduledJob(id) {
-  return afterJobRemoved(removeJob(id));
+export function removeScheduledJob(id, check) {
+  return afterJobRemoved(removeJob(id, undefined, check));
 }
 
 // removeScheduledJob for the desktop's main process (#915).

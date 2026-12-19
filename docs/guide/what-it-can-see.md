@@ -15,7 +15,7 @@ Orion works on this computer with your account. It sees what a task needs, when 
 - **Your screen and other apps.** Orion does not take screenshots of your screen, and does not click or type in other programs.
 - **Your remote desktop and CAC PIN.** On Windows, you control the RDP panel and enter your PIN in Windows Security. Orion can learn that you signed in. It receives the results of any separate remote commands it runs.
 - **Passwords and stored sign-ins.** It never reads its browser's cookies or stored site data, or what is typed in a password field. Microsoft 365 sign-ins and saved keys never reach the model or the window.
-- **Another session's browser tabs.** Tabs belong to individual sessions. Site sign-ins are shared.
+- **Another session's browser tabs.** Each session has its own tabs. A bot and its tasks use the same website sign-ins. Bots that share a browser profile also share those sign-ins and history.
 
 ## What leaves this computer
 

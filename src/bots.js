@@ -235,20 +235,42 @@ export async function queueBotRunAsync(id, now = Date.now()) {
   return queueJobRunAsync(id, undefined, now);
 }
 
+// Bind a confirmation to the bot and tasks the user saw. The same check
+// runs under the schedule lock, including for an approval in a message.
+// Run progress alone never invalidates the review.
+export function botRemovalCheck(bot, review, profile) {
+  let expected;
+  return (jobs = readJobs(), removed) => {
+    const bots = listBots(jobs);
+    const current = bots.find(other => other.id === bot.id);
+    if (!current || (removed && current !== removed)) throw new Error("That bot no longer exists.");
+    if (current.name !== bot.name) throw new Error("The bot was renamed. Review it before deleting.");
+    const ids = tasksOf(bot.id, jobs).map(task => task.id);
+    if (current.schedule) ids.push(bot.id);
+    expected ??= new Set(review?.taskIds ?? ids);
+    if ((review && ids.length !== review.tasks) || ids.length !== expected.size || ids.some(id => !expected.has(id))) {
+      throw new Error("The task list changed. Review this bot’s tasks before deleting it.");
+    }
+    if (profile && current.computer?.key !== profile) throw new Error("This bot’s browser changed. Review it before deleting.");
+    if (profile && bots.some(other => other !== current && other.computer?.key === profile)) throw new Error("Another bot uses this browser profile.");
+    return ids.length;
+  };
+}
+
 // Deletes the bot and everything it kept. A run it has in progress is stopped
 // and leaves no record or notification behind; the records of its earlier
 // runs are removed with the job (removeScheduledJob).
-export function deleteBot(id) {
-  requireBot(id);
-  const removed = removeScheduledJob(id);
+export function deleteBot(id, check) {
+  const bot = requireBot(id);
+  const removed = removeScheduledJob(id, check ?? botRemovalCheck(bot));
   for (const store of botStores(id)) withStoreLock(store.path(), store.remove);
   removeTreeSync(historyDirectory(id));
   return removed;
 }
 
 export async function deleteBotAsync(id, check) {
-  requireBot(id);
-  const removed = await removeScheduledJobAsync(id, check);
+  const bot = requireBot(id);
+  const removed = await removeScheduledJobAsync(id, check ?? botRemovalCheck(bot));
   for (const store of botStores(id)) await withStoreLockAsync(store.path(), store.remove);
   removeTreeSync(historyDirectory(id));
   return removed;
@@ -757,6 +779,12 @@ function pendingChatSection(id) {
     chatExchangeLines(pending), ""];
 }
 
+function botBrowserLine(bot) {
+  return bot.computer?.ownBrowser
+    ? "You and your scheduled tasks use this bot’s separate browser sign-ins."
+    : "You and your tasks use Orion’s shared browser sign-ins. Signing out affects every bot using that profile.";
+}
+
 // The first message of an unattended bot run.
 export function botRunPrompt(bot, now = new Date(), task = bot) {
   const notebook = readNotebook(bot.id);
@@ -765,7 +793,8 @@ export function botRunPrompt(bot, now = new Date(), task = bot) {
   const scheduledTask = task.id !== bot.id;
   return [
     `BOT RUN: "${bot.name}" (bot id ${bot.id}), run ${(task.runs ?? 0) + 1}, started by Orion's scheduler at ${now.toLocaleString()}.`,
-    "Nobody is watching this run. Do not ask questions or wait for replies; operations that need approval are denied.",
+    "Nobody is watching. Do not ask questions or wait for replies. Operations requiring approval are denied. Report blocked steps and any sign-in the user needs to complete.",
+    botBrowserLine(bot),
     "",
     ...(scheduledTask ? [
       "BOT INSTRUCTIONS (apply relevant preferences and constraints without starting any other work)",
@@ -810,8 +839,9 @@ const LATEST_REPORT_CHARS = 2_000;
 
 const localTime = (iso) => (iso ? new Date(iso).toLocaleString() : null);
 
-function botStateLine(bot) {
-  const parts = [bot.schedule ? `Schedule: ${bot.schedule}` : "Schedule: none (runs only when asked)"];
+function botStateLine(bot, hasTasks) {
+  const timing = bot.schedule ?? (hasTasks ? "manual" : "none (runs only when asked)");
+  const parts = [hasTasks ? `Mission schedule: ${timing}` : `Schedule: ${timing}`];
   if (!bot.enabled) parts.push("paused");
   if (bot.last_status === "running") parts.push("an unattended run is in progress right now");
   else if (bot.enabled && bot.next_run_at) parts.push(`next run ${localTime(bot.next_run_at)}`);
@@ -837,7 +867,8 @@ export function botChatBrief(bot) {
   return [
     `This conversation is the user's chat with their bot "${bot.name}" (bot id ${bot.id}). You are that bot: speak in the first person ` +
       "about its work. Its unattended runs are your runs and its notebook is your memory of the task.",
-    botStateLine(bot),
+    botBrowserLine(bot),
+    botStateLine(bot, tasks.length > 0),
     ...(tasks.length ? [`YOUR SCHEDULED TASKS (${tasks.length}, use list_scheduled_tasks for details)`,
       ...tasks.slice(0, 12).map(task => `- ${task.id} ${clipLine(task.name, 80)} (${task.schedule}${task.enabled ? "" : ", paused"})`)] : []),
     "",

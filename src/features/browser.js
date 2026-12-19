@@ -4,8 +4,8 @@
 // refs, clicks, typing, reading); Orion never steers the user's own browser.
 //
 // The browser itself lives in the desktop app (src/desktop/browser-view.js)
-// and registers as the browser host (src/browser/host.js). The terminal and
-// scheduled runs have no embedded browser, so the feature is left out there.
+// and registers as the browser host (src/browser/host.js). A scheduled run
+// can use the desktop's browser through src/browser/run-channel.js.
 import { readEnv } from "../env-names.js";
 import { insideElectronMain } from "../launcher-executable.js";
 import { browserHost } from "../browser/host.js";
@@ -19,12 +19,12 @@ import { uploadEffect, UPLOAD_RISK } from "../browser/upload-approval.js";
 import { toolDefinition } from "./tool-definition.js";
 
 export const BROWSER_TOOL_NAME = "browser";
-const UNAVAILABLE = "Orion's browser is only available in the desktop app, with its window open. Use web_fetch for public pages, or tell the user this step needs the desktop app.";
+const UNAVAILABLE = "Orion's browser is only available in the desktop app. Use web_fetch for public pages or tell the user this step needs the desktop app.";
 
 const definition = toolDefinition(BROWSER_TOOL_NAME,
-  "Work in Orion's own browser, built into the desktop app. It keeps the user's sign-ins, and the user can open the Browser panel " +
-    "to watch a tab or take over (sign in, pass a CAPTCHA). Use it for websites instead of the user's browser. " +
-    "Each chat has its own tabs; the sign-ins and bookmarks are shared by every chat, so signing out of a site here signs the other chats out too. " +
+  "Work on sites in Orion's desktop browser. Users can watch or take over in the Browser panel for sign-ins or CAPTCHAs. " +
+    "Bots and scheduled runs have separate tabs. A bot's tasks use its browser profile. Signing out affects everyone using that profile. " +
+    "All bots share bookmarks. " +
     "Flow: open a url (returns a tab id); snapshot the tab (an outline in which each control has a ref such as [e12]); act on a ref with " +
     "click, type, select or press; read the result (url, navigated, now, dialog, downloads) and snapshot again only when you need new refs. " +
     "An action's result comes once the page has stopped changing for a moment. Frames from other sites (sign-in, payment, embedded apps) are " +
@@ -192,10 +192,7 @@ export default {
   name: "browser",
   // How its steps read, by operation (src/tool-presentation.js).
   present: { [BROWSER_TOOL_NAME]: { label: (args) => BROWSER_LABELS[args.operation] || "Using browser" } },
-  // Only the desktop app has the embedded browser.
-  // A scheduled or bot run asks the desktop app that started it (src/browser/run-channel.js).
-  // The desktop's main process, or a scheduled run it hands the browser to.
-  // Electron run as Node (the edith command on Windows) has no window.
+  // The desktop hosts the browser for its own scheduled processes too.
   available: () => insideElectronMain() || readEnv(process.env, "SCHEDULED_CHILD") === "1",
   definitions: [definition],
   handlers: { [BROWSER_TOOL_NAME]: browserTool },
@@ -218,7 +215,7 @@ export default {
   group: {
     id: "browser",
     title: "Orion's browser",
-    summary: "Orion's own browser inside the desktop app, with the user's sign-ins; the user can watch and take over in the Browser panel. " +
+    summary: "Use this bot's browser in the desktop app. The user can watch and take over in the Browser panel. " +
       "Load it for any website task beyond reading a public page: signed-in sites, web apps, forms, multi-step browsing.",
   },
   guidance:

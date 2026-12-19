@@ -1,18 +1,12 @@
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-bots-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = fixtureHome("bots", { workspace: true, env: {
+  API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native",
+} });
 
 const { CONFIG_DIR, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
 const schedule = await import("../src/schedule.js");
@@ -30,14 +24,8 @@ const { botStatus, runTone, botScheduleText, botSidebarView, botChatOf, chatsWit
 const sessions = await import("../src/sessions.js");
 const { reviewPrompt, parseReview, createChatReviewer, botChatReviewsIdle, reviewBotChat } = await import("../src/bot-chat-review.js");
 
-after(() => {
-  process.chdir(originalCwd);
-  process.env = originalEnv;
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
-});
-
 beforeEach(() => {
-  rmSync(CONFIG_DIR, { recursive: true, force: true });
+  removeTree(CONFIG_DIR);
   bots.setActiveBotRun(null);
 });
 
@@ -218,17 +206,57 @@ test("tool handlers create, list, update, run and delete bots", () => {
   const { handlers } = botsFeature;
   const created = handlers.bot_create({ name: "Portal", mission: "Check the supplier portal for new orders.", schedule: "0 9 * * 1-5" });
   assert.equal(created.action, "bot_created");
+  assert.equal(created.browser_profile, "separate");
+  assert.equal(created.task_count, 1);
+  assert.match(created.note, /sign in from that bot/);
+  const portal = bots.findBot(created.id);
+  assert.match(bots.botRunPrompt(portal), /separate browser sign-ins/);
+  assert.match(bots.botChatBrief(portal), /separate browser sign-ins/);
   assert.equal(created.schedule, "0 9 * * 1-5");
   assert.equal(handlers.bot_list().count, 1);
   assert.match(handlers.bot_create({ name: "Bad", mission: "x", schedule: "whenever" }).error, /cron|every/i);
-  assert.equal(handlers.bot_update({ id: created.id, schedule: "manual" }).schedule, "manual");
+  const manual = handlers.bot_update({ id: created.id, schedule: "manual" });
+  assert.equal(manual.schedule, "manual");
+  assert.equal(manual.task_count, 0);
   assert.equal(handlers.bot_run({ id: created.id }).action, "bot_queued");
   assert.match(handlers.bot_get({ id: "nope" }).error, /Invalid bot id/);
   const job = schedule.addJob({ name: "Plain", schedule: "every 1h", prompt: "x" });
   assert.match(handlers.bot_get({ id: job.id }).error, /No bot/);
-  assert.equal(handlers.bot_delete({ id: created.id }).action, "bot_deleted");
+  const args = { id: created.id };
+  const review = TOOL_DEFINITIONS.find(def => def.function.name === "bot_delete").approvalDetail;
+  assert.equal(handlers.bot_delete(args).not_executed, true);
+  assert.match(review(args).approval_text, /Portal/);
+  assert.equal(handlers.bot_delete(args).action, "bot_deleted");
   assert.equal(handlers.bot_list().count, 0);
   assert.equal(botsFeature.context().text, "");
+});
+
+test("bot deletion through a message protects the task list shown at approval", async t => {
+  const bot = bots.createBot({ name: "Price watch", mission: "Report the widget price.", schedule: "every 2h" });
+  const add = () => schedule.addJob({ name: "Evening", botId: bot.id, prompt: "Read prices.", schedule: "every 1d" });
+  const first = add();
+  const { createDesktopUI } = await import("../src/desktop/ui.js");
+  const ui = createDesktopUI(() => {});
+  const prompts = [];
+  ui.confirmTool = async request => {
+    prompts.push(request.approval_text);
+    if (prompts.length === 1) { schedule.removeJob(first.id); add(); }
+    return true;
+  };
+  let deleting = false;
+  const agent = createAgent(ui, { processHooks: false, loadCustomTools: async () => [],
+    executeLlmCall: async () => (deleting = !deleting) ? call("bot_delete", { id: bot.id }) : final("Reviewed.") });
+  t.after(() => agent.quit());
+  await agent.start();
+  agent.featureAction("bindBotChat", bot.id);
+  await agent.submit("Delete this bot.");
+  assert.match(prompts[0], /Price watch and its 2 scheduled tasks/);
+  assert.ok(bots.findBot(bot.id));
+  assert.equal(bots.tasksOf(bot.id).length, 1);
+  await agent.submit("Delete the bot and the new task.");
+  assert.equal(prompts.length, 2);
+  assert.equal(bots.findBot(bot.id), null);
+  assert.equal(bots.tasksOf(bot.id).length, 0);
 });
 
 test("the BOTS context lists bots for the model", () => {

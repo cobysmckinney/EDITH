@@ -42,7 +42,7 @@ export const TOUR_STEPS = [
   { id: 'modes', since: '5.0.0', newsOnly: true, area: 'chat', target: '#mode-chip', title: 'Choose how much it asks',
     body: 'Choose Asks first to approve each change or Works on its own to allow routine changes. Plans first lets you review a plan before the bot acts. Risky commands and Administrator actions always ask.' },
   { id: 'browser', since: '5.3.0', newsOnly: true, area: 'chat', target: '#browser-toggle', title: 'Orion\'s own browser',
-    body: 'Orion has a browser built in, so it works on websites directly instead of steering yours. Open it here to watch a page as Orion works, or to click and type yourself. Sign in to a site once and Orion can work there; it asks you to take over for sign-ins, codes and CAPTCHAs.' },
+    body: 'Open Browser to watch your bot work or take over for sign-ins, codes and CAPTCHAs. New bots have separate website sign-ins. Sign in here for this bot and its scheduled tasks.' },
   { id: 'artifacts', since: '5.5.0', newsOnly: true, area: 'chat', target: '#artifact-toggle', title: 'Documents you can see and keep',
     body: 'Ask for a report, a one-pager, a slide deck or a spreadsheet and Orion makes it as a real file: an HTML page, a PDF, a PowerPoint presentation or an Excel workbook. It opens beside the conversation in the Files panel. From there you can save a copy, open it in its own app, or ask Orion to change it.' },
   { id: 'panel', since: '27.1.0', newsOnly: true, area: 'chat', target: '#browser-toggle', title: 'Your bot’s browser and files',

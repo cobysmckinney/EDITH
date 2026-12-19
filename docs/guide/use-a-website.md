@@ -4,7 +4,7 @@ Orion has its own browser, built into the desktop app. It works on websites ther
 
 ## Ask
 
-Name the site and the task:
+Tell Orion which site to use and what to do there.
 
 ```
 On the supplier portal, download last month's invoices and list their totals.
@@ -18,14 +18,16 @@ You can click and type in the page yourself at any time. When Orion needs you (a
 
 A site that asks for a smart card or another client certificate waits for you to choose it in the Browser panel. Orion never chooses one for you, and the card's PIN is asked by the operating system, not by Orion.
 
-## Sign in once
+## Sign in for this bot
 
-Sign in to a site in Orion's browser once and Orion can work there next time. Its sign-ins and bookmarks are its own, kept apart from your other browsers. Orion never reads the browser's cookies or stored site data, and never reads what is in a password field.
+Select the bot that will use the site, then open **Browser** and sign in yourself. The bot can work with pages in that account while the sign-in lasts. Its scheduled tasks use the same sign-in, with fresh tabs that close at the end of each run.
+
+New specialists have separate browser profiles. Under **Manage → Computer** you can switch a bot to Orion’s shared sign-ins and history. Signing out or clearing browsing data affects every bot using that profile. Bookmarks are shared across profiles.
 
 ## Good to know
 
-- Each session has separate tabs. Signing in to a site applies to all bots.
-- Bots and scheduled tasks that the open desktop app runs use the browser too, in tabs of their own that close when the run ends.
-- The browser exists only in the desktop app, not in the terminal.
+- Each bot sees its own tabs. Switching bots switches the tabs in the panel.
+- Orion never reads stored cookies, site data or the contents of password fields. It can read the pages you open for the bot.
+- Leave the desktop app running for website tasks. A scheduled run that needs you to sign in will report the blocked step.
 
 The reference is in [Desktop app](../desktop.md#orions-browser).

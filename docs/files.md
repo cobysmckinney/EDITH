@@ -33,7 +33,7 @@ For support, close Orion and run `orion data-folder --revert` to move the folder
 | `bots/<id>.reported` | The newest run whose report the bot's chat was given. |
 | `graph/token.bin`, `graph/account.json` | The Microsoft 365 sign-in, encrypted with DPAPI (Windows), and a summary without secrets; see [Microsoft 365](microsoft-365.md). |
 | `artifacts/` | Documents Orion created as artifacts when no other place was given. Orion never removes them; delete what you no longer need. |
-| `browser/` | The profile of Orion's own browser: cookies, site data and cache of the sites you signed in to there. "Clear browsing data" in the Browser panel empties it. Never read by Orion's tools or put in debug packs. |
+| `browser/` | Orion’s browser profile and separate bot profiles under `bots/`. Each keeps its own cookies, site data and cache. **Clear browsing data** in Browser clears the selected profile. The contents stay out of tool results and debug packs. |
 | `bookmarks.json` | The pages saved for later in Orion's browser, by you or by Orion: addresses, titles and notes. "Clear browsing data" leaves it. |
 | `attachments/` | Copies of attached files, by day (removed after 90 days). |
 | `downloads/` | Documents `web_fetch` and Microsoft 365 saved for `extract_document`. |
