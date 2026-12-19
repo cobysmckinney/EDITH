@@ -24,7 +24,7 @@ import { saveRestartRestore, restoreToApply } from './restart-restore.js';
 import { startupNotice } from './whats-new-view.js';
 import { fullTour } from './tour-steps.js';
 import { WhatsNewContext } from './Welcome.jsx';
-import { Button, useStableCallback, MinuteClock, NavigationContext, PreferencesContext } from './ui.jsx';
+import { Button, useLoader, useStableCallback, MinuteClock, NavigationContext, PreferencesContext } from './ui.jsx';
 import { createStore, awaitingUserNotice, waitingOnUser, withBrowserWaits, unknownWindows } from './chat-store.js';
 import { storeReducer, useChatEvents, useSnapshots, useProblems, useOverview, useBots, useProviders } from './window-store.js';
 import { useWorkspaceLayout } from './workspace-layout.js';
@@ -39,7 +39,7 @@ import { uncleanExitDetail, uncleanExitHeadline } from './unclean-exit-view.js';
 // is usePageRequests' (page-requests.js), and what is done with chats is
 // useChatHandlers' (chat-actions.js); this puts them together.
 const api = window.orion;
-const NO_ARTIFACTS = Object.freeze([]);
+const EMPTY_LIST = Object.freeze([]);
 
 // Restoring a window can change its size between rendering and
 // subscribing. Sample it at both points and again when the page returns.
@@ -57,19 +57,16 @@ function watchWidth(change) {
 // from the main process. onShow(requested) when Orion opened a page
 // (requested: Orion asks for the user); the window decides where it shows.
 function useBrowserPanel(onShow) {
-  const [view, setView] = useState(EMPTY_BROWSER_VIEW);
-  // The pages saved for later, by the user in the panel or by Orion.
-  const [bookmarks, setBookmarks] = useState([]);
+  // A live change can arrive before either startup request finishes.
+  const { data: view, setData: setView } = useLoader(() => api.browser.state().then(browserViewOf));
+  const { data: bookmarks, setData: setBookmarks } = useLoader(() => api.browser.bookmarks().then(bookmarksOf));
   const [focusAddress, setFocusAddress] = useState(0);
   // A browser key pressed in a page ({ action, count }) and the latest find result.
   const [shortcut, setShortcut] = useState(null);
   const [findResult, setFindResult] = useState(null);
   useEffect(() => {
-    let received = false;
-    api.browser.state().then(state => { if (!received) setView(browserViewOf(state) ?? EMPTY_BROWSER_VIEW); }).catch(() => { /* the panel stays empty */ });
-    api.browser.bookmarks().then(list => setBookmarks(bookmarksOf(list))).catch(() => { /* none are listed */ });
     const unsubscribe = api.chats.onEvent(event => {
-      if (event?.type === 'browser-state') { const next = browserViewOf(event.view); if (next) { received = true; setView(next); } }
+      if (event?.type === 'browser-state') { const next = browserViewOf(event.view); if (next) setView(next); }
       else if (event?.type === 'browser-bookmarks') setBookmarks(bookmarksOf(event.bookmarks));
       else if (event?.type === 'browser-show') onShow(event.requested === true);
       else if (event?.type === 'browser-focus-address') setFocusAddress(value => value + 1);
@@ -80,7 +77,7 @@ function useBrowserPanel(onShow) {
     });
     return unsubscribe;
   }, []);
-  return { view, bookmarks, focusAddress, shortcut, findResult };
+  return { view: view ?? EMPTY_BROWSER_VIEW, bookmarks: bookmarks ?? EMPTY_LIST, focusAddress, shortcut, findResult };
 }
 
 // Once per launch, when the shown chat is ready and nothing waits on the
@@ -400,7 +397,7 @@ export function App() {
         {browserShown && <ErrorBoundary key={selectedId} area="browser"><BrowserPanel view={browser.view.chatId === selectedId ? browser.view : { ...EMPTY_BROWSER_VIEW, chatId: selectedId }} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}
           shortcut={browser.shortcut} findResult={browser.findResult} onAsk={askOrion} onError={report} /></ErrorBoundary>}
         {filesShown && <ErrorBoundary key={chat ? `${chat.id}:${chat.conversation}` : 'none'} area="artifact"><FilesPanel chatId={chat?.id ?? null} conversation={chat?.conversation ?? 0}
-          artifact={layout.artifact} artifacts={chat?.artifacts ?? NO_ARTIFACTS} head={panelHead} onPick={pickArtifact}
+          artifact={layout.artifact} artifacts={chat?.artifacts ?? EMPTY_LIST} head={panelHead} onPick={pickArtifact}
           onOpenLink={openArtifactLink} onError={report} /></ErrorBoundary>}
       </div>
     </div>

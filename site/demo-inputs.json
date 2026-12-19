@@ -23,7 +23,7 @@
     "src/desktop/markdown.js": "9beedd7c73d410ca4cd29f0a339e096dadf0c8bca8039ef8e19ffd5b98f8b6a9",
     "src/desktop/renderer/ActivityDrawer.jsx": "1f3e2ec125fc891e506c678754319e1870bf5c14ac8ff959e0a64868c739482a",
     "src/desktop/renderer/Announcer.jsx": "806e103db8a0ead515e29ef2d325e737fd34b37a438f150de2f6d01f9f2083e7",
-    "src/desktop/renderer/App.jsx": "07dd4dc7ffed8829f9559a2d2688ab8fe41deb24efd4063febde91196ebc1891",
+    "src/desktop/renderer/App.jsx": "413c7d9b9a163beaf4c8be3bd5c9de855d8701140af813e16a02f2142aeb47c0",
     "src/desktop/renderer/ApprovalCard.jsx": "9bb99a38bc40a9cf1bb404adff702f6de67379030002d483f2a5c1b6ecf21e2c",
     "src/desktop/renderer/ArtifactPanel.jsx": "f55fb63b19fc18a58480c4f364e9199f26cfda3e80b0e8ad5436b2b3a86a75d2",
     "src/desktop/renderer/AvatarCustomizer.jsx": "b0f1b6344a807e5f1a3d920596a564d5fced38f4cde81d151a5dfd976f37ed93",
@@ -155,8 +155,8 @@
   },
   "outputs": {
     "assets/index-07TNzNbY.css": "adb6a9053c738f074e6efb4e085de2a6e97fb543b1bc414428785e822f4144f5",
-    "assets/index-CufJQ0OV.js": "3886710abed30c4786e25308228cc36452f1475c79b01af2b189654d8949b079",
+    "assets/index-DYKGFPMd.js": "b13cd0839855c423d1dc5de01380f0bd1d5d27c4f9bf9566f9fe6aaa8db6484e",
     "assets/orion-mark-DKcq56kO.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
-    "index.html": "a84d51fc4bed1178bc2e566d2b8a028e356c04eeee4bf3409d1451d8dab0f122"
+    "index.html": "eb39a56a3b633f91f4a0443eeada154aa03c647451aa444ab3a1c07c6961854c"
   }
 }
