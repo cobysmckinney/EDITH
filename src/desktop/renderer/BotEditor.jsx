@@ -9,7 +9,7 @@ import { AvatarEditor, AvatarPicker } from './AvatarPicker.jsx';
 import { WhenFields } from './ScheduleParts.jsx';
 import { DEFAULT_WHEN, canBecomeBot, describeSchedule, isHealthJob, scheduleFrom } from './schedule-view.js';
 import { MODE_NAMES, JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES } from '../../approval-wording.js';
-import { BOT_STARTERS, DEFAULT_MISSION, editorForm } from './bot-editor.js';
+import { BOT_STARTERS, DEFAULT_MISSION, briefingTask, editorForm } from './bot-editor.js';
 
 function ApprovalMode({ value, onChange, id = 'bot-approval-mode' }) {
   return <Field label="Approval mode for unattended runs" hint={UNATTENDED_MODE_NOTES[value]}>
@@ -36,27 +36,33 @@ export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplic
   const { values: form, setValues: setForm, input } = useFields(() => editorForm(entry, lookFor, duplicate));
   const [expanded, setExpanded] = useState(false);
   const creating = !entry || duplicate;
+  const firstTask = creating ? briefingTask(form) : null;
   const change = fields => setForm(previous => ({ ...previous, ...fields }));
   const closePreview = () => setExpanded(false);
   return <>
-    <EditorForm className="bot-editor" onSubmit={() => onSave({ ...form, name: form.name.trim(), instructions: form.instructions.trim() || DEFAULT_MISSION })}
+    <EditorForm className="bot-editor" onSubmit={() => onSave({ ...form, firstTask, name: form.name.trim(), instructions: form.instructions.trim() || DEFAULT_MISSION })}
       onCancel={onCancel} submitLabel={creating ? 'Create bot' : 'Save changes'}
       actions={!creating && <>
         <Button variant="text" className="duplicate" icon="copy" iconSize={16} onClick={onDuplicate}>Duplicate</Button>
         <Button variant="text" icon="trash" className="delete-profile" onClick={onRemove}>Delete bot</Button>
       </>}>
       {creating && <Starters selected={form.label} onChoose={change} />}
-      {duplicate && <p className="page-note">The copy starts with a fresh notebook, no messages or scheduled tasks, and Asks first for unattended runs.</p>}
+      {duplicate && !form.label && <p className="page-note">The copy starts with a fresh notebook, no messages or scheduled tasks, and Asks first for unattended runs.</p>}
       <div className="bot-form">
         <div className="bot-fields">
           <Field label="Bot name">
             <input {...input('name')} maxLength={200} required pattern=".*\S.*"
-              autoFocus autoComplete="off" placeholder="Trip planner" />
+              autoFocus autoComplete="off" placeholder="Bot name" />
           </Field>
           <Field label="What should this bot do?">
             <textarea rows={6} {...input('instructions')}
               maxLength={limits?.mission ?? 8000} required={!creating} placeholder={DEFAULT_MISSION} />
           </Field>
+          {form.label === 'Briefing' && <div className="brief-schedule">
+            <Toggle id="schedule-brief" label="Daily brief" checked={Boolean(firstTask)} onChange={daily => change({ daily })}
+              description={firstTask ? 'Local time · Read and summarize' : 'Only when you ask'} />
+            {firstTask && <input aria-label="Daily brief time" type="time" required {...input('time')} />}
+          </div>}
           <details><summary>Run instructions · {MODE_NAMES[form.approvalMode].label}</summary>
             <ApprovalMode value={form.approvalMode} onChange={approvalMode => change({ approvalMode })} />
             <p className="page-note">Applies when you run the bot’s instructions in the background. Each scheduled task has its own approval mode.</p>

@@ -959,6 +959,9 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .bot-editor > fieldset > .page-note { margin: -10px 0 20px; }
 .bot-fields summary, .delete-bot summary { font-size: var(--t-ui); cursor: pointer; color: var(--muted); }
 .bot-fields details > :not(summary) { margin-top: 16px; }
+.brief-schedule { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.brief-schedule .setting-toggle { flex: 1 1 176px; }
+.brief-schedule input[type=time] { width: auto; max-width: 100%; }
 .when-fields { display: flex; flex-wrap: wrap; gap: 12px; }
 .when-fields .field { flex: 1 1 132px; }
 .when-fields .field:first-child { flex-basis: 185px; }

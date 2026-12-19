@@ -4,10 +4,12 @@
 
 ## Create a specialist
 
-1. Choose **New bot** (Ctrl+N). Start with Travel, Writing, Research or Inbox, or choose Custom.
+1. Choose **New bot** (Ctrl+N). Choose Inbox, Writing, Research, Briefing or Custom.
 2. Name the bot. Describe what it should do, what to leave out and what to report. An on-demand bot can start with just a name.
 3. Pick a shape and color. Select the face to preview its expressions.
 4. Check **Local computer** if you want to share Orion's folder or browser. Choose **Create bot** to start messaging. A bot can work entirely on demand.
+
+**Briefing** includes a separate **Daily brief** task. Choose a local time (8 AM by default), or switch it off to ask for a brief on demand. It summarizes your connected sources and reports gaps. Change, pause or remove it later in **Tasks**.
 
 Pick a bot in the sidebar to return to it. **Manage** opens its profile, tasks, notebook, run history and computer settings. **Duplicate** copies the name, instructions and face. The copy starts with an empty notebook, no scheduled tasks and **Asks first** for unattended work.
 

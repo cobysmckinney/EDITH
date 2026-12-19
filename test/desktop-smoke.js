@@ -452,7 +452,15 @@ try {
   // A template sets up a profile without starting a job. The appearance
   // dialog previews changes locally and returns to the same editor.
   async function chooseAvatar() {
+    assert.deepEqual(await js("[...document.querySelectorAll('.bot-starters button')].map(b => b.textContent)"), ['Inbox', 'Writing', 'Research', 'Briefing', 'Custom']);
+    await clickBot('.bot-starters button:nth-child(4)');
+    await until("document.querySelector('.brief-schedule input[type=time]')?.value === '08:00'");
+    await fill('.brief-schedule input[type=time]', '07:35');
+    await shot('bot-briefing');
+    await clickBot('#schedule-brief');
+    await until("!document.querySelector('.brief-schedule input[type=time]')");
     await clickBot('.bot-starters button:nth-child(3)');
+    await until("!document.querySelector('.brief-schedule')");
     await until("document.querySelector('.bot-editor input')?.value === 'Researcher'");
     await clickBot('.preview-button');
     await key({ key: 'n', ctrlKey: true });

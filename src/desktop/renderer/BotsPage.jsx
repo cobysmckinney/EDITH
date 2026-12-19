@@ -174,13 +174,14 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
   const entry = entries.find(item => item.id === target);
   const profile = profiles.find(bot => bot.id === target);
   const review = removing && profiles.find(bot => bot.id === removing);
-  const save = async ({ name, instructions, approvalMode, look, computer }) => {
+  const save = async ({ name, instructions, approvalMode, look, computer, firstTask }) => {
     const fields = { name, mission: instructions, approvalMode };
     const creating = target === 'new' || section === 'duplicate';
-    const next = creating ? await api.bots.create({ ...fields, schedule: null, computer }) : await api.bots.action(target, 'profile', fields);
+    const next = creating ? await api.bots.create({ ...fields, schedule: null, computer, firstTask }) : await api.bots.action(target, 'profile', fields);
     bots.setData(next);
     const id = creating ? botChatAfterSave('new', next) : null;
     if (id || !creating) saveLook(id || target, look);
+    if (id && firstTask) tasks.reload();
     if (current.current === focus) {
       if (id) onChat(id);
       else onCancel();

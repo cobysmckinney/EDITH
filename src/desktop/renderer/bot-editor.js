@@ -1,18 +1,24 @@
 import { JOB_APPROVAL_MODES } from '../../approval-wording.js';
 import { COLORS, SHAPES } from './bot-appearance.js';
-import { whenFromSchedule } from './schedule-view.js';
+import { scheduleFrom, whenFromSchedule } from './schedule-view.js';
 
 export const BOT_STARTERS = [
-  { label: 'Travel', name: 'Trip planner', look: { shape: 5, color: 3 },
-    instructions: 'Compare flights and hotels for each trip. Flag tight connections and show total costs.' },
+  { label: 'Inbox', name: 'Inbox', look: { shape: 2, color: 2 },
+    instructions: 'Review new mail, flag important messages and draft replies for me to check.' },
   { label: 'Writing', name: 'Writing partner', look: { shape: 7, color: 5 },
     instructions: 'Turn rough notes into clear emails and reports. Keep my tone and ask before sharing.' },
   { label: 'Research', name: 'Researcher', look: { shape: 1, color: 1 },
     instructions: 'Compare sources, summarize the evidence and link to what you found.' },
-  { label: 'Inbox', name: 'Mail assistant', look: { shape: 2, color: 2 },
-    instructions: 'Review new mail, flag important messages and draft replies for me to check.' },
+  { label: 'Briefing', name: 'Briefing', look: { shape: 9, color: 4 },
+    instructions: 'Give me a short daily brief. Lead with today’s priorities, then meetings, deadlines and messages that need a reply. Link to the sources you used and flag anything you couldn’t check.' },
   { label: 'Custom', name: '', instructions: '', look: { shape: 6, color: 6 } },
 ];
+
+export function briefingTask(form) {
+  if (form.label !== 'Briefing' || form.daily === false) return null;
+  return { name: 'Daily brief', schedule: scheduleFrom({ kind: 'daily', time: form.time }), approvalMode: 'ask',
+    prompt: 'Prepare today’s brief using my instructions and connected sources. Read and summarize only. Do not send messages or make changes.' };
+}
 
 export const DEFAULT_MISSION = 'Help with requests I send here. Ask what I need before starting a task.';
 
