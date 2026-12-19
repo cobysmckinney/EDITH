@@ -13,6 +13,7 @@ import { providerReachable } from '../provider-reachable.js';
 import * as data from './data.js';
 import { machinePolicy } from '../machine-policy.js';
 import * as learning from './learning-data.js';
+import { createDesktopTransfers } from './data-move.js';
 import { createPstackImporter, pstackCatalog } from './pstack.js';
 import * as bots from './bots-data.js';
 import { ownerOf } from '../bot-tasks.js';
@@ -108,7 +109,7 @@ const appIcon = process.platform === 'win32' ? ICON_ICO : ICON_PNG;
 // inBackground: the window closed while chats were working; they finish
 // here, then Orion exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
-let window, chats, updates, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
+let window, chats, updates, transfers, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
 // The tray host (./tray-host.js), on Windows and macOS: inTray while the
 // window is hidden and Orion goes on in the tray. STARTED_HIDDEN: the
 // sign-in entry (or a hidden restart into an update) started it so.
@@ -147,7 +148,7 @@ function handle(name, handler) {
   ipcMain.handle(`${CHANNEL_PREFIX}${name}`, (event, ...args) => {
     // A request that arrives while the window closes runs nothing: its
     // answer has nowhere to go, and a destroyed window cannot be read.
-    if (!window || window.isDestroyed()) return undefined;
+    if (closing || transfers?.pending || !window || window.isDestroyed()) return undefined;
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
       throw new Error('Untrusted desktop request.');
     }
@@ -909,7 +910,7 @@ function installBrowserHandlers() {
 
 // Memory, schedule, skills, permissions, folders and diagnostics: shared
 // by every chat.
-function installDataHandlers() {
+function installDataHandlers(scheduler) {
   // Packs go to ~/.edith/debug like automatic ones; the path is reported
   // in Activity instead of interrupting with a save dialog.
   handle('debug', async () => {
@@ -1021,22 +1022,24 @@ function installDataHandlers() {
   });
   // Settings, Custom tools: a plain view of ~/.edith/tools.
   handle('custom-tools', () => data.customToolsSettingsView());
-  // Settings, Tools and folders: moving Orion's data to another computer. Folders come
-  // from dialogs shown here, never from the renderer; null when cancelled.
-  handle('data-export', async includeKeys => {
-    if (typeof includeKeys !== 'boolean') throw new Error('Invalid export.');
-    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose where to save the export',
-      buttonLabel: 'Export here', properties: ['openDirectory', 'createDirectory'] });
-    if (canceled || !filePaths[0]) return null;
-    const { exportForDesktop } = await import('../data-transfer.js');
-    return exportForDesktop(filePaths[0], includeKeys);
+  transfers = createDesktopTransfers({
+    choose: async kind => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(window, kind === 'export'
+        ? { title: 'Choose where to save the export', buttonLabel: 'Export here', properties: ['openDirectory', 'createDirectory'] }
+        : { title: 'Choose an Orion export', properties: ['openDirectory'] });
+      return canceled ? null : filePaths[0];
+    },
+    confirm: async options => (await dialog.showMessageBox(window, options)).response === 1,
+    checkReady: () => {
+      if (closing || relaunchRequested || stopEverything || window.isDestroyed()) throw new Error('Orion is closing.');
+      if (!readEnv(process.env, 'NODE')) throw new Error('This copy cannot restart itself. Use the terminal command below.');
+      if (chats.anyWorking() || scheduler.runInFlight) throw new Error('Finish or stop ongoing work before importing.');
+    },
+    restart: () => restartFromWindow(scheduler, null, () => restartIntoUpdate(scheduler)),
   });
-  handle('data-import-preview', async () => {
-    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose an Orion export', properties: ['openDirectory'] });
-    if (canceled || !filePaths[0]) return null;
-    const { importPreviewForDesktop } = await import('../data-transfer.js');
-    return importPreviewForDesktop(filePaths[0]);
-  });
+  handle('data-export', transfers.save);
+  handle('data-import-preview', transfers.preview);
+  handle('data-import', transfers.apply);
   // Subagent overrides apply from each chat's next model round.
   // A personal subagent's access can depend on a custom tool it lists.
   handle('subagents', async () => subagents.subagentsView(undefined, await data.loadedCustomToolDefinitions()));
@@ -1374,7 +1377,7 @@ app.whenReady().then(async () => {
   installSettingsHandlers();
   installUpdateHandlers(scheduler);
   installConnectionHandlers();
-  installDataHandlers();
+  installDataHandlers(scheduler);
   installBrowserHandlers();
   installArtifactHandlers();
   installDictationHandlers();
@@ -1416,8 +1419,11 @@ app.whenReady().then(async () => {
   };
   let choosing = false;
   window.on('close', event => {
+    // Repeated closes must not interrupt a transfer, especially a rollback.
+    if (transfers?.pending && closing) { event.preventDefault(); return; }
     if (closing) return;
     event.preventDefault();
+    if (transfers?.busy && !transfers.pending && !stopEverything) return;
     // A quit (Ctrl+C, the launcher) does not wait for an open question.
     if (stopEverything) { closeWindow('stop'); return; }
     if (choosing) return;
@@ -1447,17 +1453,29 @@ app.whenReady().then(async () => {
     updates.dispose();
     // The composer is going away, even if chats continue in this process.
     dictation.dispose();
-    if (outcome === 'background') { continueInBackground({ relaunching }); return; }
+    if (outcome === 'background') {
+      if (transfers.pending) transfers.finish(false).catch(error => dialog.showErrorBox('Import cancelled', error.message));
+      continueInBackground({ relaunching });
+      return;
+    }
     // Restart to update starts the new release only once this one has let go
     // of what the two would share: its chats, the scheduler lock, the
     // background scheduler's place and the browser profile (#914). The
     // browser's hidden window goes first, so closing this one ends Orion.
-    const finish = async () => {
+    const finish = async chatsClosed => {
       try {
-        if (relaunching) await scheduler.idle({ timeoutMs: 10_000 });
+        const idle = relaunching && await scheduler.idle({ timeoutMs: 10_000 });
         await trayClosed;
         browser.dispose();
         artifacts.dispose();
+        if (transfers.pending) {
+          flushLedger();
+          const result = await transfers.finish(idle && chatsClosed === true && !stopEverything, app.getAppMetrics().map(item => item.pid));
+          if (result) await dialog.showMessageBox(window, result);
+        }
+      } catch (error) {
+        if (error.incomplete) relaunchRequested = false;
+        if (transfers.pending || relaunching) dialog.showErrorBox('Orion could not finish restarting', error.message);
       } finally {
         startNewWindow();
         if (!window.isDestroyed()) window.destroy();

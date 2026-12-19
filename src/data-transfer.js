@@ -8,7 +8,7 @@
 // cookies and site data), connections.json (never read), API keys unless
 // asked for, and what is derived, bulky or this process's own state.
 //
-// Import copies those entries into ~/.edith. It refuses while Orion runs and,
+// Import copies those entries into the local data folder. It refuses while Orion runs and,
 // unless --replace is given, when any of them already holds data here; with
 // --replace the data it replaces is moved aside, not deleted. A file kept by
 // a store that has its own export (`portable`) is checked as that store
@@ -104,7 +104,7 @@ function providersWithKeys(text, store) {
 
 const KEYS_UNAVAILABLE = "Some protected API keys could not be read. Enter them again in Settings, AI model.";
 
-// What moves, in ~/.edith. `keys` marks a file whose secrets are removed
+// What moves with a profile. `keys` marks a file whose secrets are removed
 // unless the user asks for them; `withKeys` puts back the ones held in the
 // protected store when they are asked for. `portable` (text, now) is a
 // store's file as the export writes it and the import checks it (throws when
@@ -206,7 +206,7 @@ function transferTree(source, destination = null, copied = null, visitFile = nul
 // The data folder itself, never a link to it: after the move (#765)
 // ~/.edith is a junction to ~/.orion, and an export, import or --replace
 // acts on the real folder, whichever name led to it.
-function edithFolder(home) {
+function transferFolder(home) {
   const folder = dataDir({ home });
   try { return lstatSync(folder).isSymbolicLink() ? realpathSync.native(folder) : folder; } catch { return folder; }
 }
@@ -229,13 +229,13 @@ function removeExportEntry(path, created) {
   removeTreeSync(path, { maxRetries: 3 });
 }
 
-// Writes an export of home's ~/.edith into folder (new or empty). Returns
+// Writes an export of the data in this home into folder (new or empty). Returns
 // { folder, manifest, removedKeys }.
 export function exportData(folder, { home = homedir(), withKeys = false, version = currentRelease(installRoot(fileURLToPath(new URL("../", import.meta.url)))).version, now = new Date() } = {}) {
   if (typeof withKeys !== "boolean") throw new Error("Choose whether to include API keys.");
   if (typeof folder !== "string" || !folder.trim()) throw new Error("Name a folder to export to.");
   const target = resolve(folder);
-  const source = edithFolder(home);
+  const source = transferFolder(home);
   if (!existsSync(source)) throw new Error(`There is no Orion data to export (${source} does not exist).`);
   if (isWithin(source, target)) throw new Error("Export to a folder outside your Orion data folder.");
   if (!folderIsEmpty(target)) throw new Error(`${target} is not empty. Choose a new or empty folder.`);
@@ -363,7 +363,7 @@ function checkImportSource(exported, category, now, values) {
 // checks. Only the actual import keeps the checked values to write.
 function planImport(folder, home, now, values) {
   const exported = readExport(folder);
-  const target = edithFolder(home);
+  const target = transferFolder(home);
   if (isWithin(target, exported.folder) || isWithin(join(exported.folder, exported.contentFolder), target)) {
     throw new Error("Choose an export outside your Orion data folder.");
   }
@@ -391,7 +391,7 @@ export function previewImport(folder, { home = homedir() } = {}) {
 // Scheduled tasks whose working folder does not exist on this computer.
 function missingJobFolders(home) {
   let jobs = [];
-  try { jobs = JSON.parse(readText(join(edithFolder(home), "schedule.json"))); } catch { return []; }
+  try { jobs = JSON.parse(readText(join(transferFolder(home), "schedule.json"))); } catch { return []; }
   const list = Array.isArray(jobs) ? jobs : Array.isArray(jobs?.jobs) ? jobs.jobs : [];
   return list.filter((job) => typeof job?.workspace === "string" && job.workspace && !existsSync(job.workspace))
     .map((job) => `${String(job.name ?? job.id).slice(0, 80)} (${job.workspace.slice(0, 200)})`);
@@ -523,7 +523,7 @@ export function reviewDesktopImport(folder, options = {}) {
   };
 }
 
-// Imports folder into home's ~/.edith. Throws, changing nothing, when data is
+// Imports into this home’s data folder. Throws, changing nothing, when data is
 // already there and replace is not set. A failure partway is undone; if that
 // cannot be done either, the error names the backup folder that holds what
 // was replaced. Returns { imported, backup, redo }.
@@ -539,7 +539,7 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
     throw Object.assign(new Error(`Orion already has data here for: ${conflicts.map((category) => category.label).join(", ")}. Nothing was imported. ` +
       "Run the import again with --replace to replace it (what it replaces is moved aside, not deleted)."), { conflicts });
   }
-  const target = edithFolder(home);
+  const target = transferFolder(home);
   mkdirSync(target, { recursive: true, mode: 0o700 });
   const backup = conflicts.length ? newImportBackup(target, now) : null;
   const movedAside = [], copied = [];
@@ -566,7 +566,7 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
 }
 
 // Orion processes that would race an import: [{ pid, what }].
-function runningEdith(home, ownProcesses = []) {
+function otherOrionProcesses(home, ownProcesses = []) {
   const root = installRoot(fileURLToPath(new URL("../", import.meta.url)));
   const selfPids = new Set([process.pid, process.ppid, ...ownProcesses]);
   return [...recordedEdithProcesses({ root, home, selfPids }),
@@ -575,7 +575,7 @@ function runningEdith(home, ownProcesses = []) {
 
 // After the initiating desktop has released its stores. Its renderer, GPU
 // and other Electron helpers are still running, but no other host may be.
-export function finishDesktopImport({ folder, review, ownProcesses }, { home = homedir(), running = runningEdith } = {}) {
+export function finishDesktopImport({ folder, review, ownProcesses }, { home = homedir(), running = otherOrionProcesses } = {}) {
   if (!review?.digest) throw new Error("Review the export before importing it.");
   if (running(home, ownProcesses).length) throw new Error("Another Orion process is running. Close it and review the export again.");
   return importData(folder, { home, replace: true, review });
@@ -615,13 +615,13 @@ export function runTransfer(mode, args = [], options = {}) {
         "", "Not in the export:", ...manifest.not_moved.map((line) => `  ${line}`)].join("\n"));
       return 0;
     }
-    const running = options.running ?? runningEdith(home);
+    const running = options.running ?? otherOrionProcesses(home);
     if (running.length) {
       write(`Orion is running (${running.slice(0, 3).map(({ what, pid }) => `${what}, pid ${pid}`).join("; ")}). Close it, and let chats finishing in the background end, then import again. Nothing was imported.`);
       return 1;
     }
     const { imported, backup, redo } = importData(folder, { home, replace: args.includes("--replace") });
-    write([`Imported into ${edithFolder(home)}:`, ...imported.map((category) => `  ${category.label}`),
+    write([`Imported into ${transferFolder(home)}:`, ...imported.map((category) => `  ${category.label}`),
       ...(backup ? ["", `What it replaced was moved to ${backup}.`] : []),
       "", "Still to do on this computer:", ...redo.map((line) => `  ${line}`)].join("\n"));
     return 0;

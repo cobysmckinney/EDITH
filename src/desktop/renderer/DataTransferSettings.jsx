@@ -1,29 +1,40 @@
 import React, { useState } from 'react';
-import { Button, SettingsGroup, Toggle, CopyButton, SettingsLink } from './ui.jsx';
+import { useSubmission } from './EditorForm.jsx';
+import { Button, SettingsGroup, Toggle, CopyButton, FormError, SettingsLink } from './ui.jsx';
 import { displayVersion } from '../../update/version-scheme.js';
 
 const api = window.orion;
 
-// Settings, Tools and folders: moving Orion's data to another computer.
-// Export writes a folder chosen in the main process's dialog. Import refuses
-// while Orion runs, so choosing an export shows what it holds and the
-// command that imports it once Orion is closed.
+// The host chooses the folders and asks for confirmation before any
+// replacement. The only value passed back on import is the review id.
 export function DataTransferSettings({ onError }) {
   const [withKeys, setWithKeys] = useState(false);
   const [exported, setExported] = useState(null);
   const [preview, setPreview] = useState(null);
-  // Each preview gets its own Copy button (it says Copied until the next one).
-  const [previews, setPreviews] = useState(0);
-  const runExport = () => api.dataExport(withKeys).then(result => { if (result) { setExported(result); setPreview(null); } }, onError);
-  const runPreview = () => api.dataImportPreview().then(result => { if (result) { setPreview(result); setExported(null); setPreviews(count => count + 1); } }, onError);
+  const [restarting, setRestarting] = useState(false);
+  const { run, saving, error } = useSubmission(async action => {
+    if (action === 'import') {
+      if (await api.dataImport(preview.id)) setRestarting(true);
+      return;
+    }
+    const exporting = action === 'export';
+    const result = await (exporting ? api.dataExport(withKeys) : api.dataImportPreview());
+    if (result) {
+      setExported(exporting ? result : null);
+      setPreview(exporting ? null : result);
+    }
+  });
+  const busy = saving || restarting;
   return <SettingsGroup id="settings-transfer" title="Move to another computer"
-    description="Export copies your memories, skills, custom tools, subagents, scripts, messages, schedule, bots, permission rules, usage totals, browser bookmarks and history, and settings into a folder. Import it with Orion on the other computer."
+    description="Move your bots, their skills and memory, conversations, scheduled tasks, tools, rules and settings in one folder. Choose your own export on the new computer to review it before importing."
     action={<span className="folder-list">
-      <Button small icon="folder" onClick={runExport}> Export…</Button>
-      <Button small onClick={runPreview}>Import…</Button>
+      <Button small icon="folder" disabled={busy} onClick={() => run('export')}> Export…</Button>
+      <Button small disabled={busy} onClick={() => run('preview')}>Import…</Button>
     </span>}>
-    <Toggle id="export-keys" label="Include API keys" checked={withKeys} onChange={setWithKeys}
+    <Toggle id="export-keys" label="Include API keys" checked={withKeys} disabled={busy} onChange={setWithKeys}
       description="Off by default. When on, your provider and search keys are saved in the export in plain text: keep the folder private and delete it once imported." />
+    <FormError>{error}</FormError>
+    {busy && <p className="settings-empty" role="status">{restarting ? 'Importing your setup and restarting Orion…' : 'Preparing the transfer…'}</p>}
     {exported && <div className="transfer-result" role="status">
       <p><strong>Exported to</strong> <code>{exported.folder}</code></p>
       <ul>{exported.categories.map(category => <li key={category.label}>{category.label} ({category.files} {category.files === 1 ? 'file' : 'files'})</li>)}</ul>
@@ -34,11 +45,19 @@ export function DataTransferSettings({ onError }) {
     {preview && <div className="transfer-result">
       <p><strong>{preview.folder}</strong>{preview.createdAt && ` · exported ${preview.createdAt.slice(0, 10)}`}{preview.edith && ` from Orion ${displayVersion(preview.edith)}`}</p>
       <ul>{preview.categories.map(category => <li key={category.label}>{category.label}{category.conflict && <span className="tag tag-rose">replaces data here</span>}</li>)}</ul>
-      <p className="settings-empty">Close Orion and let background tasks finish. Then run this in {preview.terminal ?? 'a terminal'}:</p>
-      <div className="transfer-command hstack"><code>{preview.command}</code>
-        <CopyButton key={previews} text={preview.command} onError={onError} resetMs={null} /></div>
-      {preview.categories.some(category => category.conflict) && <p className="settings-empty">With --replace, the data it replaces is moved to {preview.dataFolder ?? 'your Orion data folder'}/import-backup-…, not deleted.</p>}
-      <p className="settings-empty">Afterwards: {preview.keysIncluded ? '' : <>enter your API keys again in <SettingsLink tab="models" />; </>}sign in to Microsoft 365 and to websites in Orion's browser again. Not in an export: {preview.notMoved.join('; ')}.</p>
+      {preview.categories.some(category => category.conflict) && <p className="settings-empty">Orion backs up the items marked above in <code>{preview.dataFolder}/import-backup-…</code> before replacing them.</p>}
+      <p className="settings-empty">{preview.keysIncluded ? 'This export includes API keys.' : <>Re-enter your keys in <SettingsLink tab="models" /> after importing.</>} Reconnect GitHub, Microsoft 365 and websites on this computer.</p>
+      <Button small variant="primary" disabled={busy} onClick={() => run('import')}>Import and restart…</Button>
+      <details>
+        <summary>What stays on this computer</summary>
+        <ul>{preview.notMoved.map(item => <li key={item}>{item}</li>)}</ul>
+      </details>
+      <details>
+        <summary>Import from a terminal</summary>
+        <p className="settings-empty">Quit Orion, let background tasks finish, then run this command in {preview.terminal ?? 'a terminal'}.</p>
+        <div className="transfer-command hstack"><code>{preview.command}</code>
+          <CopyButton key={preview.id} text={preview.command} onError={onError} resetMs={null} /></div>
+      </details>
     </div>}
   </SettingsGroup>;
 }

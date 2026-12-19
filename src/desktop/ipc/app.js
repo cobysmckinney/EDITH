@@ -70,12 +70,20 @@ export default [
     returns: '`true`',
     notes: 'Closes the notice for the rest of this run.',
   }),
-  // Settings, Tools and folders: main shows the folder dialogs; null when cancelled.
+  // Settings, Data and transfer. Only main can choose or confirm a folder.
   method('dataExport', 'data-export', {
     params: [arg('includeKeys', v.boolean())],
     invalid: 'Invalid export.',
   }),
-  method('dataImportPreview', 'data-import-preview'),
+  method('dataImportPreview', 'data-import-preview', {
+    returns: 'export summary, conflicts, a review id and a terminal command, or null on cancellation',
+  }),
+  method('dataImport', 'data-import', {
+    params: [arg('id', v.string({ min: 36, max: 36 }))],
+    invalid: 'Invalid import review.',
+    returns: 'whether restart was requested',
+    notes: 'Requires a current review and native confirmation. Rechecks other processes and the reviewed files before completing the import.',
+  }),
   // The feature tour: which release's tour was seen; markSeen() records the installed release (main
   // picks the version, the renderer cannot).
   tour('status', 'tour-status', {

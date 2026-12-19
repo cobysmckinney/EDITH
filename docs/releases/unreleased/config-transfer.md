@@ -1,0 +1,1 @@
+Use Settings → Data and transfer to move your setup to another computer, including each bot’s skills, memory and appearance. Review replacements before importing and restarting. Orion keeps a local backup and leaves API keys out of exports unless you explicitly include them. Reconnect GitHub and Microsoft 365 on the new computer.
