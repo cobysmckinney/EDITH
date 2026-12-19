@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Orion desktop review</title>
+<style>
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 var(--font-sans, system-ui, sans-serif); }
+main { margin: 0 auto; max-width: 1200px; }
+header, footer, nav { display: flex; align-items: center; gap: 8px; }
+header, footer { flex-wrap: wrap; justify-content: space-between; }
+header { margin-bottom: 12px; }
+select, button {
+  font: inherit; color: var(--foreground, CanvasText); background: transparent; border: 1px solid var(--border, #80808066);
+  height: 34px; border-radius: 9px; cursor: pointer; padding-inline: 10px;
+}
+select { min-width: 0; font-weight: 600; }
+option { color: CanvasText; background: Canvas; }
+button:hover, select:hover { background: var(--secondary, #8882); }
+button:focus-visible, select:focus-visible, figure:focus-visible { outline: 2px solid var(--ring, Highlight); outline-offset: 2px; }
+#step { flex: 1 1 226px; max-width: 320px; }
+#step button { font-size: 19px; line-height: 1; width: 34px; }
+#scene { flex: 1; }
+figure { margin: 0; overflow: auto; border-radius: var(--radius, 12px); border: 1px solid var(--border, #80808066); }
+#view { position: relative; --line-strong: #838594; }
+#view img { display: block; width: 100%; }
+#view span { position: absolute; aspect-ratio: 1; pointer-events: none; }
+#view svg { width: 100%; height: auto; }
+#view.zoomed { width: max(1200px, 148%); }
+#view:not(.day) .light, #view.day .dark { display: none; }
+footer { gap: 4px 16px; margin-top: 10px; }
+#caption { flex: 1 1 260px; }
+#position { color: var(--muted-foreground, GrayText); font-size: 12px; font-variant-numeric: tabular-nums; }
+@media (max-width: 514px) {
+  #step { flex-basis: 100%; max-width: none; }
+  #tools { margin-left: auto; }
+  #view.zoomed { width: 940px; }
+}
+/* EXPRESSIONS */
+</style>
+<main>
+  <header>
+    <nav id="step" aria-label="Screen navigation">
+      <button id="prev" aria-label="Previous screen">‹</button>
+      <select id="scene" aria-label="Orion screen"></select>
+      <button id="next" aria-label="Next screen">›</button>
+    </nav>
+    <nav id="tools" aria-label="Review controls">
+      <button id="theme">Light theme</button>
+      <button id="zoom">Zoom in</button>
+    </nav>
+  </header>
+  <figure aria-labelledby="caption"><div id="view"></div></figure>
+  <footer aria-live="polite">
+    <span id="caption"></span>
+    <span id="position"></span>
+  </footer>
+</main>
+<!-- SCENES -->
+<script>
+const screens = [...document.querySelectorAll('template')];
+const byId = id => document.getElementById(id);
+const scene = byId('scene'), view = byId('view'), frame = view.parentElement;
+screens.forEach(({ id, dataset }) => scene.add(new Option(dataset.title, id)));
+function show(step = 0) {
+  scene.selectedIndex = (scene.selectedIndex + step + screens.length) % screens.length;
+  const screen = screens[scene.selectedIndex];
+  view.replaceChildren(screen.content.cloneNode(true));
+  frame.scrollLeft = 0;
+  byId('caption').textContent = screen.dataset.description;
+  byId('position').textContent = 'Sample data · ' + (scene.selectedIndex + 1) + ' / ' + screens.length;
+}
+byId('prev').onclick = () => show(-1);
+byId('next').onclick = () => show(1);
+scene.onchange = () => show();
+byId('theme').onclick = event => {
+  event.target.textContent = view.classList.toggle('day') ? 'Dark theme' : 'Light theme';
+};
+byId('zoom').onclick = event => {
+  const zoomed = view.classList.toggle('zoomed');
+  event.target.textContent = zoomed ? 'Zoom out' : 'Zoom in';
+  frame.tabIndex = zoomed ? 0 : -1;
+  if (zoomed) frame.focus({ preventScroll: true });
+};
+document.addEventListener('keydown', event => {
+  if (event.target === scene || event.target === frame || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === 'ArrowRight') show(1);
+  if (event.key === 'ArrowLeft') show(-1);
+});
+if (screens.some(s => s.id === location.hash.slice(1))) scene.value = location.hash.slice(1);
+if (screens.length) show();
+else byId('caption').textContent = 'Run npm run design:review to capture the current Orion screens.';
+</script>
+</html>

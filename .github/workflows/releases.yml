@@ -2,9 +2,9 @@ name: Release
 
 # Builds the vendored source bundle: committed source plus the pinned Electron
 # archive (downloaded from its GitHub Release and verified against
-# src/desktop/electron-runtime.json). There is no packaged installer; Wingman
+# src/desktop/electron-runtime.json). There is no packaged installer; Orion
 # runs from source with Node.js
-# (scripts/install-wingman.sh creates a shortcut for that).
+# (scripts/install-orion.sh creates a shortcut for that).
 on:
   workflow_dispatch:
   push:
@@ -24,6 +24,6 @@ jobs:
       - run: npm run release:vendored
       - uses: actions/upload-artifact@v4
         with:
-          name: Wingman-vendored
+          name: Orion-vendored
           path: release/vendored/*.zip
           if-no-files-found: error

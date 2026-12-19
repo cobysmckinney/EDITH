@@ -134,7 +134,7 @@ export function parseRetryAfter(header, now = Date.now()) {
   return null;
 }
 
-// Exponential backoff with jitter, so several Wingman instances retrying at once
+// Exponential backoff with jitter, so several Orion instances retrying at once
 // do not synchronize on the same delay.
 export function retryDelay(attempt, retryAfterMs = null) {
   if (retryAfterMs !== null) return retryAfterMs;
@@ -203,7 +203,7 @@ export function finishReply(message, finishReason) {
     throw new Error("API response is missing an assistant message.");
   }
   if (message.function_call) {
-    throw new Error("Received legacy function_call data. Wingman expects tool_calls or /tools bridge.");
+    throw new Error("Received legacy function_call data. Orion expects tool_calls or /tools bridge.");
   }
   for (const field of ["content", "refusal"]) {
     if (message[field] != null && typeof message[field] !== "string") {
@@ -226,7 +226,7 @@ export function finishReply(message, finishReason) {
   const text = (message.content || "") + (message.refusal || "");
   if (!text.trim() && !calls.length) throw new Error("The API returned no assistant text or tool calls.");
   if (JSON.stringify(message).length > MAX_RESPONSE_CHARS) {
-    throw new Error("Reply exceeds Wingman's response size limit.");
+    throw new Error("Reply exceeds Orion's response size limit.");
   }
   const saved = { role: "assistant", content: message.content ?? null };
   for (const field of ["refusal", "tool_calls", "extra_content", "reasoning_content", "reasoning_details"]) {
@@ -242,7 +242,7 @@ export async function readChatStream(chunks, onText = () => {}, onReasoning = ()
   let totalSize = 0;
   let usage = null;
 
-  // The SDK decodes SSE; Wingman validates/assembles its agent message format.
+  // The SDK decodes SSE; Orion validates/assembles its agent message format.
   for await (const chunk of chunks) {
     if (chunk?.error || chunk?.type === "error") {
       throw new Error(`API stream error: ${getApiErrorMessage(chunk, "Unknown error")}`);
@@ -260,7 +260,7 @@ export async function readChatStream(chunks, onText = () => {}, onReasoning = ()
     if (!isRecord(delta)) throw new Error("Invalid assistant delta.");
     if (delta.function_call) throw new Error("Legacy function_call streaming is not supported.");
     totalSize += JSON.stringify(delta).length;
-    if (totalSize > MAX_RESPONSE_CHARS * 2) throw new Error("API stream exceeds Wingman's size limit.");
+    if (totalSize > MAX_RESPONSE_CHARS * 2) throw new Error("API stream exceeds Orion's size limit.");
 
     for (const field of ["content", "refusal", "reasoning_content"]) {
       const text = delta[field];
@@ -375,7 +375,7 @@ function envisionFitNotice(dropped, shortened) {
   const parts = [];
   if (dropped) parts.push(`left out ${dropped} earlier message${dropped === 1 ? "" : "s"}`);
   if (shortened) parts.push(`shortened ${shortened} long message${shortened === 1 ? "" : "s"}`);
-  return `To stay within Envision's 256 KiB request limit, Wingman ${parts.join(" and ")} in this request. The saved conversation is unchanged.`;
+  return `To stay within Envision's 256 KiB request limit, Orion ${parts.join(" and ")} in this request. The saved conversation is unchanged.`;
 }
 
 function isRetryableNetworkError(error) {
@@ -401,7 +401,7 @@ function createClient(apiUrl, apiKey, timeoutMs, dialect = "openai") {
     organization: null,
     project: null,
     timeout: timeoutMs,
-    // One retry budget, owned by Wingman so it can report backoff and never replay
+    // One retry budget, owned by Orion so it can report backoff and never replay
     // a response after text/reasoning has reached the user.
     maxRetries: 0,
     logLevel: "off",

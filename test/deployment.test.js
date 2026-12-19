@@ -1,4 +1,4 @@
-// Deploying Wingman in an organization (#737): install.ps1 picks the mode
+// Deploying Orion in an organization (#737): install.ps1 picks the mode
 // (for every user when the account can be an administrator, otherwise for
 // this user, and stops with what to ask IT for when a policy blocks the
 // runtime in the user's own folder), the detection value in
@@ -20,7 +20,7 @@ import { parseMachinePolicy, toolDisabled } from "../src/machine-policy.js";
 import { removeTreeSync } from "../src/core/remove-tree.js";
 
 const installPs1 = readFileSync(new URL("../site/public/install.ps1", import.meta.url), "utf8");
-const setupPs1 = readFileSync(new URL("../scripts/install-wingman.ps1", import.meta.url), "utf8");
+const setupPs1 = readFileSync(new URL("../scripts/install-orion.ps1", import.meta.url), "utf8");
 const page = readFileSync(new URL("../docs/deploying.md", import.meta.url), "utf8");
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 const runtimePin = JSON.parse(readFileSync(new URL("../src/desktop/electron-runtime.json", import.meta.url), "utf8"));
@@ -44,14 +44,14 @@ test("the deployment example is a working Windows policy", () => {
   const policy = parseMachinePolicy(JSON.parse(fences.find(([, language]) => language === "json")[2]));
   assert.ok(policy.managed && !policy.invalid);
   assert.equal(toolDisabled("run_shell_elevated", policy), true);
-  assert.equal(toolDisabled("open_remote_desktop", policy), false);
+  assert.equal(toolDisabled("run_remote", policy), false);
   assert.deepEqual(policy.requireApproval, ["run_remote", "script_run"]);
   assert.ok(policy.disableCustomTools && policy.disableScheduledRuns);
 });
 
 test("the page is in the README's documentation index", () => {
   assert.match(readme, /^- \[Deploying in an organization\]\(docs\/deploying\.md\): /m);
-  assert.match(page, /^# Deploying Wingman in an organization$/m);
+  assert.match(page, /^# Deploying Orion in an organization$/m);
 });
 
 test("the page lists the hosts to allow, as install.ps1 and the plan name them", () => {
@@ -78,7 +78,7 @@ test("the page's silent install commands run install.ps1 from a file, in 64-bit 
     assert.match(command, /-File \.\\install\.ps1$|& \.\\install\.ps1; exit \$LASTEXITCODE"$/, "its exit code reaches the deployment tool");
   }
   // The option set in the example is one install.ps1 reads.
-  assert.match(installs.at(-1), /\$env:WINGMAN_CHANNEL = 'beta'/);
+  assert.match(installs.at(-1), /\$env:ORION_CHANNEL = 'beta'/);
   assert.match(installPs1, /\$chosenChannel = Get-Setting 'CHANNEL'/);
   // A 32-bit PowerShell stops, and says to use Sysnative.
   assert.match(installPs1, /if \(-not \[Environment\]::Is64BitProcess\) \{\r?\n\s+Stop-Install 'This is 32-bit PowerShell: run the installer in 64-bit PowerShell\.'/);
@@ -133,7 +133,7 @@ test("Set-DetectionVersion is the same text in install.ps1 and in the elevated u
   assert.match(updates, /after: detectionUpdateLines\(root\) \}\);/, "Settings, Updates passes them");
 });
 
-test("install-wingman.ps1 counts SYSTEM as an administrator, so a deployment tool's setup is for every user", () => {
+test("install-orion.ps1 counts SYSTEM as an administrator, so a deployment tool's setup is for every user", () => {
   assert.match(setupPs1, /return \[bool\]\(\(whoami \/groups\) -match 'S-1-16-\(12288\|16384\)'\)/);
   assert.match(setupPs1, /\[switch\]\$AllUsers/);
   assert.ok(installPs1.includes("if ($administrator -and -not $perUser -and $setupText -match '\\[switch\\]\\$AllUsers') { $setupArguments += '-AllUsers' }"));
@@ -195,7 +195,7 @@ test("run as an administrator already (SYSTEM, from a deployment tool), uninstal
 
 // #984: a standard user who runs the installer again over a copy installed
 // for every user updates that copy (Windows asks for an administrator), and
-// says so; only WINGMAN_PER_USER, WINGMAN_INSTALL_DIR or a copy of their own
+// says so; only ORION_PER_USER, ORION_INSTALL_DIR or a copy of their own
 // puts it elsewhere.
 test("install.ps1 looks for a copy for every user before installing one for this user alone", () => {
   const lines = [
@@ -215,7 +215,7 @@ test("install.ps1 looks for a copy for every user before installing one for this
     at = found;
   }
   assert.ok(installPs1.indexOf("$earlier = @(") < installPs1.indexOf("$machineCopy = Find-MachineCopy"));
-  assert.match(installPs1, /if \(\$machineCopy\) \{\r?\n\s+Write-Host '    For every user: Wingman is installed under Program Files, so Windows asks for an administrator to update it\.'/);
+  assert.match(installPs1, /if \(\$machineCopy\) \{\r?\n\s+Write-Host '    For every user: Orion is installed under Program Files, so Windows asks for an administrator to update it\.'/);
 });
 
 for (const host of everyPowerShell()) {
@@ -284,7 +284,7 @@ test(`the update task writes the detection value with Set-DetectionVersion, thro
   const root = join(programFiles, "Wingman", "app");
   mkdirSync(root, { recursive: true });
   writeFileSync(join(root, "release.json"), JSON.stringify({ version: "27.1.3" }));
-  const key = `HKCU:\\Software\\WingmanDetectionTest-${randomUUID()}`;
+  const key = `HKCU:\\Software\\OrionDetectionTest-${randomUUID()}`;
   t.after(() => runText(host, `Remove-Item -LiteralPath ${psLiteral(key)} -Recurse -Force -ErrorAction SilentlyContinue`));
   const script = detectionScript(root, { key, programFiles });
   assert.ok(script.includes(SET_DETECTION_VERSION[0]) && !script.includes("HKLM:"), "Set-DetectionVersion's own lines, on the stand-in key");
@@ -313,7 +313,7 @@ test(`Set-DetectionVersion records the version the copy runs, only under Program
   const outside = join(scratch(), "Apps", "Wingman");
   mkdirSync(outside, { recursive: true });
   writeFileSync(join(outside, "release.json"), JSON.stringify({ version: "27.1.0" }));
-  const key = `HKCU:\\Software\\WingmanDetectionTest-${randomUUID()}`;
+  const key = `HKCU:\\Software\\OrionDetectionTest-${randomUUID()}`;
   t.after(() => runText(host, `Remove-Item -LiteralPath ${psLiteral(key)} -Recurse -Force -ErrorAction SilentlyContinue`));
   const body = psFunctionBody("Set-DetectionVersion")
     .replace("[Environment]::GetFolderPath('ProgramFiles')", psLiteral(programFiles))
@@ -323,7 +323,7 @@ test(`Set-DetectionVersion records the version the copy runs, only under Program
   const script = [`$ErrorActionPreference = 'Stop'`, `function Set-DetectionVersion {\r\n${body}\r\n}`,
     `Write-Output ('outside:' + (Set-DetectionVersion ${psLiteral(outside)}) + ':' + (Test-Path -LiteralPath ${psLiteral(key)}))`,
     `Write-Output ('active:' + (Set-DetectionVersion ${psLiteral(root)}) + ':' + ${read})`,
-    // A release whose version is not one Wingman stamps is not recorded.
+    // A release whose version is not one Orion stamps is not recorded.
     `Set-Content -LiteralPath ${psLiteral(join(root, "versions", commit, "release.json"))} -Value '{"version":"not a version"}'`,
     `Write-Output ('odd:' + (Set-DetectionVersion ${psLiteral(root)}) + ':' + ${read})`,
     // Without versions\\active.json, the install folder's own copy.
@@ -339,14 +339,28 @@ test(`Set-DetectionVersion records the version the copy runs, only under Program
 // for a policy block, Windows' refusal stood in for. This Node.js stands in
 // for the desktop runtime (EDITH_ELECTRON_PATH); nothing is downloaded but
 // the stand-in installer, which says it ran.
-async function runInstall(t, host, { groups, refuse = null, env: extra = {} }) {
+async function runInstall(t, host, { groups, refuse = null, previous = null, env: extra = {} }) {
   const listener = http.createServer((request, response) => {
     response.writeHead(200, { "Content-Type": "text/javascript" });
-    response.end('// EDITH installer (test stand-in)\nconsole.log("STAND-IN RAN " + process.argv.slice(2).join(" "));\nprocess.exit(1);\n');
+    response.end(`// EDITH installer (test stand-in)\nconsole.log("STAND-IN RAN " + process.argv.slice(2).join(" "));\nprocess.exit(${previous ? 0 : 1});\n`);
   });
   await new Promise((done) => listener.listen(0, "127.0.0.1", done));
   t.after(() => listener.close());
   const directory = scratch();
+  if (previous) {
+    const copy = join(directory, "Local", "Programs", previous);
+    mkdirSync(join(copy, "src"), { recursive: true });
+    mkdirSync(join(copy, "scripts"));
+    writeFileSync(join(copy, "src", "main.js"), "// earlier install");
+    // A signed release may predate either rename. It must receive the same
+    // runtime and nested-setup flag, no matter which names it reads.
+    writeFileSync(join(copy, "scripts", `install-${previous.toLowerCase()}.ps1`), [
+      "param([string]$Runtime)",
+      'if ($env:ORION_SETUP_NESTED -ne "1" -or $env:WINGMAN_SETUP_NESTED -ne "1" -or $env:EDITH_SETUP_NESTED -ne "1") { exit 1 }',
+      'if ($Runtime -ne $env:ORION_ELECTRON_PATH -or $Runtime -ne $env:WINGMAN_ELECTRON_PATH -or $Runtime -ne $env:EDITH_ELECTRON_PATH) { exit 1 }',
+      `Write-Output "SETUP ${previous}"`,
+    ].join("\r\n"));
+  }
   // Program Files is found through Windows (#945): the stand-in goes in its place.
   const machineFolder = "$machineFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'";
   assert.ok(installPs1.includes(machineFolder));
@@ -360,7 +374,7 @@ async function runInstall(t, host, { groups, refuse = null, env: extra = {} }) {
   }
   writeFileSync(join(directory, "install.ps1"), local);
   mkdirSync(join(directory, "Temp"));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(EDITH|WINGMAN)_/i.test(name)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(EDITH|WINGMAN|ORION)_/i.test(name)));
   const child = spawnPowerShell(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
     { env: { ...env, EDITH_ELECTRON_PATH: process.execPath, EDITH_CHANNEL: "stable", LOCALAPPDATA: join(directory, "Local"),
       TEMP: join(directory, "Temp"), TMP: join(directory, "Temp"), ...extra },
@@ -378,8 +392,20 @@ for (const host of everyPowerShell()) {
 test(`install.ps1 installs for this user when the account cannot be an administrator, and says so (${host.image})`, windowsOnly, async (t) => {
   const { output, directory } = await runInstall(t, host, { groups: STANDARD });
   assert.match(output, /For you alone: this account is not an administrator of this computer/);
-  assert.ok(output.includes(`STAND-IN RAN --dir ${join(directory, "Local", "Programs", "Wingman")} --channel stable`), output);
+  assert.ok(output.includes(`STAND-IN RAN --dir ${join(directory, "Local", "Programs", "Orion")} --channel stable`), output);
 });
+
+for (const previous of ["EDITH", "Wingman", "Orion"]) {
+  test(`install.ps1 updates an existing ${previous} copy in place and runs its own setup (${host.image})`, windowsOnly, async t => {
+    const { output, directory, status } = await runInstall(t, host, {
+      groups: STANDARD, previous, env: { ORION_CHANNEL: "beta", WINGMAN_CHANNEL: "stable" },
+    });
+    assert.equal(status, 0, output);
+    assert.ok(output.includes(`STAND-IN RAN --dir ${join(directory, "Local", "Programs", previous)} --channel beta`), output);
+    assert.ok(output.includes(`SETUP ${previous}`), output);
+    assert.match(output, /Orion is updated\./);
+  });
+}
 
 test(`install.ps1 installs for every user when the account can be an administrator (${host.image})`, windowsOnly, async (t) => {
   const { output, directory } = await runInstall(t, host, { groups: ADMIN });

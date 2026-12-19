@@ -1,7 +1,7 @@
 // The eval's own internet, for research tasks (#787). web_fetch refuses
 // local addresses on purpose (src/web-guard.js), so fixture pages cannot come
 // from a local server. Instead the run's process (eval/worker.js) installs
-// this layer in itself before it loads Wingman, and only there: never a
+// this layer in itself before it loads Orion, and only there: never a
 // setting, an environment flag or anything the app reads.
 //
 // - Hosts under the reserved .example top-level domain are served from

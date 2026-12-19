@@ -1,22 +1,17 @@
 // The session index is kept parsed between searches and deletes while its
 // file is unchanged (#526), and a search redacts only the messages it quotes.
-import test, { after, mock } from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = fs.mkdtempSync(join(tmpdir(), "edith-session-index-cache-"));
-const home = join(fixture, "home");
-fs.mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = "1";
+fixtureHome("session-index-cache", { env: { EDITH_LOG: "1" } });
 const { CONFIG_DIR } = await import("../src/constants.js");
 const { saveSession } = await import("../src/sessions.js");
 const { searchConversations, searchSessions } = await import("../src/learning/session-index.js");
 const { INDEX_PATH, INDEX_VERSION, readIndex, forgetIndexedSessions } = await import("../src/learning/session-index-store.js");
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
-after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 
 const conversation = (text) => ({ messages: [{ role: "user", content: text }, { role: "assistant", content: `Done: ${text}` }], model: "m", toolMode: "native" });
 

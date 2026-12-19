@@ -2,7 +2,7 @@
 //
 // A program started by its bare name ("powershell.exe") is searched for, and
 // on Windows the search begins in the current folder: a file of that name
-// planted in the folder Wingman was started in would run instead. These paths
+// planted in the folder Orion was started in would run instead. These paths
 // never come from PATH or the working folder. System32 is taken from the
 // operating system, never from %SystemRoot% or %windir% (#940): an elevated
 // step must not run a tar.exe or icacls.exe from a folder an environment
@@ -143,8 +143,8 @@ const HOSTS = {
   desktop: { edition: "desktop", image: "powershell.exe", label: "Windows PowerShell 5.1 (powershell.exe)" },
 };
 
-// The PowerShell Wingman starts: PowerShell 7 when it is installed, which is
-// every machine Wingman supports going forward; Windows PowerShell 5.1 only
+// The PowerShell Orion starts: PowerShell 7 when it is installed, which is
+// every machine Orion supports going forward; Windows PowerShell 5.1 only
 // on a machine without PowerShell 7. Every caller goes through this, so one
 // process never mixes the two.
 //   { path, edition: "core" | "desktop", image, label, installed }
@@ -172,8 +172,8 @@ export function powerShellPath(env = process.env, exists = existsSync) {
 // processes started from it inherit them. Windows PowerShell 5.1 then loads
 // PowerShell 7's copies of built-in modules: Microsoft.PowerShell.Security
 // fails to load and Get-FileHash disappears. pwsh drops these folders when it
-// starts powershell.exe itself; Wingman's children need the same. pwsh adds
-// them back when it starts, so a pwsh run from Wingman is unaffected. The
+// starts powershell.exe itself; Orion's children need the same. pwsh adds
+// them back when it starts, so a pwsh run from Orion is unaffected. The
 // folders: Program Files' PowerShell 7, the Microsoft Store's (a package
 // folder under WindowsApps) and the user's Documents\PowerShell\Modules.
 // Windows PowerShell 5.1's own folders are named WindowsPowerShell and stay.

@@ -25,11 +25,11 @@
 //   description  one line on what it does
 //   scope        request: read before each request; window: the desktop
 //                window's own behavior, changed while chats work; app: the
-//                rest of Wingman (scheduler, learning, sign-ins); provider: set
+//                rest of Orion (scheduler, learning, sign-ins); provider: set
 //                with the provider flows (/model, Settings, AI model), never
 //                with /config
 //   env          an environment variable that overrides the saved value, or
-//                its names in the order they are read ([WINGMAN_X, EDITH_X],
+//                its names in the order they are read ([ORION_X, EDITH_X],
 //                src/env-names.js); the first is the one people are shown
 //   aliases      older names still read (the first key found wins)
 //   field        the desktop Settings field that shows and saves it
@@ -54,6 +54,7 @@ import { RUNTIME_KINDS } from "./model-runtimes/common.js";
 import { API_DIALECTS } from "./provider-presets.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 import { envNames } from "./env-names.js";
+import { editDistance } from "./core/edit-distance.js";
 
 // OpenAI documents stream_options; other gateways may reject it, so
 // STREAM_USAGE is only on by default there.
@@ -101,14 +102,14 @@ export const SETTINGS = Object.freeze([
     group: "Model and provider", changedIn: "Settings, AI model",
     docs: [
       "The endpoint's API key. A key set in the environment is used for that process only and never saved; a key typed at a prompt or in Settings is kept in the system's protected store (see Saved API keys above), or here in plain text where there is none.",
-      "A saved key is only sent to the address it was saved for: change API_URL and Wingman asks for the key again.",
+      "A saved key is only sent to the address it was saved for: change API_URL and Orion asks for the key again.",
     ] },
   { key: "MODEL", type: "text", default: null, scope: "provider", env: "MODEL",
-    label: "Model", description: "The model chats use unless they choose their own.",
-    group: "Model and provider", changedIn: "the chat's model picker", docsValues: "a model ID without spaces, or an Envision model name",
-    docs: "The model new chats, the terminal and scheduled runs use. Choosing a model in a desktop chat's picker writes it here." },
+    label: "Model", description: "The default model for new sessions.",
+    group: "Model and provider", changedIn: "the model picker below the message box", docsValues: "a model ID without spaces, or an Envision model name",
+    docs: "The default model for new sessions, the terminal and scheduled runs. Choosing a model below the message box sets this default." },
   { key: "TOOL_MODE", type: "enum", values: ["bridge", "native"], default: "bridge", scope: "provider", env: "TOOL_MODE",
-    label: "Tool mode", description: "bridge (Wingman's text protocol, recommended) or native (the provider's function calling).", safeForDiagnostics: true,
+    label: "Tool mode", description: "bridge (Orion's text protocol, recommended) or native (the provider's function calling).", safeForDiagnostics: true,
     group: "Model and provider", changedIn: "Settings, AI model",
     docs: "How the model asks for tools: bridge (recommended) has it write machine-readable directives, native uses the API's function calling. See [Tools](tools.md#bridge-and-native-tool-modes)." },
 
@@ -118,28 +119,28 @@ export const SETTINGS = Object.freeze([
     group: "Requests and context",
     docs: "Tool rounds one request may take. Raise it for long tasks that need many steps in a row. An unparsable value is reported and the default used. Three identical operations returning the same result stop the request as a loop whatever this is." },
   { key: "REQUEST_DEADLINE_MS", type: "integer", min: MIN_REQUEST_DEADLINE_MS, max: MAX_REQUEST_DEADLINE_MS, default: DEFAULT_REQUEST_DEADLINE_MS, scope: "request",
-    label: "Time budget per request", description: "Milliseconds per request; waiting for you does not count. When it is used up Wingman wraps up after its step.", help: true,
+    label: "Time budget per request", description: "Milliseconds per request; waiting for you does not count. When it is used up Orion wraps up after its step.", help: true,
     group: "Requests and context",
-    docs: "Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up Wingman finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped." },
+    docs: "Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up Orion finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped." },
   // The default stays 0 for configurations that do not set it, so existing
-  // installs keep their mode; a configuration Wingman creates is written with
+  // installs keep their mode; a configuration Orion creates is written with
   // CONFIRM_TOOLS=1, so new installs start in Asks first (src/config.js, #751).
   { key: "CONFIRM_TOOLS", type: "boolean", default: false, field: "confirmTools", scope: "request",
-    label: "New chats start in Asks first", description: "1: chats without a mode of their own start in Asks first (ask before every change); 0: in Works on its own (changes run without asking).", help: true, safeForDiagnostics: true,
-    group: "Tools and approvals", changedIn: "Settings, Asking and safety (New chats start in)",
-    docs: "The mode a chat without a chosen approval mode is in: 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md)." },
+    label: "Default to Asks first", description: "For sessions without a chosen mode, 1 asks before changes and 0 allows routine changes.", help: true, safeForDiagnostics: true,
+    group: "Tools and approvals", changedIn: "Settings, Asking and safety (Default approval mode)",
+    docs: "When you haven’t chosen a mode, 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md)." },
   { key: "CONFIRM_TOOLS_SKIP", type: "tools", default: null, scope: "request",
     label: "Tools that never ask", description: "Comma-separated tool names exempted from CONFIRM_TOOLS, e.g. edit_file,make_directory.",
     group: "Tools and approvals",
     docs: "Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory. No effect with CONFIRM_TOOLS=0. Invalid names are ignored with a warning." },
   { key: "RECOVERY_ENABLED", type: "boolean", default: true, field: "recoveryEnabled", scope: "request",
     label: "Automatic recovery", description: "1: private recovery checkpoints are written at tool and turn boundaries; 0: none are.", safeForDiagnostics: true,
-    group: "Requests and context", changedIn: "Settings, General",
+    group: "Requests and context", changedIn: "Settings, Bots and tasks",
     docs: "1 writes private automatic recovery checkpoints. Set 0 before sensitive work to stop future automatic writes; existing records stay until you delete them, and /save still works." },
   { key: "AGENTS_ENABLED", type: "boolean", default: true, aliases: ["NOTES_ENABLED"], field: "agentsEnabled", scope: "request",
-    label: "Share AGENTS.md", description: "1: the AGENTS.md files of the chat's folder are sent with requests; 0: they are not.", safeForDiagnostics: true,
-    group: "Tools and approvals", changedIn: "Settings, General; /agents on|off",
-    docs: "1 sends the AGENTS.md guidance of the chat's folder and the folders above it with each request. NOTES_ENABLED, its old name, is still read when AGENTS_ENABLED is not set." },
+    label: "Share AGENTS.md", description: "1: the AGENTS.md files of the working folder are sent with requests; 0: they are not.", safeForDiagnostics: true,
+    group: "Tools and approvals", changedIn: "Settings, Bots and tasks; /agents on|off",
+    docs: "1 sends the AGENTS.md guidance of the working folder and the folders above it with each request. NOTES_ENABLED, its old name, is still read when AGENTS_ENABLED is not set." },
   { key: "MAX_CONTEXT_CHARS", type: "integer", min: MIN_CONTEXT_CHARS, max: MAX_CONTEXT_CHARS_LIMIT, default: DEFAULT_MAX_CONTEXT_CHARS, scope: "request",
     label: "Request budget", description: "Characters per request when set; otherwise the budget follows the model's context window.", safeForDiagnostics: true,
     group: "Requests and context", docsDefault: "from the model's context window",
@@ -164,7 +165,7 @@ export const SETTINGS = Object.freeze([
     ] },
   { key: "COMPACTION", type: "enum", values: ["model", "deterministic"], default: "model", field: "compaction", scope: "request",
     invalid: "Choose how older messages are summarized.",
-    label: "Summarizing older messages", description: "model asks the model to summarize removed turns; deterministic keeps only Wingman's own record.", safeForDiagnostics: true,
+    label: "Summarizing older messages", description: "model asks the model to summarize removed turns; deterministic keeps only Orion's own record.", safeForDiagnostics: true,
     group: "Requests and context", changedIn: "Settings, Model details",
     docs: "When older turns must be removed, model asks the model to summarize them (goals, findings, what was done, problems, next steps) and keeps a factual record of requests and tool outcomes beside it; deterministic keeps only that record. If summarizing fails, the record is used." },
   { key: "REQUEST_TIMEOUT_MS", type: "integer", min: MIN_REQUEST_TIMEOUT_MS, max: MAX_REQUEST_TIMEOUT_MS, default: CHAT_TIMEOUT_MS, scope: "request",
@@ -174,7 +175,7 @@ export const SETTINGS = Object.freeze([
   { key: "REQUEST_RETRIES", type: "integer", min: 0, max: MAX_REQUEST_RETRIES, default: DEFAULT_REQUEST_RETRIES, scope: "request",
     label: "Retries", description: "Retries of a model request after a transient failure.", safeForDiagnostics: true,
     group: "Requests and context",
-    docs: "Retries of a model call after a transient failure. The SDK's own retries are off, so this is the one budget, and Wingman never replays a reply after showing its text or reasoning. Moving off a provider whose usage limit is used up does not count." },
+    docs: "Retries of a model call after a transient failure. The SDK's own retries are off, so this is the one budget, and Orion never replays a reply after showing its text or reasoning. Moving off a provider whose usage limit is used up does not count." },
   { key: "TEMPERATURE", type: "number", min: MIN_TEMPERATURE, max: MAX_TEMPERATURE, default: null, scope: "request",
     label: "Temperature", description: "Sent to the provider only when set.", safeForDiagnostics: true,
     group: "Model and provider",
@@ -216,7 +217,7 @@ export const SETTINGS = Object.freeze([
   { key: "SEARCH_API_KEY", type: "secret", default: null, field: "searchKey", scope: "request",
     label: "Search key", description: "The brave or tavily key, kept in the system's protected store where there is one.",
     group: "Web search", changedIn: "Settings, Web search",
-    docs: "The key for brave or tavily. It is kept like API_KEY (see Saved API keys above), is read only by Wingman's own processes, and goes only to the provider it was entered for (SEARCH_KEY_PROVIDER)." },
+    docs: "The key for brave or tavily. It is kept like API_KEY (see Saved API keys above), is read only by Orion's own processes, and goes only to the provider it was entered for (SEARCH_KEY_PROVIDER)." },
   { key: "SEARCH_KEY_PROVIDER", type: "enum", values: SEARCH_PROVIDERS, default: null, scope: "request",
     label: "Search key's provider", description: "The provider SEARCH_API_KEY was entered for; the key is sent to no other.",
     group: "Web search", changedIn: "Settings, Web search (saved with the key)",
@@ -228,35 +229,35 @@ export const SETTINGS = Object.freeze([
 
   // --- The desktop window ---------------------------------------------------
   { key: "MAX_WORKING_CHATS", type: "integer", min: 1, max: HARD_MAX_WORKING, clamp: true, default: DEFAULT_MAX_WORKING, field: "maxWorkingChats", scope: "window",
-    label: "Chats working at once", description: "How many desktop chats may run a task at the same time.", safeForDiagnostics: true,
-    group: "Desktop app", changedIn: "Settings, General",
-    docs: "How many desktop chats may run a task at once. A change applies to the next message, also while chats work." },
+    label: "Concurrent tasks", description: "How many requests your bots may work on at once in the desktop app.", safeForDiagnostics: true,
+    group: "Desktop app", changedIn: "Settings, Bots and tasks",
+    docs: "How many requests your bots can work on at once in the desktop app. Changes apply to the next message." },
   { key: "KEEP_AWAKE", type: "boolean", default: true, env: envNames("KEEP_AWAKE"), field: "keepAwake", scope: "window",
-    label: "Keep the PC awake", description: "1 keeps the PC from idle sleep while a chat or scheduled task works (the display may still lock).", safeForDiagnostics: true,
+    label: "Keep the PC awake", description: "1 keeps the PC from idle sleep while a bot or scheduled task is running (the display may still lock).", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
-    docs: "1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. WINGMAN_KEEP_AWAKE in the environment overrides it." },
+    docs: "1 keeps the computer from idle sleep while a bot or a scheduled task is running. The display may still turn off and lock. 0 turns it off at once. ORION_KEEP_AWAKE in the environment overrides it." },
   { key: "NOTIFY_CHATS", type: "boolean", default: true, field: "notifyChats", scope: "window",
-    label: "Notify when a chat needs you", description: "1: while Wingman is not in front, a chat that finishes or waits for you flashes the taskbar and notifies.", safeForDiagnostics: true,
+    label: "Notify when a bot needs you", description: "1 flashes the taskbar and shows a notification when a bot finishes or needs you while Orion is in the background.", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
-    docs: "1: while Wingman is not in front, the desktop flashes its taskbar entry and shows a notification (the chat's name and how its task ended, never its text) when a chat finishes or waits for an approval or answer. Clicking it opens that chat." },
+    docs: "1 flashes the taskbar and shows a notification when a bot finishes or needs your approval or answer while Orion is in the background. The notification includes a title and status. It omits message text. Select it to return to the request." },
   { key: "ON_CLOSE", type: "enum", values: ON_CLOSE_CHOICES, default: "ask", field: "onClose", scope: "window",
-    invalid: "Choose what closing the window does with working chats.",
-    label: "Closing with chats working", description: "ask, background (they finish without a window) or stop (they stop and Wingman quits).", safeForDiagnostics: true,
+    invalid: "Choose what closing the window does while a bot is working.",
+    label: "Closing with tasks running", description: "ask, background (they finish without a window) or stop (they stop and Orion quits).", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
-    docs: "What closing the window does while chats have tasks running: ask (the question has \"Don't ask again\", which saves the answer here), background (they finish without a window) or stop (they stop and Wingman quits). Restart to update always keeps them working." },
+    docs: "What closing the window does while tasks are running. Choose ask (the question has \"Don't ask again\", which saves the answer here), background (they finish without a window) or stop (they stop and Orion quits). Restart to update always keeps them working." },
 
-  // --- The rest of Wingman ----------------------------------------------------
+  // --- The rest of Orion ----------------------------------------------------
   { key: "SCHEDULER_ENABLED", type: "boolean", default: true, field: "schedulerEnabled", scope: "app",
-    label: "Scheduled tasks", description: "1 lets Wingman run scheduled tasks and bots; 0 pauses them all, in every Wingman process.", safeForDiagnostics: true,
-    group: "Scheduled tasks and bots", changedIn: "Settings, General",
-    docs: "0 pauses every scheduled task and bot, in every Wingman process." },
+    label: "Scheduled tasks", description: "1 lets Orion run scheduled tasks and bots; 0 pauses them all, in every Orion process.", safeForDiagnostics: true,
+    group: "Scheduled tasks and bots", changedIn: "Settings, Bots and tasks",
+    docs: "0 pauses every scheduled task and bot, in every Orion process." },
   { key: "LEARNING", type: "enum", values: LEARNING_MODES, default: "auto", field: "learningMode", scope: "app",
-    invalid: "Choose how Wingman learns from your work.",
+    invalid: "Choose how Orion learns from your work.",
     label: "Learning", description: "auto applies learned skills and memories with undo, suggest queues them for review, off learns nothing.",
     group: "Learning", changedIn: "Settings, Learning details",
-    docs: "How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md)." },
+    docs: "How Orion learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its messages. See [Skills and subagents](skills-and-subagents.md)." },
   { key: "LEARNING_DAILY_LIMIT", type: "integer", min: 0, max: 500, default: 20, scope: "app",
-    label: "Reflections per day", description: "How many finished tasks Wingman reflects on per day.",
+    label: "Reflections per day", description: "How many finished tasks Orion reflects on per day.",
     group: "Learning",
     docs: "Learning reviews per day." },
   { key: "LEARNING_SCHEDULED", type: "flag", default: false, scope: "app",
@@ -268,7 +269,7 @@ export const SETTINGS = Object.freeze([
     group: "Learning",
     docs: "Tool calls that make a task worth reviewing." },
   { key: "LEARNING_NUDGE_EVERY", type: "integer", min: 0, max: 1000, default: 8, scope: "app",
-    label: "Memory nudge", description: "Turns without memory_save before Wingman is reminded to save what it learned (0: never).",
+    label: "Memory nudge", description: "Turns without memory_save before Orion is reminded to save what it learned (0: never).",
     group: "Learning",
     docs: "Turns without a memory_save before the model is reminded it can save one; 0 never reminds." },
   { key: "LEARNING_CURATE_WEEKLY", type: "flag", default: false, scope: "app",
@@ -276,13 +277,13 @@ export const SETTINGS = Object.freeze([
     group: "Learning",
     docs: "1 runs the curator (as /skills curate) once a week in the background." },
   { key: "ADMIN_IDLE_MINUTES", type: "integer", min: 1, max: MAX_ADMIN_IDLE_MINUTES, clamp: true, default: DEFAULT_ADMIN_IDLE_MINUTES, scope: "app",
-    label: "Administrator session idle time", description: "Minutes without commands before a chat's elevated PowerShell session closes (Windows).",
+    label: "Administrator session idle time", description: "Minutes without commands before an elevated PowerShell session closes (Windows).",
     group: "Tools and approvals",
-    docs: "Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Wingman closes it." },
+    docs: "Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Orion closes it." },
   { key: "SHELL_IDLE_MINUTES", type: "integer", min: 0, max: MAX_ADMIN_IDLE_MINUTES, clamp: true, default: DEFAULT_SHELL_IDLE_MINUTES, scope: "app",
-    label: "Shell session idle time", description: "Minutes without commands before a chat's PowerShell session closes (Windows; 0: never).", safeForDiagnostics: true,
+    label: "Shell session idle time", description: "Minutes without commands before a PowerShell session closes (Windows; 0: never).", safeForDiagnostics: true,
     group: "Tools and approvals",
-    docs: "Windows: minutes a chat's persistent PowerShell session (run_shell) may sit unused before Wingman ends it to free memory; 0 keeps it until the chat closes. The next command starts a new session and its result says the earlier state is gone." },
+    docs: "On Windows, how many minutes a persistent PowerShell session (run_shell) may sit unused before Orion ends it to free memory. 0 keeps it until the bot's session ends. The next command starts a new session and its result says the earlier state is gone." },
   { key: "GRAPH_CLIENT_ID", type: "text", default: null, scope: "app", env: "GRAPH_CLIENT_ID",
     label: "Microsoft 365 application", description: "An application registered in your own tenant, instead of the public Graph client.",
     group: "Microsoft 365", docsDefault: "Microsoft Graph Command Line Tools", docsValues: "an application (client) ID",
@@ -427,36 +428,24 @@ export function readSetting(key, config = {}, { env = process.env, warnings = []
 export function nearestSettingKey(key) {
   const wanted = String(key).toUpperCase();
   let best = null;
-  let bestDistance = Infinity;
+  let bestDistance = Math.max(2, Math.floor(wanted.length / 4)) + 1;
   for (const name of BY_KEY.keys()) {
-    const distance = editDistance(wanted, name);
+    const distance = editDistance(wanted, name, bestDistance - 1);
     if (distance < bestDistance) { best = name; bestDistance = distance; }
+    if (!distance) break;
   }
-  const limit = Math.max(2, Math.floor(wanted.length / 4));
-  return bestDistance <= limit ? settingDefinition(best).key : null;
+  return best ? settingDefinition(best).key : null;
 }
 
-function editDistance(a, b) {
-  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j++) {
-      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    }
-    previous = current;
-  }
-  return previous[b.length];
-}
-
-// Keys in a config that are no Wingman setting: [{ key, suggestion }].
+// Keys in a config that are no Orion setting: [{ key, suggestion }].
 export function unknownSettingKeys(config = {}) {
   return Object.keys(config).filter((key) => !BY_KEY.has(key)).map((key) => ({ key, suggestion: nearestSettingKey(key) }));
 }
 
 export function unknownKeyWarning({ key, suggestion }) {
   return suggestion
-    ? `${key} in ${DATA_DIR_LABEL}/config is not a Wingman setting; did you mean ${suggestion}? It is ignored.`
-    : `${key} in ${DATA_DIR_LABEL}/config is not a Wingman setting; it is ignored.`;
+    ? `${key} in ${DATA_DIR_LABEL}/config is not an Orion setting; did you mean ${suggestion}? It is ignored.`
+    : `${key} in ${DATA_DIR_LABEL}/config is not an Orion setting; it is ignored.`;
 }
 
 // Every setting's value ({ KEY: value }) and every problem in the config:

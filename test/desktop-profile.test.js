@@ -1,13 +1,12 @@
-// Wingman's own Electron profile (#763): src/desktop/profile.js.
-import test, { after } from "node:test";
+// Orion's own Electron profile (#763): src/desktop/profile.js.
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { adoptOwnProfile, copyLocalStorageOnce, desktopProfileDir, profileHeld, APP_NAME } from "../src/desktop/profile.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-profile-"));
-after(() => rmSync(fixture, { recursive: true, force: true }));
+const fixture = temporaryFolder("orion-profile-");
 let count = 0;
 
 // An old shared profile with Local Storage as Chromium keeps it.
@@ -54,10 +53,10 @@ test("the desktop gets its own name and a profile in the data folder, with the o
   assert.equal(readdirSync(profile).filter((name) => name.includes("copying")).length, 0, "no staging folder is left");
 
   // The next start: the profile is there, nothing is copied again.
-  writeFileSync(join(profile, "Local Storage", "leveldb", "000003.log"), "wingman.sidebarCollapsed=0");
+  writeFileSync(join(profile, "Local Storage", "leveldb", "000003.log"), "orion.sidebarCollapsed=0");
   const again = adoptOwnProfile(fakeApp(old), { dataDir });
   assert.equal(again.outcome, "present");
-  assert.equal(readFileSync(join(profile, "Local Storage", "leveldb", "000003.log"), "utf8"), "wingman.sidebarCollapsed=0");
+  assert.equal(readFileSync(join(profile, "Local Storage", "leveldb", "000003.log"), "utf8"), "orion.sidebarCollapsed=0");
 });
 
 test("no old preferences, or the profile already in use, copies nothing", () => {

@@ -9,7 +9,7 @@ const FILE_MUTATIONS = new Set(['edit_file', 'delete_path', 'move_path', 'make_d
 // Actions of the computer tool (removed in 27.1) and their screen observations
 // (kind computer_state or computer_verified) are only ever restored from a
 // task saved by 6.4 or earlier: nothing records new ones.
-// Read-only calls that keep Wingman's own notes and look at nothing.
+// Read-only calls that keep Orion's own notes and look at nothing.
 export const BOOKKEEPING_TOOLS = new Set(['update_plan', 'task_notes', 'use_skill', 'load_tools']);
 // file_info on a path that is not there: a definite answer about the target.
 const confirmsAbsence = result => result.exists === false && /ENOENT/.test(String(result.error));
@@ -99,6 +99,7 @@ const LATER_SETTLED_STATES = new Set(['submitted', 'verified']);
 // These tools multiplex unrelated requests and destinations. For example,
 // updating an inbox category cannot settle a denied send. Their receipts
 // already carry an operation digest, so no addresses or bodies are needed.
+// Keep matching receipts for retired tools in existing work records.
 const MATCH_OPERATION = new Set(['graph_request', 'run_remote', 'script_run', 'open_remote_desktop',
   'change_snapshot', 'change_apply', 'change_rollback', 'change_verify', 'memory_save', 'memory_delete']);
 // archived: the record's verified actions no longer in `actions`. A retry
@@ -152,7 +153,7 @@ export function taskOutcome(evidence) {
     ? 'Verified' : 'Finished';
 }
 
-// How a changing call's result ended, in Wingman's words, from the result
+// How a changing call's result ended, in Orion's words, from the result
 // itself (never from the model's reply): denied, did not run, effect
 // unknown, failed with its exit code, or null when it ran.
 function resultEnding(result, state) {
@@ -435,7 +436,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
   // once, but a tool that ignores the stop can still be working: until it
   // returns it counts as running, so a look taken meanwhile does not release
   // it and the same change is not sent a second time beside it. Kept in
-  // memory only: a restarted Wingman has no handler left running.
+  // memory only: a restarted Orion has no handler left running.
   const unreturned = new Set();
   const busy = id => inFlight.has(id) || unreturned.has(id);
   function noteInspection(inspects, observedAt) {
@@ -518,7 +519,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
           if (target && observedRevision) {
             // A current value can attest only the latest eligible write to a target.
             // It cannot prove that earlier writes ever took effect.
-            const action = [...actions].reverse().find(item => item.target === target && !wroteNothing(item));
+            const action = actions.findLast(item => item.target === target && !wroteNothing(item));
             if (action?.state === 'submitted' && action.expectedRevision === observedRevision) {
               action.state = 'verified';
               action.verification = { observation, predicate: 'revision_equal' };

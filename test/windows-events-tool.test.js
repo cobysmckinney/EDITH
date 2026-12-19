@@ -1,19 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync } from "node:fs";
-import { tmpdir, hostname } from "node:os";
+import { readFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const root = mkdtempSync(join(tmpdir(), "edith-event-log-"));
-const home = join(root, "home");
-mkdirSync(home, { recursive: true });
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
+fixtureHome("windows-events-tool");
 const events = await import("../src/windows-events.js");
 const { writeOutputFile, OUTPUT_DIR } = await import("../src/output-files.js");
 const memory = await import("../src/memory.js");
 const feature = (await import("../src/features/windows-events.js")).default;
-for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 
 const windows = process.platform === "win32";
 
@@ -173,7 +169,7 @@ test("the Security log reports that it needs administrator rights when not eleva
 });
 
 test("a missing log is a clear error", { skip: !windows, timeout: 60_000 }, async () => {
-  const result = await events.queryEventLog({ log: "No-Such-Log-Wingman" });
+  const result = await events.queryEventLog({ log: "No-Such-Log-Orion" });
   assert.match(result.error, /No event log named/);
 });
 

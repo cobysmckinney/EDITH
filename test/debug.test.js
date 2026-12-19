@@ -1,22 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 // Isolated home: debug packs and the event log are written below it.
-const home = mkdtempSync(join(tmpdir(), "edith-debug-"));
-// The stack frame tests: Wingman's own folder, and a folder outside it.
+const { home } = fixtureHome("debug", { env: { ORION_LOG: "1" } });
+// The stack frame tests: Orion's own folder, and a folder outside it.
 const root = fileURLToPath(new URL("../", import.meta.url));
-const fixture = home;
-process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = "1";
 const { safeConfig, encodeDebugPack, decodeDebugPack, collectDebugPack, buildDebugPack, formatDebugPack, parseDebugPackFile,
   saveDebugPack, listDebugPacks, safeStackFrames, setDebugStateProvider } = await import("../src/debug.js");
 const { recordDiagnostic, diagnosticEvents } = await import("../src/diagnostics.js");
 const { reportIncident } = await import("../src/incidents.js");
 const { readRecentEvents } = await import("../src/event-log.js");
-test.after(() => rmSync(home, { recursive: true, force: true }));
 
 test("configuration diagnostics exclude credentials, endpoint paths and arbitrary settings", () => {
   const safe = safeConfig("API_KEY=secret-key\nAPI_URL=https://user:password@example.com/private?token=secret\nMODEL=private-model\nARBITRARY=private-value\nSEARCH_API_KEY=secret-search\nSEARCH_PROVIDER=brave\nMAX_CONTEXT_CHARS=300000");
@@ -57,7 +54,7 @@ test("debug packs round-trip and snapshots include source/runtime diagnostics", 
   const pack = await collectDebugPack();
   const decoded = decodeDebugPack(encodeDebugPack(pack));
   assert.deepEqual(decoded, JSON.parse(JSON.stringify(pack)));
-  assert.equal(decoded.schema, "wingman-debug-v3");
+  assert.equal(decoded.schema, "orion-debug-v3");
   assert.ok(decoded.sources["src/agent.js"]);
   assert.equal(decoded.interface, "terminal");
   assert.ok(decoded.recent_log.length > 0);
@@ -65,7 +62,7 @@ test("debug packs round-trip and snapshots include source/runtime diagnostics", 
   assert.deepEqual(parseDebugPackFile(formatDebugPack(pack)), decoded);
 });
 
-test("stack frames keep Wingman-relative locations and drop the error message and outside paths", () => {
+test("stack frames keep Orion-relative locations and drop the error message and outside paths", () => {
   const error = new Error("secret message");
   error.stack = "Error: secret message\n    at run (/home/someone/private/app.js:1:2)\n    at step (" + join(process.cwd(), "src", "agent.js") + ":10:4)";
   const frames = safeStackFrames(error);
@@ -128,8 +125,8 @@ test("a saved pack's text is read by its listed name, never by a path", async ()
   assert.throws(() => savedDebugPackText(name, "path"), /contents or its file/);
   // A file with a pack's name that holds no pack is refused, not shown.
   writeFileSync(join(home, ".edith", "debug", "edith-debug-2099-manual.txt"), "not a pack");
-  assert.throws(() => savedDebugPackText("edith-debug-2099-manual.txt", "file"), /readable Wingman debug pack/);
-  assert.throws(() => savedDebugPackText("edith-debug-2099-manual.txt", "contents"), /readable Wingman debug pack/);
+  assert.throws(() => savedDebugPackText("edith-debug-2099-manual.txt", "file"), /readable Orion debug pack/);
+  assert.throws(() => savedDebugPackText("edith-debug-2099-manual.txt", "contents"), /readable Orion debug pack/);
 });
 
 test("a debug pack sends this run's events once: in recent_log while the file log is written", async () => {
@@ -137,12 +134,12 @@ test("a debug pack sends this run's events once: in recent_log while the file lo
   const pack = await collectDebugPack();
   assert.equal(pack.events, undefined);
   assert.ok(pack.recent_log.some((entry) => entry.event === "dedupe_probe"));
-  const previous = process.env.EDITH_LOG;
-  process.env.EDITH_LOG = "0";
+  const previous = process.env.ORION_LOG;
+  process.env.ORION_LOG = "0";
   try {
     const offline = await collectDebugPack();
     assert.ok(offline.events.some((entry) => entry.event === "dedupe_probe"));
-  } finally { process.env.EDITH_LOG = previous; }
+  } finally { process.env.ORION_LOG = previous; }
 });
 
 test("debug packs keep only real stack frames and read config lines with spaces", () => {
@@ -154,9 +151,9 @@ test("debug packs keep only real stack frames and read config lines with spaces"
   assert.equal(safeConfig("API_KEY = abc\nAPI_URL = https://api.openai.com/v1\n").api_key_present, true);
 });
 
-test('file:// stack frames with percent-encoded spaces map to Wingman-relative paths', () => {
+test('file:// stack frames with percent-encoded spaces map to Orion-relative paths', () => {
   const inside = pathToFileURL(join(root, 'src', 'dir with space', 'tool.js')).href;
-  const outside = pathToFileURL(join(fixture, 'private dir', 'app.js')).href;
+  const outside = pathToFileURL(join(home, 'private dir', 'app.js')).href;
   assert.match(inside, /%20/);
   const error = new Error('secret');
   error.stack = `Error: secret\n    at run (${inside}:12:5)\n    at ${pathToFileURL(join(root, 'src', 'agent.js')).href}:3:1\n    at other (${outside}:1:2)`;

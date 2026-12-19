@@ -14,42 +14,33 @@ import { isReadOnlyTool } from "../tool-definitions.js";
 import { normalizePlan } from "../agent-tools.js";
 import { readTunables } from "../config.js";
 import { modeName, WAITING_FOR_ANSWER } from "../approval-wording.js";
+import { toolDefinition } from "../features/tool-definition.js";
 
 export const APPROVAL_MODES = ["ask", "auto", "plan"];
 export const PROPOSE_PLAN_NAME = "propose_plan";
 const MAX_PLAN_CHARS = 20_000;
 
-export const PROPOSE_PLAN_DEFINITION = {
-  type: "function",
-  effect: "read-only",
-  subagents: false,
-  // Presenting a plan changes nothing; once approved the chat leaves plan
-  // mode, so it is never an action in the task record.
-  evidence: false,
-  // Offered in one approval mode only: a sign-in runtime gets it in the
-  // turn context, so switching modes leaves its cached system prompt as it
-  // was (#789; src/protocol.js).
-  modeTool: true,
-  function: {
-    name: PROPOSE_PLAN_NAME,
-    description:
-      "Plan mode only: present your plan to the user for approval before changing anything. Call it once your read-only " +
-      "investigation is done, alone in its reply. If the user approves, the chat switches to auto mode and you carry out " +
-      "the plan immediately in this same turn. If not, stop and wait for their feedback.",
-    parameters: {
-      type: "object",
-      properties: {
-        plan: { type: "string", description: "The plan in Markdown: what you found, what you will change and how, risks, and how you will verify it." },
-        steps: {
-          type: "array", maxItems: 30, description: "The checklist you will follow (becomes the visible plan).",
-          items: { type: "string" },
-        },
-      },
-      required: ["plan"],
-      additionalProperties: false,
+export const PROPOSE_PLAN_DEFINITION = toolDefinition(PROPOSE_PLAN_NAME,
+  "Plan mode only: present your plan to the user for approval before changing anything. Call it once your read-only " +
+    "investigation is done, alone in its reply. If the user approves, the chat switches to auto mode and you carry out " +
+    "the plan immediately in this same turn. If not, stop and wait for their feedback.",
+  {
+    plan: { type: "string", description: "The plan in Markdown: what you found, what you will change and how, risks, and how you will verify it." },
+    steps: {
+      type: "array", maxItems: 30, description: "The checklist you will follow (becomes the visible plan).",
+      items: { type: "string" },
     },
-  },
-};
+  }, ["plan"], {
+    effect: "read-only",
+    subagents: false,
+    // Presenting a plan changes nothing; once approved the chat leaves plan
+    // mode, so it is never an action in the task record.
+    evidence: false,
+    // Offered in one approval mode only: a sign-in runtime gets it in the
+    // turn context, so switching modes leaves its cached system prompt as it
+    // was (#789; src/protocol.js).
+    modeTool: true,
+  });
 
 const MODE_NOTES = {
   plan: "PLAN MODE (read-only). Investigate with read-only tools only; the host refuses anything that would change state, " +
@@ -133,7 +124,7 @@ export function installModes(ctx) {
       return { action: "plan_not_approved", note: `The user did not approve the plan. Stop here and wait for their feedback.${modeNote}` };
     }
     setApprovalMode("auto");
-    ui.message("SYSTEM", "Plan approved. This chat now works on its own (other chats are not affected); Wingman is carrying it out.");
+    ui.message("SYSTEM", `Plan approved. Orion is carrying it out in “${modeName("auto")}” mode. Other bots keep their approval settings.`);
     return { action: "plan_approved", mode: "auto",
       note: "The user approved the plan and the chat is now in auto mode. Carry it out now, step by step, keeping update_plan current." };
   }

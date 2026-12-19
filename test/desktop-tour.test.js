@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOUR_STEPS, BASELINE, compareVersions, fullTour, newsSince, startupTour, latestNews } from "../src/desktop/renderer/tour-steps.js";
 import { placeCard, visibleRect } from "../src/desktop/renderer/tour-layout.js";
 import { PLACES, FOOT_PLACES, BOT_PLACES, BOT_LINKS, SCHEDULE_PLACE, PLACE_IDS, USAGE_SETTINGS_TAB, isPlace, navLayout, placeOffered } from "../src/desktop/renderer/nav-view.js";
 import { createTourStore } from "../src/desktop/tour.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const steps = [
   { id: "core", since: BASELINE, title: "Core" },
@@ -43,7 +43,7 @@ test("an update shows only the steps added since the seen release, up to the ins
   const tour = startupTour({ version: "5.0.1", seenVersion: "4.0.0" });
   assert.equal(tour.kind, "news");
   assert.equal(tour.steps[0].id, "news");
-  assert.match(tour.steps[0].title, /What's new in Wingman 5\.0/);
+  assert.match(tour.steps[0].title, /What's new in Orion 5\.0/);
   assert.deepEqual(tour.steps[0].list, tour.steps.slice(1).map(step => step.title));
   assert.ok(tour.steps.slice(1).every(step => step.since !== BASELINE));
 });
@@ -54,8 +54,10 @@ test("nothing shows when the installed release added no steps, or on a downgrade
   assert.equal(startupTour({ version: "", seenVersion: null }), null);
 });
 
-test("What's new on demand covers the newest release with steps that is installed", () => {
+test("the feature guide covers the latest topics without labelling an older version as current", () => {
   const news = latestNews("5.3.0", steps);
+  assert.equal(news.steps[0].title, "Feature guide");
+  assert.equal(news.version, "5.2.0");
   assert.deepEqual(news.steps.slice(1).map(step => step.id), ["fivetwo"]);
   assert.equal(latestNews("4.0.0", steps), null);
 });
@@ -71,7 +73,7 @@ test("every step has text, and every release step names a valid version", () => 
   }
 });
 
-test("the sidebar lists Skills, Memory and History as rows, Help and Settings at its foot, and no More menu", () => {
+test("the sidebar offers History, tools, Help and Settings on each supported platform", () => {
   const everywhere = navLayout({});
   assert.deepEqual(everywhere.places.map(page => page.id), ["skills", "memory", "history"]);
   assert.deepEqual(everywhere.foot.map(page => page.id), ["help", "settings"]);
@@ -86,7 +88,7 @@ test("the sidebar lists Skills, Memory and History as rows, Help and Settings at
   // Schedule is the Bots page's Upcoming view (#757): not a place of its own,
   // but the request its link (and older callers) make.
   assert.equal(isPlace(SCHEDULE_PLACE), false);
-  assert.deepEqual(BOT_LINKS.map(link => [link.id, link.label, link.request, link.view]), [["bots", "All bots", "bots", "all"], ["upcoming", "Upcoming", SCHEDULE_PLACE, "upcoming"]]);
+  assert.deepEqual(BOT_LINKS.map(link => [link.id, link.label, link.request, link.view]), [["bots", "Manage bots", "bots", "all"], ["upcoming", "Upcoming", SCHEDULE_PLACE, "upcoming"]]);
   assert.deepEqual(BOT_PLACES.map(place => place.id), ["bots"]);
   assert.equal(USAGE_SETTINGS_TAB, "usage");
   assert.equal(placeOffered("scripts", { windowsAdmin: false }), false);
@@ -95,10 +97,10 @@ test("the sidebar lists Skills, Memory and History as rows, Help and Settings at
 });
 
 test("every tour step in the sidebar points at a row people can see, never into a menu", () => {
-  // Settings keeps its id, #settings; the other places are #nav-<id>.
-  const ids = new Set([...PLACE_IDS.filter(id => id !== "settings").map(id => `#nav-${id}`), ...BOT_LINKS.map(link => `#nav-${link.id}`), "#settings", "#places", "#new-chat", "#sidebar", ".bots-group", ".sidebar-top .brand"]);
+  const ids = new Set(["#nav-help", "#nav-bots", "#nav-history", "#settings", "#places", "#new-bot", "#sidebar", ".bots-group", ".sidebar-top", ".sidebar-tools"]);
   for (const step of TOUR_STEPS) {
     assert.equal(step.reveal, undefined, step.id);
+    assert.doesNotMatch(`${step.title} ${step.body}`, /\bchats?\b/i, step.id);
     if (step.area === "sidebar") assert.ok(ids.has(step.target), `${step.id}: ${step.target}`);
     assert.doesNotMatch(step.body, /\bunder More\b|in the More menu/, step.id);
   }
@@ -126,17 +128,15 @@ test("hidden or off-screen targets have no visible rectangle", () => {
     { top: 580, left: 10, bottom: 600, right: 110, width: 100, height: 20 });
 });
 
-test("the tour store records the installed release and ignores a damaged file", () => {
-  const directory = mkdtempSync(join(tmpdir(), "edith-tour-"));
-  try {
-    const path = join(directory, "desktop-tour.json");
-    const store = createTourStore(path, "5.1.0");
-    assert.deepEqual(store.view(), { version: "5.1.0", seenVersion: null, notes: "" });
-    assert.deepEqual(store.markSeen(), { version: "5.1.0", seenVersion: "5.1.0", notes: "" });
-    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { version: 1, seenVersion: "5.1.0" });
-    writeFileSync(path, "{not json");
-    assert.equal(store.view().seenVersion, null);
-    writeFileSync(path, JSON.stringify({ seenVersion: "<script>" }));
-    assert.equal(store.view().seenVersion, null);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+test("the tour store records the installed release and ignores a damaged file", t => {
+  const directory = temporaryFolder("orion-tour-", t);
+  const path = join(directory, "desktop-tour.json");
+  const store = createTourStore(path, "5.1.0");
+  assert.deepEqual(store.view(), { version: "5.1.0", seenVersion: null, notes: "" });
+  assert.deepEqual(store.markSeen(), { version: "5.1.0", seenVersion: "5.1.0", notes: "" });
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { version: 1, seenVersion: "5.1.0" });
+  writeFileSync(path, "{not json");
+  assert.equal(store.view().seenVersion, null);
+  writeFileSync(path, JSON.stringify({ seenVersion: "<script>" }));
+  assert.equal(store.view().seenVersion, null);
 });

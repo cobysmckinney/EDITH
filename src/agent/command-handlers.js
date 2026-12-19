@@ -3,10 +3,11 @@
 // and /attach. The command table in commands.js routes to them.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseResume } from "../message-input.js";
 import { sameFile, workspaceAgentsPath } from "../paths.js";
 import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable, unreadableSessions } from "../sessions.js";
 import { unreadableSessionsText } from "../unreadable-sessions.js";
-import { notifyConversationRestored } from "../features/index.js";
+import { notifyConversationRestored, runFeatureAction } from "../features/index.js";
 import {
   CONFIG_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
@@ -23,7 +24,8 @@ import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
 import { formatUsage, usageReport, USAGE_PERIODS } from "../usage.js";
 import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
 import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob, scheduleFileNotice } from "../schedule.js";
-import { deleteBot } from "../bots.js";
+import { updateBot } from "../bots.js";
+import { ownerOf } from "../bot-tasks.js";
 import { schedulerStatus, removeScheduledJob } from "../scheduler.js";
 import { machinePolicy, SCHEDULE_BLOCKED } from "../machine-policy.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
@@ -68,11 +70,10 @@ export function installCommandHandlers(ctx) {
         const unreadable = unreadableSessionsText(unreadableSessions());
         return display("Sessions", unreadable ? `${unreadable}.\n\n${listing}` : listing);
       }
-      const parts = argument.split(/\s+/);
-      if (!parts[0] || parts.length > 2 || (parts.length === 2 && parts[1] !== "--here")) throw new Error("Usage: /resume <id> [--here]");
-      const saved = loadSession(parts[0]);
+      const { sessionId, here } = parseResume(argument);
+      const saved = loadSession(sessionId);
       const mismatch = !saved.workspace || !sameFile(saved.workspace, process.cwd());
-      if (mismatch && parts[1] !== "--here") {
+      if (mismatch && !here) {
         throw new Error(`Saved workspace: ${saved.workspace || "unknown"}\nCurrent workspace: ${process.cwd()}\nNothing changed. To explicitly continue in this workspace: /resume ${saved.id} --here`);
       }
       assertRecoveryAvailable(saved, recoveryOwner);
@@ -130,51 +131,60 @@ export function installCommandHandlers(ctx) {
     if (machinePolicy().disableScheduledRuns) return SCHEDULE_BLOCKED;
     if (status.blocked) return `Scheduling is blocked: ${status.reason ?? `the scheduler lock at ${DATA_DIR_LABEL}/scheduler.lock could not be checked.`}`;
     return status.running ? `Scheduler running (pid ${status.pid}${status.self ? ", this window" : ""}).`
-      : "No scheduler is running; tasks run while Wingman is open or `npm start scheduler` runs.";
+      : "No scheduler is running; tasks run while Orion is open or `npm start scheduler` runs.";
   }
 
   // A damaged schedule.json that was set aside (#778): one line before the list.
   function scheduleFileText() {
     let notice = null;
     try { notice = scheduleFileNotice(); } catch { /* nothing to say */ }
-    return notice ? "The scheduled tasks file could not be read, so Wingman carried on from its last good copy. " +
+    return notice ? "The scheduled tasks file could not be read, so Orion carried on from its last good copy. " +
       `The damaged file is kept as ${notice.kept} in ${DATA_DIR_LABEL}.\n\n` : "";
   }
 
-  function scheduleListText() {
+  function scheduleListText(owner) {
     const runner = schedulerRunnerText(schedulerStatus());
     let jobs;
-    try { jobs = readJobs(); }
+    try { jobs = readJobs().filter(job => owner === undefined || (ownerOf(job) === owner && (!isBotJob(job) || job.schedule))); }
     catch (err) { return `Scheduled tasks could not be read: ${err.message}\n\n${runner}`; }
     const listing = jobs.length ? jobs.map(describeJob).join("\n\n")
-      : "No scheduled tasks. Ask Wingman to schedule one, e.g. \"every weekday at 8, summarize my unread email\".";
+      : "No scheduled tasks. Ask Orion to schedule one, e.g. \"every weekday at 8, summarize my unread email\".";
     return `${scheduleFileText()}${listing}\n\n${runner}\n/schedule pause|resume|run|remove <id>`;
   }
 
-  // A bot is a scheduled job with a notebook, a chat queue and run records
-  // of its own: removing one removes those with it. Either way a run in
-  // progress is stopped.
-  function removeScheduled(id) {
-    return isBotJob(findJob(id)) ? deleteBot(id) : removeScheduledJob(id);
+  // Older profiles can have timing on their own instructions. Removing
+  // that timing must never cascade to the profile, notebook or other tasks.
+  function removeScheduled(job) {
+    if (isBotJob(job)) {
+      if (!job.schedule) return `${job.name} already runs on demand. Manage the bot from its profile.`;
+      return `Removed the schedule for ${updateBot(job.id, { schedule: null }).name}. The bot can still run on demand.`;
+    }
+    const removed = removeScheduledJob(job.id, (_, target) => {
+      if (isBotJob(target)) throw new Error("This task became a bot. Review its schedule again.");
+    });
+    return `Removed ${removed.name}.`;
   }
 
-  // A bare /schedule in the desktop opens the Bots page's Upcoming view
-  // (ui.openSchedule); /schedule list prints the jobs with their ids.
+  // In the desktop the selected bot owns this list, including Orion
+  // (null). The standalone terminal can manage tasks across all bots.
   function scheduleCommand(argument) {
     const [action = "list", id] = argument.split(/\s+/).filter(Boolean);
     try {
       if (!argument.trim() && ui.openSchedule) return ui.openSchedule();
-      if (action === "list") return display("Schedule", scheduleListText());
+      const owner = runFeatureAction(ctx.featureStates, "currentBotId") ?? (ui.openSchedule ? null : undefined);
+      if (action === "list") return display("Schedule", scheduleListText(owner));
       if (!id) throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
-      if (action === "remove") return display("Schedule", `Removed ${removeScheduled(id).name}.`);
+      const job = findJob(id);
+      if (!job || (owner !== undefined && ownerOf(job) !== owner)) throw new Error("No such task here. Use /schedule list to see task ids.");
+      if (action === "remove") return display("Schedule", removeScheduled(job));
       if (action === "pause") return display("Schedule", `Paused ${setJobEnabled(id, false).name}.`);
       if (action === "resume") return display("Schedule", `Resumed ${setJobEnabled(id, true).name}.`);
       if (action === "run") {
-        const job = queueJobRun(id);
+        const queued = queueJobRun(id);
         const status = schedulerStatus();
         const when = status.blocked ? ` once scheduling is unblocked (${status.reason ?? "scheduler lock could not be checked"})`
           : status.running ? "" : " once a scheduler is running";
-        return display("Schedule", `${job.name} is queued and starts within a minute${when}.${job.pause_after_run ? " It is paused, so it runs this once and stays paused." : ""}`);
+        return display("Schedule", `${queued.name} is queued and starts within a minute${when}.${queued.pause_after_run ? " It is paused, so it runs this once and stays paused." : ""}`);
       }
       throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
     } catch (err) { return display("Schedule", err.message); }
@@ -216,7 +226,7 @@ export function installCommandHandlers(ctx) {
     const packs = listDebugPacks().slice(0, 10);
     const listing = packs.length
       ? packs.map((pack) => `${pack.modified}  ${pack.trigger}${pack.kind ? ` (${pack.kind})` : ""}\n  ${pack.path}`).join("\n")
-      : "No debug packs yet. Wingman saves one automatically whenever something goes wrong.";
+      : "No debug packs yet. Orion saves one automatically whenever something goes wrong.";
     return display("Debug", `${listing}\n\nDebug packs: ${DEBUG_DIR}\nEvent log: ${LOG_DIR}\n/debug save takes a snapshot now.`);
   }
 
@@ -322,7 +332,7 @@ export function installCommandHandlers(ctx) {
           saveConfig({ AGENTS_ENABLED: ctx.guidanceEnabled ? "0" : "1" });
           ctx.refreshGuidance();
         } else if (choice === "agents_path") {
-          await ui.notice("AGENTS.md", `Current workspace guidance file:\n\n${agentsPath}\n\nWingman reads this file before every request when AGENTS is enabled.`);
+          await ui.notice("AGENTS.md", `Current workspace guidance file:\n\n${agentsPath}\n\nOrion reads this file before every request when AGENTS is enabled.`);
         } else if (choice === "legacy_import") {
           const legacy = readFileSync(LEGACY_NOTES_PATH, "utf8");
           if (existsSync(agentsPath)) {
@@ -358,12 +368,12 @@ export function installCommandHandlers(ctx) {
       `Tool rounds per request: ${ctx.maxToolRounds} (MAX_TOOL_ROUNDS in ${CONFIG_PATH}; default ${DEFAULT_MAX_TOOL_ROUNDS}, cap ${HARD_MAX_TOOL_ROUNDS})\n` +
       (customErrors.length ? `Tool load errors: ${customErrors.join("; ")}\n` : "") +
       `Skills (built in, plus ${DATA_DIR_LABEL}/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
-      "Wingman's instructions, the runtime environment, skills and AGENTS.md go in a system message " +
+      "Orion's instructions, the runtime environment, skills and AGENTS.md go in a system message " +
       "(a developer message for OpenAI's reasoning models; user text for a provider that refuses both), " +
       "and in the final message of a text-bridge request to an API address.\n\n" +
       "Bridge mode: the model emits machine-readable " +
-      "wingman: tool_name({JSON}) requests, and Wingman executes them locally.\n\n" +
-      "Native mode: Wingman sends OpenAI-style tools/tool_choice and expects tool_calls.\n\n" +
+      "orion: tool_name({JSON}) requests, and Orion executes them locally.\n\n" +
+      "Native mode: Orion sends OpenAI-style tools/tool_choice and expects tool_calls.\n\n" +
       "/tools bridge | /tools native | /tools test | /skills"
     );
   }
@@ -398,7 +408,7 @@ export function installCommandHandlers(ctx) {
     const definitions = probeDefinitions();
     // Laid out as this chat's requests are, without cache markers.
     const profile = ctx.requestProfile(mode, { ...tunables, promptCaching: false });
-    // The probe's history, fitted to the budget, in Wingman's request format.
+    // The probe's history, fitted to the budget, in Orion's request format.
     const probeMessages = (history, tools) => {
       const build = (items) => buildRequestMessages({ history: items, profile, guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: definitions,
         categories: { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" } });
@@ -429,7 +439,7 @@ export function installCommandHandlers(ctx) {
     if (!probe.ok) {
       throw new Error("The listing worked, but the tool-result round trip did not return final text.");
     }
-    return display("Tool check", `Passed (${mode}). The endpoint requested list_files, Wingman listed ${probe.result.files.length} entries, and the endpoint accepted the result.\n\nReply:\n${probe.answer.text.slice(0, 1200)}`);
+    return display("Tool check", `Passed (${mode}). The endpoint requested list_files, Orion listed ${probe.result.files.length} entries, and the endpoint accepted the result.\n\nReply:\n${probe.answer.text.slice(0, 1200)}`);
   }
 
   async function authorSkillCommand(argument, current, files) {
@@ -445,7 +455,7 @@ export function installCommandHandlers(ctx) {
     const skillPath = join(SKILLS_DIR, `${name}.md`);
 
     const seedMessage =
-      `I want to teach Wingman a new reusable skill named "${name}", to be saved at ${skillPath}.` +
+      `I want to teach Orion a new reusable skill named "${name}", to be saved at ${skillPath}.` +
       (description ? ` Here is my first description of the task:\n\n${description}\n\n` : "\n\n") +
       "Interview me conversationally before writing anything: ask focused follow-up questions, " +
       "a couple at a time, about the exact goal, the concrete steps, which applications or " +
@@ -457,10 +467,10 @@ export function installCommandHandlers(ctx) {
       "without asking first. Do not write " +
       "the skill file until you are confident you understand the whole task and I've confirmed it. " +
       "When ready, write a generalized, step-by-step skill (not a one-time transcript) in the same " +
-      "structure as Wingman's built-in workflows: a title, a first paragraph saying what it does " +
-      "(Wingman shows it in the skill index), then When to use (with Don't use for), Before starting " +
+      "structure as Orion's built-in workflows: a title, a first paragraph saying what it does " +
+      "(Orion shows it in the skill index), then When to use (with Don't use for), Before starting " +
       "(inputs and what I authorize), a numbered Procedure where each step ends with how to tell " +
-      "it is done, Pitfalls, Report, and Verification. Name Wingman's real tools, keep it under " +
+      "it is done, Pitfalls, Report, and Verification. Name Orion's real tools, keep it under " +
       `about 5,000 characters, and save it with save_skill for the name ${name}, then show ` +
       "me the result and ask if it looks right.";
 
@@ -477,7 +487,7 @@ export function installCommandHandlers(ctx) {
 
   // /learn <source>: an ordinary turn whose message is what the user typed.
   // The standards for reading the source and writing its skills travel in
-  // WINGMAN TURN CONTEXT while the task runs (src/learning/from-source.js).
+  // ORION TURN CONTEXT while the task runs (src/learning/from-source.js).
   async function learnCommand(source, current, files) {
     ctx.skillAuthoringName = "";
     ctx.skillLearning = null;

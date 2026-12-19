@@ -1,23 +1,14 @@
 // Core modules reach feature tools through the feature contract
 // (src/features/index.js), never by name: approval text and decisions,
 // subagent exclusion and direct job kinds are declared by the features.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-feature-declarations-"));
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { root: fixture } = fixtureHome("feature-declarations");
 
 const { CONFIG_DIR } = await import("../src/constants.js");
 mkdirSync(CONFIG_DIR, { recursive: true });

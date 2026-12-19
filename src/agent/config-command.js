@@ -16,7 +16,7 @@ import { withSearchKeyOwner } from "../search-key.js";
 const SCOPE_NOTES = {
   request: "Applies from the next request.",
   window: "The desktop window uses it the next time it needs it.",
-  app: "Wingman uses it the next time it needs it.",
+  app: "Orion uses it the next time it needs it.",
   provider: "Set with /model, /models or Settings, AI model.",
 };
 
@@ -71,14 +71,14 @@ function explain(entry, config, env) {
 
 function unknownKey(key) {
   const suggestion = nearestSettingKey(key);
-  return `${key} is not a Wingman setting${suggestion ? `; did you mean ${suggestion}?` : "."} /config all lists every setting.`;
+  return `${key} is not an Orion setting${suggestion ? `; did you mean ${suggestion}?` : "."} /config all lists every setting.`;
 }
 
 // Saves one setting; returns what /config says. busy: this chat is working.
 function change(entry, value, config, env, { busy, onSaved }) {
   if (entry.scope === "provider") return `${entry.key} is part of the model connection. ${SCOPE_NOTES.provider}`;
-  if (entry.type === "secret") return `${entry.key} is a secret, so it is not typed into a chat. Set it in Settings, General.`;
-  if (busy) return "This chat is working. Change settings once its task has finished.";
+  if (entry.type === "secret") return `${entry.key} is a secret. Set it in ${entry.changedIn || "Settings"} instead of typing it in a message.`;
+  if (busy) return "A task is running. Wait until it finishes to change settings.";
   const cleared = /^default$/i.test(value.trim());
   let text;
   try { text = cleared ? "" : validateSettingText(entry, value); } catch (error) { return error.message; }

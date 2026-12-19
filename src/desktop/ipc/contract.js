@@ -11,11 +11,11 @@
 // check and shape are [name, options?]; prepare is a preload-only step that
 // turns what the page passed into what is sent (dropped files into paths).
 
-// The bridge's names: the renderer's window.wingman and its channels (#766;
+// The bridge's names: the renderer's window.orion and its channels (#766;
 // there is no alias under the old name). They are written nowhere else.
-export const BRIDGE_NAME = 'wingman';
-export const CHANNEL_PREFIX = 'wingman:';
-export const EVENT_CHANNEL = 'wingman:event';
+export const BRIDGE_NAME = 'orion';
+export const CHANNEL_PREFIX = 'orion:';
+export const EVENT_CHANNEL = 'orion:event';
 
 // Id formats. test/desktop-ipc-parity.test.js pins them to the main
 // process's own (src/desktop/ids.js, src/artifacts/store.js).
@@ -89,6 +89,8 @@ export const CHECKS = Object.freeze({
     && typeof value.name === 'string' && value.name.length <= 40 && validFrames(value.frames) && validFrames(value.components),
   scriptImport: value => Boolean(value) && typeof value === 'object' && typeof value.name === 'string' && SCRIPT_NAME.test(value.name)
     && typeof value.description === 'string' && value.description.length <= 2000,
+  botInvites: (ids, max) => Array.isArray(ids) && ids.length <= max && new Set(ids).size === ids.length
+    && ids.every(id => id === 'main' || (typeof id === 'string' && BOT_ID.test(id))),
   samples: value => value instanceof Float32Array && value.length > 0 && value.length <= MAX_DICTATION_SAMPLES,
   // What Restart hands the next window: null, or { chatId, text }.
   restartRestore: value => value === null || (isPlainObject(value) && typeof value.chatId === 'string' && CHAT_ID.test(value.chatId)

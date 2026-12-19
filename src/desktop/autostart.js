@@ -1,12 +1,12 @@
-// The sign-in entry: "Start Wingman in the tray at sign-in" on Windows and
-// macOS, "Run scheduled tasks and bots when Wingman is closed" on Linux. Off
+// The sign-in entry: "Start Orion in the tray at sign-in" on Windows and
+// macOS, "Run scheduled tasks when Orion is closed" on Linux. Off
 // by default. On Windows and macOS it starts the desktop with no window
-// (`src/main.js desktop --hidden`): Wingman waits in the tray and runs the
+// (`src/main.js desktop --hidden`): Orion waits in the tray and runs the
 // scheduler there (src/desktop/tray-host.js, #776). On Linux it starts the
 // background scheduler (src/scheduler-daemon.js, `node src/main.js scheduler
 // --sign-in`) hidden. It is one more shortcut, like the ones the installers
 // create: it runs the install folder's launcher with the program that runs it
-// (WINGMAN_NODE: on Windows the pinned desktop runtime, elsewhere this
+// (ORION_NODE: on Windows the pinned desktop runtime, elsewhere this
 // computer's Node.js), so it keeps working across updates (the launcher
 // starts the active release) and installs nothing.
 //
@@ -15,7 +15,7 @@
 //            Task Manager's Startup apps can switch it off too; that shows.
 //   Linux    an XDG autostart entry, ~/.config/autostart/edith-scheduler.desktop
 //   macOS    a LaunchAgent, ~/Library/LaunchAgents/<label>.plist (from the
-//            next sign-in; Wingman does not load it into launchd itself)
+//            next sign-in; Orion does not load it into launchd itself)
 //
 // An entry an older release wrote (`scheduler --detach --sign-in` on Windows,
 // `scheduler --sign-in` on macOS) is rewritten at startup while the switch is
@@ -33,14 +33,13 @@ import { backgroundWanted, setBackgroundWanted, runningDaemon } from "../schedul
 import { HIDDEN_FLAG, hasTray, trayPlace } from "./tray-host.js";
 import { windowsSystemTool } from "../windows-system.js";
 
-export const ENTRY_NAME = "Wingman scheduler";
-// The Run value's name before the rename to Wingman (5.5). Found under it,
-// the entry is moved to ENTRY_NAME at startup, keeping Task Manager's switch.
+export const ENTRY_NAME = "Orion scheduler";
 export const LEGACY_ENTRY_NAME = "EDITH scheduler";
+const EARLIER_ENTRIES = ["Wingman scheduler", LEGACY_ENTRY_NAME];
 const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
 const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
 const LAUNCH_AGENT_LABEL = "computer.ascii.edith.scheduler";
-const NO_NODE = "Start Wingman from its shortcut to use this; Wingman then knows which program starts it.";
+const NO_NODE = "Start Orion from its shortcut to use this; Orion then knows which program starts it.";
 
 // The command the entry runs: [executable, ...arguments]. Where there is a
 // tray, the desktop starts hidden in it: on Windows in the runtime's own
@@ -74,7 +73,8 @@ export function registryValue(stdout, name) {
   return null;
 }
 
-function windowsEntry({ reg = runReg, name = ENTRY_NAME, legacyName = LEGACY_ENTRY_NAME }) {
+function windowsEntry({ reg = runReg, name = ENTRY_NAME }) {
+  const previous = name === ENTRY_NAME ? EARLIER_ENTRIES : [];
   async function readValue(valueName) {
     const value = registryValue((await reg(["query", RUN_KEY, "/v", valueName])).stdout, valueName);
     if (!value) return null;
@@ -87,42 +87,41 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, legacyName = LEGACY_ENT
     await reg(["delete", RUN_KEY, "/v", valueName, "/f"]);
     await reg(["delete", APPROVED_KEY, "/v", valueName, "/f"]);
   }
-  const hasLegacy = legacyName && legacyName !== name;
+  async function removeEarlier() {
+    for (const key of previous) await removeValue(key);
+  }
   return {
-    // { command, switchedOffElsewhere, legacy? } or null. legacy: found only
-    // under the name from before the rename.
     async read() {
-      const found = await readValue(name);
-      if (found || !hasLegacy) return found && { command: found.command, switchedOffElsewhere: found.switchedOffElsewhere };
-      const old = await readValue(legacyName);
-      return old && { command: old.command, switchedOffElsewhere: old.switchedOffElsewhere, legacy: true };
+      for (const key of [name, ...previous]) {
+        const entry = await readValue(key);
+        if (entry) return { ...entry, legacy: key !== name };
+      }
+      return null;
     },
     async write(command) {
       await this.rewrite(command);
       // Switched off in Task Manager earlier: turning it on here means on.
       await reg(["delete", APPROVED_KEY, "/v", name, "/f"]);
-      if (hasLegacy) await removeValue(legacyName);
+      await removeEarlier();
     },
     // The command alone: Task Manager's switch stays as the user left it.
     async rewrite(command) {
       if (!(await reg(["add", RUN_KEY, "/v", name, "/t", "REG_SZ", "/d", windowsCommandLine(command), "/f"])).ok) {
-        throw new Error("Windows did not let Wingman add its sign-in entry (HKCU Run key).");
+        throw new Error("Windows did not let Orion add its sign-in entry (HKCU Run key).");
       }
     },
-    // Moves the entry from the old name to the new one as it is: same
-    // command, and Task Manager's on/off switch carried over.
-    async migrate() {
-      const old = hasLegacy && await readValue(legacyName);
-      if (!old) return false;
-      if (!(await reg(["add", RUN_KEY, "/v", name, "/t", "REG_SZ", "/d", old.command, "/f"])).ok) return false;
-      if (old.approved?.type === "REG_BINARY") await reg(["add", APPROVED_KEY, "/v", name, "/t", "REG_BINARY", "/d", old.approved.data, "/f"]);
-      await removeValue(legacyName);
+    // Copy Task Manager's switch before the command. If copying fails,
+    // leave the old entry alone so a disabled startup stays disabled.
+    async migrate({ approved }, command) {
+      if (approved?.type === "REG_BINARY" && !(await reg(["add", APPROVED_KEY, "/v", name, "/t", approved.type, "/d", approved.data, "/f"])).ok) return false;
+      await this.rewrite(command);
+      await removeEarlier();
       return true;
     },
     async remove() {
       await removeValue(name);
-      if (hasLegacy) await removeValue(legacyName);
-      if (await this.read()) throw new Error("Windows did not let Wingman remove its sign-in entry (HKCU Run key).");
+      await removeEarlier();
+      if (await this.read()) throw new Error("Windows did not let Orion remove its sign-in entry (HKCU Run key).");
     },
     expected: windowsCommandLine,
   };
@@ -144,7 +143,7 @@ const desktopArgument = (part) => `"${part.replace(/[\\"`$]/g, (character) => `\
 
 export function desktopEntryText(command) {
   return ["[Desktop Entry]", "Type=Application", `Name=${ENTRY_NAME}`,
-    "Comment=Runs Wingman's scheduled tasks and bots while Wingman is closed",
+    "Comment=Runs Orion's scheduled tasks while Orion is closed",
     `Exec=${command.map(desktopArgument).join(" ")}`, "Terminal=false", "NoDisplay=true", "X-GNOME-Autostart-enabled=true", ""].join("\n");
 }
 
@@ -208,7 +207,7 @@ function macEntry({ home }) {
 
 // --- The switch ---------------------------------------------------------------------
 
-// options: platform, node (the program that runs the launcher: WINGMAN_NODE,
+// options: platform, node (the program that runs the launcher: ORION_NODE,
 // set by the launcher; src/launcher-executable.js), root (the install folder, not a versions/<commit> one), home,
 // env (where XDG_CONFIG_HOME is read; for tests), reg (Windows registry
 // runner, for tests), spawn (for tests).
@@ -219,7 +218,7 @@ export function createSignInStart({ platform = process.platform, node = readEnv(
   // { supported, enabled, reason?, current?, switchedOffElsewhere?, running, tray }
   // enabled: the entry exists. current: it runs this install's launcher with
   // this Node.js. running: a background scheduler is running now (on Windows
-  // and macOS, Wingman in the tray). tray: where the entry starts Wingman
+  // and macOS, Orion in the tray). tray: where the entry starts Orion
   // ("the notification area", "the menu bar"), or null where it starts the
   // background scheduler (Linux).
   async function status() {
@@ -251,7 +250,7 @@ export function createSignInStart({ platform = process.platform, node = readEnv(
   // The window is closing with the switch on: start the background scheduler
   // now rather than at the next sign-in. It takes over the scheduler lock once
   // this window lets it go. Nothing starts when one is already running, or
-  // where the entry starts the desktop: there Wingman stays in the tray
+  // where the entry starts the desktop: there Orion stays in the tray
   // itself while it has work (src/desktop/tray-host.js).
   function startNow() {
     if (!command || hasTray(platform) || !backgroundWanted() || runningDaemon()) return false;
@@ -265,7 +264,7 @@ export function createSignInStart({ platform = process.platform, node = readEnv(
 
   // At startup: an entry that points elsewhere (Node.js moved, or an
   // older install folder) is rewritten for this install, while the switch is
-  // on, and one under the name from before the rename to Wingman is moved to
+  // on, and one under the name from before the rename to Orion is moved to
   // the new name. Never creates an entry the user did not turn on, and never
   // turns one back on that they switched off in Task Manager or their
   // desktop's settings: only enable() does that (#681).
@@ -273,8 +272,8 @@ export function createSignInStart({ platform = process.platform, node = readEnv(
     if (!entry || !command || !backgroundWanted()) return false;
     const found = await entry.read();
     if (!found) return false;
-    const moved = found.legacy ? await entry.migrate() : false;
-    if (found.command === entry.expected(command)) return moved;
+    if (found.legacy) return entry.migrate(found, command);
+    if (found.command === entry.expected(command)) return false;
     await entry.rewrite(command);
     return true;
   }

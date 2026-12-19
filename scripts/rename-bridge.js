@@ -1,4 +1,4 @@
-// The desktop bridge's rename to Wingman's name (#766): the renderer's
+// The desktop bridge's rename to Orion (#766): the renderer's
 // global, its IPC channels, the artifact scheme and the artifact sessions'
 // partitions. Mechanical and idempotent, so it can be run again on a tree
 // that gained code written against the old names:
@@ -18,12 +18,12 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-// Spelled in pieces so this file does not match its own patterns.
-const OLD = ['ed', 'ith'].join('');
-const NEW = 'wingman';
+// Both former names in one noncapturing group keep replacement numbers stable.
+const OLD = '(?:edith|wingman)';
+const NEW = 'orion';
 
 // Folders that hold build output, dependencies or other people's files.
-const SKIPPED_FOLDERS = new Set(['.git', 'node_modules', 'src/desktop/dist', 'site/public', 'vendor', 'eval/results']);
+const SKIPPED_FOLDERS = new Set(['.git', 'node_modules', 'src/desktop/dist', 'site/public', 'vendor', 'eval/results', 'test/fixtures/wingman-6.4']);
 // The list of names kept on purpose, and the rename's own files.
 const SKIPPED_FILES = new Set(['src/legacy-names.js', 'scripts/rename-bridge.js', 'test/bridge-names.test.js']);
 const TEXT = /\.(?:js|mjs|cjs|jsx|ts|tsx|json|md|html|css|yml|yaml|ps1|sh|cmd|txt)$/;

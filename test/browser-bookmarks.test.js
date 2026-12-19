@@ -1,24 +1,16 @@
-// Bookmarks of Wingman's browser: the saved-pages file (src/browser/bookmarks.js),
+// Bookmarks of Orion's browser: the saved-pages file (src/browser/bookmarks.js),
 // the browser tool's bookmark operations, the Browser panel's side and what
 // the panel shows. The browser manager runs here on a stand-in for Electron,
 // just enough for its tabs to exist; the real app is exercised by
 // test/desktop-smoke.js.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import module from "node:module";
-import { tmpdir } from "node:os";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { standInBrowser } from "./helpers/browser-stand-in.js";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-browser-bookmarks-"));
-const originalEnv = { ...process.env };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { home: fixture } = fixtureHome("browser-bookmarks");
 
 const { createBookmarkStore, bookmarkUrl, bookmarkMatches, MAX_BOOKMARKS, BOOKMARKS_PATH } = await import("../src/browser/bookmarks.js");
 const { validateBrowserCall, browserOperationEffect, browserOperationGuide, MAX_BOOKMARK_TITLE_CHARS, MAX_BOOKMARK_NOTE_CHARS } = await import("../src/browser/operations.js");
@@ -97,7 +89,7 @@ test("the list has a limit, and a file that is not the list is kept aside", () =
   writeFileSync(path, JSON.stringify({ version: 1, nextId: MAX_BOOKMARKS + 1, bookmarks: full }));
   const store = createBookmarkStore({ path });
   assert.equal(store.list().length, MAX_BOOKMARKS);
-  assert.throws(() => store.save({ url: "https://one-more.example/" }), /500 bookmarks, the most Wingman keeps/);
+  assert.throws(() => store.save({ url: "https://one-more.example/" }), /500 bookmarks, the most Orion keeps/);
   assert.equal(store.save({ url: "https://site.example/7", title: "Seven" }).updated, true, "a saved page can still be renamed");
   store.remove("b1");
   assert.equal(store.save({ url: "https://one-more.example/" }).bookmark.id, `b${MAX_BOOKMARKS + 1}`);
@@ -130,7 +122,7 @@ test("the list has a limit, and a file that is not the list is kept aside", () =
   assert.deepEqual(JSON.parse(readFileSync(mixed, "utf8")).folders, ["work"]);
 });
 
-test("two Wingman processes add to the same list", () => {
+test("two Orion processes add to the same list", () => {
   const path = join(fixture, "shared.json");
   const window = createBookmarkStore({ path }), background = createBookmarkStore({ path });
   assert.deepEqual(background.list(), []);
@@ -223,60 +215,9 @@ test("the panel's view of the saved pages", () => {
 
 // --- The browser manager, on a stand-in for Electron -------------------------
 
-class StandInContents extends EventEmitter {
-  static next = 1;
-  constructor() {
-    super();
-    this.id = StandInContents.next++;
-    this.url = "about:blank";
-    this.title = "";
-    this.destroyed = false;
-    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false };
-    this.debugger = { on() {}, isAttached: () => true, attach() {}, detach() {}, sendCommand: async () => ({}) };
-  }
-  // The blank page a new tab loads is ready at once.
-  once(name, handler) { if (name === "dom-ready") { setImmediate(handler); return this; } return super.once(name, handler); }
-  loadURL(url) { this.url = url; this.title = url === "about:blank" ? "" : `Page at ${new URL(url).host}`; return Promise.resolve(); }
-  setWindowOpenHandler() {}
-  setBackgroundThrottling() {}
-  setAudioMuted() {}
-  isDestroyed() { return this.destroyed; }
-  close() { this.destroyed = true; this.emit("destroyed"); }
-  getURL() { return this.url; }
-  getTitle() { return this.title; }
-  isLoadingMainFrame() { return false; }
-  focus() {}
-}
-class StandInWindow extends EventEmitter {
-  contentView = { addChildView() {}, removeChildView() {} };
-  isDestroyed() { return false; }
-  destroy() {}
-}
-const standInSession = {
-  getUserAgent: () => "Mozilla/5.0 Electron/1.0", setUserAgent() {},
-  setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
-  on() {}, webRequest: { onBeforeRequest() {} },
-};
-globalThis.__wingmanStandInElectron = {
-  app: Object.assign(new EventEmitter(), { getPath: () => fixture }), BrowserWindow: StandInWindow, dialog: {}, shell: {},
-  WebContentsView: class { constructor() { this.webContents = new StandInContents(); } setBounds() {} },
-  session: { fromPath: () => standInSession },
-};
-const canStandIn = typeof module.registerHooks === "function";
-if (canStandIn) {
-  const ELECTRON_URL = "edith-test:electron";
-  module.registerHooks({
-    resolve: (specifier, context, next) => (specifier === "electron" ? { url: ELECTRON_URL, shortCircuit: true } : next(specifier, context)),
-    load: (url, context, next) => (url === ELECTRON_URL
-      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__wingmanStandInElectron;" }
-      : next(url, context)),
-  });
-}
-const { createBrowserManager } = canStandIn ? await import("../src/desktop/browser-view.js") : {};
-const settle = async () => { for (let turn = 0; turn < 3; turn++) await new Promise((resolve) => setImmediate(resolve)); };
-const skip = !canStandIn && "needs module.registerHooks";
+const { createBrowserManager, settle, skip } = await standInBrowser();
 
-function standInBrowser(name) {
+function bookmarkBrowser(name) {
   const events = [];
   const store = createBookmarkStore({ path: join(fixture, `${name}.json`) });
   const browser = createBrowserManager({ profilePath: join(fixture, name), send: (event) => events.push(event), bookmarks: store });
@@ -285,11 +226,11 @@ function standInBrowser(name) {
   return { browser, store, lists, tabOf };
 }
 
-test("the user and Wingman save pages to one list", { skip }, async () => {
-  const { browser, store, lists, tabOf } = standInBrowser("one-list");
+test("the user and Orion save pages to one list", { skip }, async () => {
+  const { browser, store, lists, tabOf } = bookmarkBrowser("one-list");
   try {
     const orders = browser.user.open("https://shop.example/orders");
-    await settle();
+    await settle(3);
     assert.equal(tabOf(orders).bookmark, null);
     assert.deepEqual(browser.user.bookmarks(), []);
 
@@ -298,14 +239,14 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
     assert.equal(tabOf(orders).bookmark, "b1", "the tab says its page is saved");
     assert.deepEqual(lists(), [["b1"]], "the panel is given the new list");
 
-    // Wingman: an address with a note; a name and password in it are not kept.
+    // Orion: an address with a note; a name and password in it are not kept.
     const saved = await browser.run("bookmark", { url: "https://ada:pw@docs.example/guide", title: "Style guide", note: "Read before the review" }, {});
-    assert.deepEqual(saved.bookmark, { id: "b2", title: "Style guide", url: "https://docs.example/guide", note: "Read before the review", saved_by: "Wingman", saved: new Date().toISOString().slice(0, 10) });
+    assert.deepEqual(saved.bookmark, { id: "b2", title: "Style guide", url: "https://docs.example/guide", note: "Read before the review", saved_by: "Orion", saved: new Date().toISOString().slice(0, 10) });
     assert.match(saved.note, /Bookmarks in the Browser panel/);
     assert.deepEqual(lists().at(-1), ["b2", "b1"]);
     assert.deepEqual(browser.user.bookmarks()[0], { id: "b2", url: "https://docs.example/guide", title: "Style guide", note: "Read before the review", folder: "", by: "agent" });
 
-    // Wingman: the page of a tab. One already saved keeps its bookmark.
+    // Orion: the page of a tab. One already saved keeps its bookmark.
     const again = await browser.run("bookmark", { tab: orders, note: "Check refunds" }, {});
     assert.deepEqual([again.ok, again.already_saved, again.bookmark.id, again.bookmark.note, again.bookmark.saved_by], [true, true, "b1", "Check refunds", "the user"]);
 
@@ -316,7 +257,7 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
 
     // What cannot be saved or removed is refused, and says nothing changed.
     const blank = browser.user.open("");
-    await settle();
+    await settle(3);
     await assert.rejects(() => browser.user.addBookmark(blank), /cannot be bookmarked/);
     const refusedBlank = await browser.run("bookmark", { tab: blank }, {});
     assert.deepEqual([refusedBlank.not_executed, refusedBlank.error], [true, "This tab has no web page to bookmark."]);
@@ -346,23 +287,23 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
 });
 
 test("a bookmark opens in the blank tab the user is on, else in a new one", { skip }, async () => {
-  const { browser, store, tabOf } = standInBrowser("opening");
+  const { browser, store, tabOf } = bookmarkBrowser("opening");
   try {
     const { bookmark } = store.save({ url: "https://docs.example/guide", title: "Guide" });
     assert.throws(() => browser.user.openBookmark("b9"), /no longer saved/);
     const first = browser.user.openBookmark(bookmark.id);
-    await settle();
+    await settle(3);
     assert.deepEqual([tabOf(first).url, tabOf(first).bookmark, browser.view().tabs.length], ["https://docs.example/guide", bookmark.id, 1]);
     // The tab on show has a page: it is left alone.
     const second = browser.user.openBookmark(bookmark.id);
-    await settle();
+    await settle(3);
     assert.notEqual(second, first);
     assert.equal(browser.view().tabs.length, 2);
     // A blank tab of the user's is used.
     const blank = browser.user.open("");
-    await settle();
+    await settle(3);
     assert.equal(browser.user.openBookmark(bookmark.id), blank);
-    await settle();
+    await settle(3);
     assert.deepEqual([tabOf(blank).url, browser.view().tabs.length], ["https://docs.example/guide", 3]);
   } finally { browser.dispose(); }
 });

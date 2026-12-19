@@ -1,26 +1,18 @@
 // The desktop app's main process: the open-chat list, what happens to chats
 // when the window closes, and what the next window restores. No Electron:
 // real agents, mock model clients, and everything under an isolated home.
-import test, { after, afterEach, beforeEach } from "node:test";
+import test, { afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync, existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-desktop-main-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { root: fixture } = agentFixture("desktop-main");
 // Finish loading before registering any tests. With a name filter, a gap
 // between groups can otherwise run the fixture's after hook too early.
 const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR, ATTACHMENTS_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createChatManager, createChatListStore, createReplayBuffer } = await import("../src/desktop/chats.js");
 const { createBackgroundRegistry } = await import("../src/desktop/background.js");
 const { createChat: createViewChat, hydrateChat, receiveChatEvent } = await import("../src/desktop/renderer/chat-store.js");
@@ -29,17 +21,9 @@ const sessions = await import("../src/sessions.js");
 const { searchSessions, refreshSessionIndex } = await import("../src/learning/session-index.js");
 const { storeIncidents } = await import("../src/core/store.js");
 mkdirSync(CONFIG_DIR);
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
 beforeEach(() => config());
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 async function until(condition, label = "condition") {
   for (let i = 0; i < 600; i++) { if (condition()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
   throw new Error(`Timed out waiting for ${label}`);
@@ -65,7 +49,7 @@ afterEach(async () => {
   }
 });
 
-// One Wingman process: a chat manager over the saved list at listPath. Not
+// One Orion process: a chat manager over the saved list at listPath. Not
 // started: the renderer's `ready` is manager.start().
 function processOver(listPath, { reply = async () => final("ok"), ...options } = {}) {
   const events = [];
@@ -356,7 +340,7 @@ test("only the shown chat starts at launch; the others open their conversation w
 test("a bot's chat restored at launch is given its owed run reports when it is opened (#261)", async () => {
   const { listPath } = setup();
   const botId = "abcdef12";
-  // The run ends while Wingman is closed: only the next window owes its report.
+  // The run ends while Orion is closed: only the next window owes its report.
   let runs = [];
   const bots = { find: (id) => (id === botId ? { id, name: "Inbox bot" } : null), session: () => null,
     reports: () => ({ runs, earlier: 0 }), post: (run) => ({ note: "Unattended run", text: run.report }), reported: () => {} };
@@ -855,7 +839,7 @@ test("an open-chat list path that is not a readable file is left alone (#497)", 
   const store = createChatListStore(listPath);
   assert.equal(store.load(), null);
   assert.throws(() => store.save({ activeChatId: null, chats: [] }), /could not be read/);
-  rmSync(listPath, { recursive: true, force: true });
+  removeTree(listPath);
 });
 
 // --- Staged attachments that are removed or never sent (#501) ----------------------

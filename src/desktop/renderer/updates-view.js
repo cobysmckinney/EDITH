@@ -12,14 +12,14 @@ const PHASES = {
   'downloading runtime': 'Downloading the desktop runtime',
   unpacking: 'Unpacking',
   installing: 'Installing as an administrator',
-  // The Wingman Update task's run (src/update/system-task.js).
+  // The Orion Update task's run (src/update/system-task.js).
   updating: 'Installing',
   'turning-on': 'Turning on automatic updates',
 };
 
 // Waiting for Windows to ask (UAC) before the elevated update starts.
 const APPROVE_PROMPT = 'Approve the Windows administrator prompt.';
-const TASK_DETAIL = 'Windows installs it with the Wingman Update task, with no administrator prompt. You can keep working; it will be ready after a restart.';
+const TASK_DETAIL = 'Windows installs it with the Orion Update task, with no administrator prompt. You can keep working; it will be ready after a restart.';
 
 // Turning on the update task, not installing a release.
 const turningOn = view => view.phase === 'installing' && view.progress?.phase === 'turning-on';
@@ -40,8 +40,8 @@ export function progressText(progress) {
   return progress.total ? `${label}… ${percent}% of ${byteLabel(progress.total)}` : `${label}${step}… ${percent}%`;
 }
 
-// "Wingman 27.1", "Wingman 27.2 beta (Apr 15)" (src/update/version-scheme.js).
-export const releaseName = release => `Wingman ${displayVersion(release.version, release)}`;
+// "Orion 27.1", "Orion 27.2 beta (Apr 15)" (src/update/version-scheme.js).
+export const releaseName = release => `Orion ${displayVersion(release.version, release)}`;
 const version = releaseName;
 
 // Everything about the running release on one line, as Settings, Updates
@@ -63,7 +63,7 @@ function notesFor(view, state) {
 // start (view.fallback; src/update/boot-guard.js).
 export function fallbackHeadline(view) {
   const from = view.fallback.from.version && displayVersion(view.fallback.from.version);
-  return `Wingman${from ? ` ${from}` : ''} did not start, so you are on ${version(view.current)}`;
+  return `Orion${from ? ` ${from}` : ''} did not start, so you are on ${version(view.current)}`;
 }
 
 function describe(view) {
@@ -84,18 +84,18 @@ function describe(view) {
   if (phase === 'error') return { state: 'error', tone: 'danger', icon: 'reload', title: 'The update did not finish', detail: view.error };
   if (available && latest && blocker) return { state: 'blocked', tone: 'attention', icon: 'shield', title: `${version(latest)} is available`, detail: blocker };
   if (available && latest && view.needsAdmin) return { state: 'needs-admin', tone: 'attention', icon: 'shield', title: `${version(latest)} is available`,
-    detail: 'Wingman is installed under Program Files, so installing it needs an administrator. Windows asks first.' +
+    detail: 'Orion is installed under Program Files, so installing it needs an administrator. Windows asks first.' +
       (view.automatic === 'missing' ? ' With automatic updates on, Windows installs updates without asking.' : '') };
   if (available && latest) return { state: 'available', tone: 'attention', icon: 'download', title: `${version(latest)} is available`,
     detail: 'It downloads in the background.' };
-  // A newer release that needs a newer Node.js than Wingman starts on (#833).
+  // A newer release that needs a newer Node.js than Orion starts on (#833).
   if (view.held && latest) return { state: 'held', tone: 'attention', icon: 'shield', title: `${version(latest)} is available`, detail: view.held };
   // macOS and Linux on a Node.js the next release will not start on.
   const notice = view.nodeNotice ? ` ${view.nodeNotice}` : '';
-  if (latest) return { state: 'current', tone: 'success', icon: 'check', title: 'Wingman is up to date',
+  if (latest) return { state: 'current', tone: 'success', icon: 'check', title: 'Orion is up to date',
     detail: `${version(current)} is the newest ${view.channel === 'beta' ? 'beta' : 'stable'} release.${notice}` };
   return { state: 'unchecked', tone: 'neutral', icon: 'clock', title: version(current),
-    detail: blocker || `Wingman checks for updates shortly after it starts.${notice}` };
+    detail: blocker || `Orion checks for updates shortly after it starts.${notice}` };
 }
 
 export function updateStatus(view) {
@@ -103,20 +103,20 @@ export function updateStatus(view) {
   return { ...status, notes: notesFor(view, status.state) };
 }
 
-// Settings, Updates' "Automatic updates" group (the Wingman Update task,
-// where Wingman is installed under Program Files), or null elsewhere.
+// Settings, Updates' "Automatic updates" group (the Orion Update task,
+// where Orion is installed under Program Files), or null elsewhere.
 //   on       Windows installs updates by itself
 //   off      an administrator turned the task off
 //   missing  offer "Turn on automatic updates" (Windows asks once)
 export function automaticUpdates(view) {
   if (!view?.automatic || view.blocker) return null;
-  if (view.automatic === 'on') return { state: 'on', detail: 'Windows installs new releases with the Wingman Update task, with no administrator prompt.' };
-  if (view.automatic === 'off') return { state: 'off', detail: 'An administrator turned off the Wingman Update task, so each update needs an administrator.' };
-  return { state: 'missing', detail: 'Wingman is installed under Program Files, so each update needs an administrator. Turn on automatic updates once, as an administrator, and Windows installs them without asking.' };
+  if (view.automatic === 'on') return { state: 'on', detail: 'Windows installs new releases with the Orion Update task, with no administrator prompt.' };
+  if (view.automatic === 'off') return { state: 'off', detail: 'An administrator turned off the Orion Update task, so each update needs an administrator.' };
+  return { state: 'missing', detail: 'Orion is installed under Program Files, so each update needs an administrator. Turn on automatic updates once, as an administrator, and Windows installs them without asking.' };
 }
 
 const NEEDS_ADMIN_DETAIL = 'An administrator needs to install it.';
-const KEEP_GOING = 'Working chats keep going.';
+const RESTART_HINT = 'Restart after tasks finish.';
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The update line (#736, board M7): × hides it for SNOOZE_MS; a release
 // ready for INSIST_AFTER_MS turns amber, and after FIRM_AFTER_MS it has no ×.
@@ -134,9 +134,9 @@ export function readyLevel(since, now = Date.now()) {
 }
 
 function readyDetail(level, since, now) {
-  if (level === 0) return KEEP_GOING;
+  if (level === 0) return RESTART_HINT;
   const days = Math.floor((now - Date.parse(since)) / DAY_MS);
-  return `Ready for ${days} days. ${KEEP_GOING}`;
+  return `Ready for ${days} days. ${RESTART_HINT}`;
 }
 
 // The update line at the foot of the sidebar (UpdateLine.jsx, #736, board
@@ -150,7 +150,7 @@ function readyDetail(level, since, now) {
 // administrator" still shows "ready" later. snooze: { key, until } (the
 // line's stored snooze, updateSnooze); a snoozed line is null until then,
 // except a release ready for seven days, which no longer waits.
-// With a window open Wingman restarts only on a click (decision D4); with
+// With a window open Orion restarts only on a click (decision D4); with
 // none, the tray host restarts into a ready release by itself (#776).
 export function updateLine(view, { now = Date.now(), snooze = null } = {}) {
   const line = lineFor(view, now);
@@ -165,7 +165,7 @@ function lineFor(view, now) {
   if ((phase === 'installing' && !turningOn(view)) || phase === 'updating') {
     const percent = progressPercent(view.progress);
     const step = view.progress?.step;
-    const waiting = phase === 'updating' ? (view.progress?.phase === 'downloading' ? progressText(view.progress) : 'Starting the Wingman Update task…') : APPROVE_PROMPT;
+    const waiting = phase === 'updating' ? (view.progress?.phase === 'downloading' ? progressText(view.progress) : 'Starting the Orion Update task…') : APPROVE_PROMPT;
     return { state: 'installing', key: `installing:${latest?.commit ?? ''}`, percent, level: 0, dismissible: false,
       title: latest ? `Updating to ${version(latest)}…` : 'Updating…',
       detail: step ? `${step}${percent === null ? '' : ` · ${percent}%`}` : waiting };

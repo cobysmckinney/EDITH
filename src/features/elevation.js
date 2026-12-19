@@ -15,55 +15,35 @@ import {
   runElevated, elevatedSessionStatus, elevatedSessionLocation, closeElevatedSession, createElevationState, disposeElevationState,
 } from "../elevation.js";
 import { powerShellHost } from "../windows-system.js";
+import { toolDefinition, param } from "./tool-definition.js";
 
 // The PowerShell the elevated session runs: PowerShell 7 when installed.
 const ELEVATED_SHELL = powerShellHost().edition === "core" ? "PowerShell 7 (pwsh)" : "Windows PowerShell 5.1";
 
-const RUN_SHELL_ELEVATED_DEFINITION = {
-  type: "function",
-  alwaysConfirm: true,
-  elevated: true,
-  // Checked and shown like run_shell; subagents never run anything elevated.
-  shellCommand: "local",
-  subagents: false,
-  function: {
-    name: "run_shell_elevated",
-    description:
-      `Run a PowerShell command as Administrator, in this chat's elevated ${ELEVATED_SHELL} session. ` +
-      "Use it only after a normal run_shell command failed for lack of admin rights (Access is denied, " +
-      "requires elevation, administrator privileges) or when the task clearly cannot work without them. " +
-      "Every call needs the user's approval; the first call in a session also shows a Windows UAC prompt. " +
-      "Variables, functions, modules and location persist between calls until the session closes. " +
-      "Same result shape as run_shell.",
-    parameters: {
-      type: "object",
-      properties: {
-        command: { type: "string", description: "PowerShell command or script to run as Administrator." },
-        timeout_ms: { type: "integer", description: "Timeout in milliseconds (same limits as run_shell)." },
-        cwd: { type: "string", description: "Working directory for this command (optional)." },
-      },
-      required: ["command"],
-      additionalProperties: false,
-    },
-  },
-};
+const RUN_SHELL_ELEVATED_DEFINITION = toolDefinition("run_shell_elevated",
+  `Run a PowerShell command as Administrator, in this chat's elevated ${ELEVATED_SHELL} session. ` +
+    "Use it only after a normal run_shell command failed for lack of admin rights (Access is denied, " +
+    "requires elevation, administrator privileges) or when the task clearly cannot work without them. " +
+    "Every call needs the user's approval; the first call in a session also shows a Windows UAC prompt. " +
+    "Variables, functions, modules and location persist between calls until the session closes. " +
+    "Same result shape as run_shell.",
+  {
+    command: param.string("PowerShell command or script to run as Administrator."),
+    timeout_ms: param.integer("Timeout in milliseconds (same limits as run_shell)."),
+    cwd: param.string("Working directory for this command (optional)."),
+  }, ["command"], {
+    alwaysConfirm: true,
+    elevated: true,
+    // Checked and shown like run_shell; subagents never run anything elevated.
+    shellCommand: "local",
+    subagents: false,
+  });
 
-const ADMIN_SESSION_DEFINITION = {
-  type: "function",
-  subagents: false,
-  function: {
-    name: "admin_session",
-    description: "Inspect or close this chat's elevated (Administrator) PowerShell session used by run_shell_elevated. " +
-      "status reports whether it is running, its PID, location and idle timeout; close ends it (do this when the " +
-      "admin work is done).",
-    parameters: {
-      type: "object",
-      properties: { action: { type: "string", enum: ["status", "close"], description: "status or close." } },
-      required: ["action"],
-      additionalProperties: false,
-    },
-  },
-};
+const ADMIN_SESSION_DEFINITION = toolDefinition("admin_session",
+  "Inspect or close this chat's elevated (Administrator) PowerShell session used by run_shell_elevated. " +
+    "status reports whether it is running, its PID, location and idle timeout; close ends it (do this when the " +
+    "admin work is done).",
+  { action: param.string("status or close.", { enum: ["status", "close"] }) }, ["action"], { subagents: false });
 
 function runShellElevatedTool(args = {}, context = {}) {
   return runElevated(context.state, args?.command, { signal: context.signal, timeoutMs: args?.timeout_ms, cwd: args?.cwd, onOutput: context.onOutput });

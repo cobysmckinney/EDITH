@@ -1,9 +1,9 @@
-// Feature module: artifacts. Wingman creates a document (an HTML page, a PDF
+// Feature module: artifacts. Orion creates a document (an HTML page, a PDF
 // or a PowerPoint presentation) as a real file and the desktop app shows it
 // beside the conversation, in the Files panel. An Excel workbook that
 // write_document saves (src/features/documents.js) is shown there too.
 //
-// The files are written here, in any Wingman process (src/artifacts/). Showing
+// The files are written here, in any Orion process (src/artifacts/). Showing
 // them is the desktop app's part (src/desktop/artifact-view.js): the terminal
 // and scheduled runs create the same files and report their paths.
 import { readFileSync } from "node:fs";
@@ -20,110 +20,90 @@ import {
   validateSavedArtifacts,
 } from "../artifacts/store.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { toolDefinition, param } from "./tool-definition.js";
 
 const CREATE_ARTIFACT_TOOL = "create_artifact";
 const SHOW_ARTIFACT_TOOL = "show_artifact";
 
-const createDefinition = {
-  type: "function",
-  function: {
-    name: CREATE_ARTIFACT_TOOL,
-    description:
-      "Create a document as a file and show it to the user in the app's Files panel, beside the conversation. " +
-      "type html: an interactive page; pass html, one complete self-contained document (inline CSS and JavaScript, images as data: URIs, " +
-      "charts drawn with inline SVG or canvas). The panel is offline: scripts, styles, fonts and images from the internet do not load. " +
-      "type pdf: pass html written for print; Wingman prints it to PDF (use CSS such as @page and page-break-before; same offline rule). " +
-      "type pptx: pass slides; Wingman lays out and styles each one, so describe content, not coordinates. " +
-      "The result gives the file's path. To change an artifact, call again with that path and overwrite: true. " +
-      "Use this when the user asks for a page, report, PDF or slide deck; answer ordinary questions in the conversation. " +
-      "Word and Excel files are write_document's (a workbook it saves opens in the panel too).",
-    parameters: {
-      type: "object",
+const createDefinition = toolDefinition(CREATE_ARTIFACT_TOOL,
+  "Create a document as a file and show it to the user in the app's Files panel, beside the conversation. " +
+    "type html: an interactive page; pass html, one complete self-contained document (inline CSS and JavaScript, images as data: URIs, " +
+    "charts drawn with inline SVG or canvas). The panel is offline: scripts, styles, fonts and images from the internet do not load. " +
+    "type pdf: pass html written for print; Orion prints it to PDF (use CSS such as @page and page-break-before; same offline rule). " +
+    "type pptx: pass slides; Orion lays out and styles each one, so describe content, not coordinates. " +
+    "The result gives the file's path. To change an artifact, call again with that path and overwrite: true. " +
+    "Use this when the user asks for a page, report, PDF or slide deck; answer ordinary questions in the conversation. " +
+    "Word and Excel files are write_document's (a workbook it saves opens in the panel too).",
+  {
+    type: param.string("html (page), pdf or pptx (PowerPoint).", { enum: CREATABLE_TYPES }),
+    title: param.string("Short name of the document; shown on its card and used for the file name."),
+    path: param.string("Optional. Where to save the file (or an existing folder to save it in). Default: Orion's artifacts folder, or the chat's working folder when one is chosen."),
+    overwrite: param.boolean("Replace the file at path if it exists. Default false."),
+    html: param.string("html, pdf: the complete HTML document."),
+    page: {
+      type: "object", description: "pdf only: page settings. CSS @page rules in the html take precedence.",
       properties: {
-        type: { type: "string", enum: CREATABLE_TYPES, description: "html (page), pdf or pptx (PowerPoint)." },
-        title: { type: "string", description: "Short name of the document; shown on its card and used for the file name." },
-        path: { type: "string", description: "Optional. Where to save the file (or an existing folder to save it in). Default: Wingman's artifacts folder, or the chat's working folder when one is chosen." },
-        overwrite: { type: "boolean", description: "Replace the file at path if it exists. Default false." },
-        html: { type: "string", description: "html, pdf: the complete HTML document." },
-        page: {
-          type: "object", description: "pdf only: page settings. CSS @page rules in the html take precedence.",
-          properties: {
-            size: { type: "string", enum: PDF_PAGE_SIZES, description: "Default Letter." },
-            landscape: { type: "boolean" },
-            margin_mm: { type: "number", description: "Page margin in millimetres on every side." },
+        size: param.string("Default Letter.", { enum: PDF_PAGE_SIZES }),
+        landscape: { type: "boolean" },
+        margin_mm: param.number("Page margin in millimetres on every side."),
+      },
+    },
+    slides: {
+      type: "array", maxItems: PPTX_LIMITS.slides,
+      description: "pptx only. One object per slide. A slide with only a title (and subtitle) is a title slide. " +
+        "A content slide has a title and any of bullets, text, and one visual: image, table or chart (text and visual sit side by side). " +
+        "Example: [{ title: \"Q3 review\", subtitle: \"October 2026\" }, { title: \"Highlights\", bullets: [\"Revenue up 12%\", \"- led by the North region\"] }, " +
+        "{ title: \"Revenue\", chart: { type: \"bar\", categories: [\"Q2\", \"Q3\"], series: [{ name: \"Revenue\", values: [120, 150] }] } }]",
+      items: {
+        type: "object",
+        properties: {
+          layout: param.string("Optional; chosen from the content when left out. section: a divider slide.", { enum: ["title", "section", "content"] }),
+          title: { type: "string" },
+          subtitle: { type: "string" },
+          bullets: param.stringList("Short points. Start a text with \"- \" for a sub-point."),
+          text: param.string("A paragraph (blank lines separate paragraphs)."),
+          columns: {
+            type: "array", description: "2 or 3 side-by-side columns, instead of bullets, text and a visual.",
+            items: { type: "object", properties: { heading: { type: "string" }, text: { type: "string" }, bullets: { type: "array", items: { type: "string" } } } },
           },
-        },
-        slides: {
-          type: "array", maxItems: PPTX_LIMITS.slides,
-          description: "pptx only. One object per slide. A slide with only a title (and subtitle) is a title slide. " +
-            "A content slide has a title and any of bullets, text, and one visual: image, table or chart (text and visual sit side by side). " +
-            "Example: [{ title: \"Q3 review\", subtitle: \"October 2026\" }, { title: \"Highlights\", bullets: [\"Revenue up 12%\", \"- led by the North region\"] }, " +
-            "{ title: \"Revenue\", chart: { type: \"bar\", categories: [\"Q2\", \"Q3\"], series: [{ name: \"Revenue\", values: [120, 150] }] } }]",
-          items: {
-            type: "object",
+          image: {
+            type: "object", description: "A local PNG, JPEG or GIF file.",
+            properties: { path: { type: "string" }, caption: { type: "string" } }, required: ["path"],
+          },
+          // Cells mix text and numbers, which the host's schema subset
+          // cannot say; the writer checks every row and cell itself.
+          table: {
+            type: "object", description: "{ columns: [header texts], rows: [[cell, ...], ...] }. A cell is text or a number (numbers are right-aligned).",
+            properties: { columns: { type: "array", items: { type: "string" } } },
+          },
+          chart: {
+            type: "object", description: "One value per category in every series. pie and doughnut take one series.",
             properties: {
-              layout: { type: "string", enum: ["title", "section", "content"], description: "Optional; chosen from the content when left out. section: a divider slide." },
+              type: { type: "string", enum: CHART_TYPES },
               title: { type: "string" },
-              subtitle: { type: "string" },
-              bullets: { type: "array", items: { type: "string" }, description: "Short points. Start a text with \"- \" for a sub-point." },
-              text: { type: "string", description: "A paragraph (blank lines separate paragraphs)." },
-              columns: {
-                type: "array", description: "2 or 3 side-by-side columns, instead of bullets, text and a visual.",
-                items: { type: "object", properties: { heading: { type: "string" }, text: { type: "string" }, bullets: { type: "array", items: { type: "string" } } } },
-              },
-              image: {
-                type: "object", description: "A local PNG, JPEG or GIF file.",
-                properties: { path: { type: "string" }, caption: { type: "string" } }, required: ["path"],
-              },
-              // Cells mix text and numbers, which the host's schema subset
-              // cannot say; the writer checks every row and cell itself.
-              table: {
-                type: "object", description: "{ columns: [header texts], rows: [[cell, ...], ...] }. A cell is text or a number (numbers are right-aligned).",
-                properties: { columns: { type: "array", items: { type: "string" } } },
-              },
-              chart: {
-                type: "object", description: "One value per category in every series. pie and doughnut take one series.",
-                properties: {
-                  type: { type: "string", enum: CHART_TYPES },
-                  title: { type: "string" },
-                  categories: { type: "array", items: { type: "string" } },
-                  series: { type: "array", items: { type: "object", properties: { name: { type: "string" }, values: { type: "array", items: { type: "number" } } }, required: ["values"] } },
-                },
-                required: ["categories", "series"],
-              },
-              notes: { type: "string", description: "Speaker notes." },
+              categories: { type: "array", items: { type: "string" } },
+              series: { type: "array", items: { type: "object", properties: { name: { type: "string" }, values: { type: "array", items: { type: "number" } } }, required: ["values"] } },
             },
+            required: ["categories", "series"],
           },
-        },
-        theme: {
-          type: "object", description: "pptx only. accent: a color such as \"#2563EB\". dark: a dark deck. font: a font name such as \"Calibri\".",
-          properties: { accent: { type: "string" }, dark: { type: "boolean" }, font: { type: "string" } },
+          notes: param.string("Speaker notes."),
         },
       },
-      required: ["type", "title"],
-      additionalProperties: false,
     },
-  },
-};
+    theme: {
+      type: "object", description: "pptx only. accent: a color such as \"#2563EB\". dark: a dark deck. font: a font name such as \"Calibri\".",
+      properties: { accent: { type: "string" }, dark: { type: "boolean" }, font: { type: "string" } },
+    },
+  }, ["type", "title"]);
 
-const showDefinition = {
-  type: "function",
-  function: {
-    name: SHOW_ARTIFACT_TOOL,
-    description: `Show an existing file to the user in the app's Files panel: ${ARTIFACT_TYPES.map((type) => ARTIFACT_KINDS[type].extension).join(", ")}. ` +
-      "Use it for a file made another way (a script, a download, an edit), or to bring an earlier artifact back into view. It changes nothing on disk. " +
-      "For a .pptx the result also carries an outline of the slides' text, tables, chart data and notes: the way to read back a presentation before revising it.",
-    parameters: {
-      type: "object",
-      properties: {
-        path: { type: "string", description: "The file to show." },
-        title: { type: "string", description: "Optional name for its card (default: the file name)." },
-      },
-      required: ["path"],
-      additionalProperties: false,
-    },
-  },
-};
+const showDefinition = toolDefinition(SHOW_ARTIFACT_TOOL,
+  `Show an existing file to the user in the app's Files panel: ${ARTIFACT_TYPES.map((type) => ARTIFACT_KINDS[type].extension).join(", ")}. ` +
+    "Use it for a file made another way (a script, a download, an edit), or to bring an earlier artifact back into view. It changes nothing on disk. " +
+    "For a .pptx the result also carries an outline of the slides' text, tables, chart data and notes: the way to read back a presentation before revising it.",
+  {
+    path: param.string("The file to show."),
+    title: param.string("Optional name for its card (default: the file name)."),
+  }, ["path"]);
 
 const refusal = (error) => ({ error: error.message, not_executed: true });
 // The desktop app shows artifacts; other interfaces only get the file.

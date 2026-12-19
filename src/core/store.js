@@ -1,4 +1,4 @@
-// The store layer: one way for every small file Wingman keeps in ~/.edith to
+// The store layer: one way for every small file Orion keeps in ~/.edith to
 // be read, changed and replaced, so a damaged file is handled the same
 // everywhere and two processes changing one file never lose a change.
 //
@@ -25,13 +25,14 @@
 // A missing file is never "damaged": it reads as empty, and a .bak is not
 // brought back, since the user may have removed the file on purpose.
 //
-// Files stay readable by older Wingman releases (a beta user who switches
+// Files stay readable by older Orion releases (a beta user who switches
 // back to stable runs older code on newer data): the file keeps its name and
 // format, and the copies' names (.bak, .unreadable-<time>, .lock) are ones
 // no store lists or reads. Writers keep top-level fields they do not know.
 import { copyFileSync, readdirSync, renameSync, rmSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { recordDiagnostic } from "../diagnostics.js";
+import { isRecord } from "../is-record.js";
 import { readJsonOr, replaceStoreFile, retryWhileBusy, withStoreLock, withStoreLockAsync } from "../store-file.js";
 
 export { readJsonOr };
@@ -53,6 +54,16 @@ const incidents = [];
 // checks it in its own parse and throws when the file is not one.
 export function parseJson(text) {
   return JSON.parse(text);
+}
+
+// Accept any JSON object, including fields from a newer version. A scalar,
+// array or null is damage, so reject it before an update can overwrite it.
+export function jsonObjectParser(message) {
+  return text => {
+    const value = JSON.parse(text);
+    if (!isRecord(value)) throw new Error(message);
+    return value;
+  };
 }
 
 export function formatJson(value) {

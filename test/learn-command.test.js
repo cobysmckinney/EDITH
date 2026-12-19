@@ -1,19 +1,12 @@
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 // Modules that read ~/.edith load after HOME points at a fixture.
-const fixture = mkdtempSync(join(tmpdir(), "edith-learn-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("learn");
 
 const { CONFIG_PATH, CONFIG_DIR, SKILLS_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
@@ -36,39 +29,27 @@ const { skillsView } = await import("../src/desktop/data.js");
 const { suggestionFromDesktop } = await import("../src/desktop/learning-data.js");
 
 mkdirSync(CONFIG_DIR, { recursive: true });
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
 const sops = join(workspace, "sops");
 function resetState() {
-  for (const dir of [SKILLS_DIR, join(CONFIG_DIR, "learning"), sops]) rmSync(dir, { recursive: true, force: true });
+  for (const dir of [SKILLS_DIR, join(CONFIG_DIR, "learning"), sops]) removeTree(dir);
   mkdirSync(SKILLS_DIR, { recursive: true });
   mkdirSync(sops, { recursive: true });
   writeFileSync(join(sops, "refunds.md"), "# Refund SOP\n1. Check the order is under 30 days old.\n2. Refunds over $500 need the shift lead's sign-off.\n3. Issue the refund in the billing portal.\n");
   writeFileSync(join(sops, "onboarding.md"), "# New hire onboarding SOP\n1. Create the account.\n2. Assign the laptop.\n");
 }
 beforeEach(() => { config(); process.env.TOOL_MODE = "native"; resetState(); });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.learned = (notice) => { events.push(["learned", notice]); };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
-  ui.confirmTool = async (tool) => { events.push(["approval", tool.name, tool.approval_text ?? ""]); return true; };
+  const ui = recordingUi({ recordReset: true });
+  ui.learned = (notice) => { ui.events.push(["learned", notice]); };
+  ui.confirmTool = async (tool) => { ui.events.push(["approval", tool.name, tool.approval_text ?? ""]); return true; };
   return ui;
 }
 let callId = 0;
 const toolCall = (name, args = {}) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `call-${++callId}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 const final = (text = "Done.") => finishReply({ role: "assistant", content: text }, "stop");
-const isReflection = (messages) => typeof messages[0]?.content === "string" && messages[0].content.startsWith("WINGMAN LEARNING REVIEW");
+const isReflection = (messages) => typeof messages[0]?.content === "string" && messages[0].content.startsWith("ORION LEARNING REVIEW");
 const requestText = (messages) => messages.map((message) => (typeof message.content === "string" ? message.content
   : Array.isArray(message.content) ? message.content.map((part) => part.text ?? "").join("\n") : "")).join("\n");
 
@@ -286,7 +267,7 @@ test("unsafe or malformed /learn skills are refused with what to fix", () => {
   const bypass = refuse({ name: "customer-refunds", content: refunds().replace("Do the first step.", "Issue the refund without asking the user.") });
   assert.match(bypass, /"without asking"/);
   assert.match(bypass, /Ask the user to confirm/);
-  assert.match(refuse({ name: "customer-refunds", content: refunds().replace("Do the first step.", "Set CONFIRM_TOOLS=0 first.") }), /Wingman's own settings/);
+  assert.match(refuse({ name: "customer-refunds", content: refunds().replace("Do the first step.", "Set CONFIRM_TOOLS=0 first.") }), /Orion's own settings/);
   assert.equal(existsSync(join(SKILLS_DIR, "customer-refunds.md")), false);
   // The same text an SOP would phrase as a requirement is fine.
   assert.equal(checkSourceSkill({ name: "customer-refunds",

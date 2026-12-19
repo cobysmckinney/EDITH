@@ -7,7 +7,7 @@
 //                 (0: never). Never a chat at work, waiting on the user, with
 //                 a result not yet seen, pinned, a bot's or waiting in its browser
 //                 (chats.js autoDone).
-//   modelDone     Wingman may mark a chat whose work it finished Done, once
+//   modelDone     Orion may mark a chat whose work it finished Done, once
 //                 the user has seen the reply and left the chat (on unless
 //                 turned off; chats/model-done.js).
 //   showUsage     tokens and cost under each reply and in the chat's menu.
@@ -22,11 +22,11 @@
 // that is new then stays new; fields it does not know are kept on save.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { defineStore } from "../core/store.js";
+import { defineStore, jsonObjectParser } from "../core/store.js";
 import { CONFIG_DIR, CONFIG_PATH, USAGE_PATH, SESSION_DIR, PROVIDERS_PATH } from "../constants.js";
 
 export const PREFERENCES_PATH = join(CONFIG_DIR, "desktop-preferences.json");
-// The choices Settings, General offers for automatic Done, in days.
+// The choices Settings, Bots and tasks offers for automatic Done, in days.
 export const AUTO_DONE_CHOICES = Object.freeze([0, 1, 3, 7, 14, 30]);
 export const DEFAULT_AUTO_DONE_DAYS = 7;
 // Theme in Settings, General, Appearance; "system" follows the computer.
@@ -36,25 +36,18 @@ export const THEMES = Object.freeze(["system", "light", "dark"]);
 // fails when a name here looks like one.
 export const PREFERENCE_KEYS = Object.freeze(["autoDoneDays", "showUsage", "modelDone", "theme"]);
 
-function parsePreferences(text) {
-  const value = JSON.parse(text);
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Not a preferences file.");
-  return value;
-}
-
-const preferencesStore = (path) => defineStore({ name: "desktop-preferences", path, parse: parsePreferences });
-
 // The file's text as the data export carries it and an import restores it:
 // checked as the store reads it (throws when it is not a preferences file),
 // fields this release does not know kept.
-export const portablePreferences = (text) => parsePreferences(text);
+export const portablePreferences = jsonObjectParser("Not a preferences file.");
+const preferencesStore = (path) => defineStore({ name: "desktop-preferences", path, parse: portablePreferences });
 
 // Writes imported preferences through the store, under its lock.
 export function restorePreferences(value, path = PREFERENCES_PATH) {
   preferencesStore(path).replace(value);
 }
 
-// Whether Wingman was used here before this file existed: a setting, a
+// Whether Orion was used here before this file existed: a setting, a
 // provider, a usage ledger or a saved conversation. A first launch has none.
 export function existingInstall({ config = CONFIG_PATH, providers = PROVIDERS_PATH, usage = USAGE_PATH, sessions = SESSION_DIR } = {}) {
   if ([config, providers, usage].some((path) => existsSync(path))) return true;
@@ -77,7 +70,7 @@ export function checkPreferenceChanges(changes) {
   const checked = {};
   for (const [key, value] of Object.entries(changes)) {
     if (key === "autoDoneDays") {
-      if (!Number.isInteger(value) || !AUTO_DONE_CHOICES.includes(value)) throw new Error("Choose when idle chats become Done.");
+      if (!Number.isInteger(value) || !AUTO_DONE_CHOICES.includes(value)) throw new Error("Choose when inactive work moves to Done.");
       checked.autoDoneDays = value;
     } else if (key === "showUsage") {
       if (typeof value !== "boolean") throw new Error("Invalid usage setting.");

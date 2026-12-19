@@ -1,15 +1,10 @@
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, rmSync, writeFileSync, readFileSync, statSync } from "node:fs";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-connections-"));
-const originalEnv = { ...process.env };
+const { teardown } = fixtureHome("model-providers");
 const originalFetch = globalThis.fetch;
-const home = join(fixture, "home");
-mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home;
 
 const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH, } = await import("../src/constants.js");
 const providers = await import("../src/providers.js");
@@ -20,12 +15,7 @@ beforeEach(() => {
   rmSync(PROVIDERS_PATH, { force: true });
   globalThis.fetch = originalFetch;
 });
-after(() => {
-  globalThis.fetch = originalFetch;
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+teardown(() => { globalThis.fetch = originalFetch; });
 
 test("the existing config appears as one provider without writing anything", () => {
   const view = providers.providersView(providers.readProviders(), "model-a");

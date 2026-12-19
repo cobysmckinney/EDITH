@@ -46,8 +46,8 @@ export function whatsNewLines(notes, count = WHATS_NEW_LINES) {
   return entries.map(plain).filter(entry => entry && !/^…and \d+ more$/.test(entry) && !entry.endsWith(':')).slice(0, count).map(firstSentence);
 }
 
-// "What's new in Wingman 27.2" for 27.2.0, a fix 27.2.1 and a nightly alike.
-export const whatsNewTitle = version => `What's new in Wingman ${lineOrVersion(version)}`;
+// "What's new in Orion 27.2" for 27.2.0, a fix 27.2.1 and a nightly alike.
+export const whatsNewTitle = version => `What's new in Orion ${lineOrVersion(version)}`;
 
 // What to show at launch, from tour.status() ({ version, seenVersion, notes }):
 //   { kind: 'offer' }        offer the tour (nothing was ever seen)

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeTree } from './helpers/fixture-home.js';
 
 // Isolated process: constants resolve HOME when first imported.
 test('legacy connection data is inert and private while providers remain available', async () => {
@@ -50,5 +51,5 @@ test('legacy connection data is inert and private while providers remain availab
     const run = spawnSync(process.execPath, ['--input-type=module', '-e', program], {
       cwd: process.cwd(), env: { ...process.env, HOME: home, USERPROFILE: home, MODEL_RUNTIME: 'api', MODEL: 'fixture', API_KEY: 'synthetic', API_URL: 'https://example.invalid/v1', TOOL_MODE: 'native' }, encoding: 'utf8' });
     assert.equal(run.status, 0, run.stderr);
-  } finally { rmSync(root, { recursive:true, force:true }); }
+  } finally { removeTree(root); }
 });

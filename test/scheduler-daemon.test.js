@@ -2,28 +2,20 @@
 // keeps running after an error nothing caught, the process --detach leaves
 // behind starts it again when it dies (within a budget), and of several
 // started at once exactly one claims the place.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-scheduler-daemon-"));
-const home = join(fixture, "home");
-mkdirSync(home);
-const originalEnv = { ...process.env };
-process.env.HOME = home; process.env.USERPROFILE = home;
+const { root: fixture, home } = fixtureHome("scheduler-daemon");
 const daemon = await import("../src/scheduler-daemon.js");
 const { diagnosticEvents } = await import("../src/diagnostics.js");
 const daemonModule = pathToFileURL(fileURLToPath(new URL("../src/scheduler-daemon.js", import.meta.url))).href;
 const childEnv = { ...process.env, HOME: home, USERPROFILE: home };
-after(() => {
-  process.env = originalEnv;
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
-});
 
 const events = (name) => diagnosticEvents().filter((entry) => entry.event === name);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

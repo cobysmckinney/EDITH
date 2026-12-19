@@ -2,7 +2,7 @@
 // 0.6B, exported to int8 ONNX by sherpa-onnx. Its files are pinned by size
 // and SHA-256 in parakeet-model.json and downloaded only when the user asks,
 // into ~/.edith/models/<id>: from the model's GitHub Release
-// (model-<id>), else from Wingman's release tree (models/<id>/).
+// (model-<id>), else from Orion's release tree (models/<id>/).
 // A file is kept only after it matched; .complete marks a verified set, so
 // status checks never hash the ~650 MB of model files.
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -43,7 +43,7 @@ export const modelDirectory = (manifest, root = MODELS_DIR) => join(root, manife
 // its own name (created by .github/workflows/release-assets.yml).
 export const modelReleaseTag = manifest => `model-${manifest.id}`;
 // Where the model's files are served, in the order they are tried: the
-// model's release, then the release tree (WINGMAN_UPDATE_URL moves both;
+// model's release, then the release tree (ORION_UPDATE_URL moves both;
 // src/update/release-envelope.js, updateSources).
 export function modelBaseUrls(manifest, env = process.env) {
   const sources = updateSources(updateBaseUrl(env));
@@ -113,7 +113,7 @@ async function downloadModelFile(entry, path, places, { downloads, signal, onPro
       return await downloadRelease(entry, path, {
         baseUrl: places[0], retrieve: downloads.retrieve, downloadFile: downloads.downloadFile ?? null, signal,
         onProgress: ({ received }) => onProgress(received),
-        mismatch: `The downloaded ${entry.file} did not match the size and SHA-256 Wingman expects, so it was deleted. Try again.`,
+        mismatch: `The downloaded ${entry.file} did not match the size and SHA-256 Orion expects, so it was deleted. Try again.`,
       });
     } catch (error) {
       if (!error.notFound || places.length < 2) throw error;

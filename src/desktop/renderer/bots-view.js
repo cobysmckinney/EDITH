@@ -3,8 +3,12 @@ import { outcomeTone } from '../../outcomes.js';
 import { outcomeTagClass, toneTagClass, RUNNING_TAG, PAUSED_TAG } from './outcome-tags.js';
 import { filterByWords } from './search-view.js';
 import { diffCounts } from './learning-view.js';
-import { NETWORK_WAIT_LABEL, isHealthJob, healthOptionsText, newResultsText } from './schedule-view.js';
-import { formatDate } from './date-format.js';
+import { NETWORK_WAIT_LABEL, isHealthJob, healthOptionsText } from './schedule-view.js';
+import { formatDate, formatTime } from './date-format.js';
+import { chatStatusView, chatTitle } from './chat-store.js';
+import { ORION_BOT, botRosterHandles } from '../../bot-mentions.js';
+import { MAIN_BOT, botExpression } from './bot-appearance.js';
+import { BOT_STARTERS, DEFAULT_MISSION } from './bot-editor.js';
 
 // The tone of a run outcome: good, warn, bad or stopped (src/outcomes.js).
 export const runTone = outcome => outcomeTone(outcome);
@@ -31,11 +35,42 @@ export function botScheduleText(bot, describe = spec => spec) {
   return bot?.schedule ? describe(bot.schedule) : 'On demand';
 }
 
-// --- Bots and scheduled tasks in one list (#757, board M9) --------------------
+// Build the sidebar, profile tabs and timetable together. A missing
+// specialist during a refresh never reassigns its tasks to Orion.
+export function botRoster(data, jobs) {
+  const mainBot = { ...orion, workspace: data?.workspace, tasks: [] };
+  const bots = data && (Array.isArray(data.bots) ? data.bots : []).map(bot => ({ ...bot, tasks: [] }));
+  const profiles = [mainBot, ...(bots ?? [])];
+  const members = botRosterHandles(bots);
+  const byId = new Map(profiles.map((bot, i) => {
+    const { handle } = members[i];
+    bot.handle = handle;
+    if (handle.includes('~')) bot.qualifiedName = `${bot.name} (@${handle})`;
+    return [bot.id, bot];
+  }));
+  const entries = botListEntries(bots, jobs);
+  for (const entry of entries) {
+    const { item, type } = entry;
+    entry.owner = type === 'bot' ? item : byId.get(item.botId ?? MAIN_BOT);
+    if (type === 'task') entry.owner?.tasks.push(item);
+  }
+  mainBot.recentRuns = mainBot.tasks.flatMap(task => (task.recentRuns ?? []).map(run => ({ ...run, taskName: task.name, taskId: task.id })))
+    .sort((a, b) => (b.started ?? '').localeCompare(a.started ?? '')).slice(0, 8);
+  mainBot.unreadReports = mainBot.tasks.reduce((sum, task) => sum + (task.newResults || 0), 0);
+  return { bots, mainBot, entries, profiles };
+}
+
+export const taskCount = bot => (bot.tasks?.length ?? 0) + Number(Boolean(bot.schedule));
+
+export function taskCountText(bot, empty = 'No scheduled tasks') {
+  const count = taskCount(bot);
+  return count === 0 ? empty : count === 1 ? '1 task' : `${count} tasks`;
+}
+
+// --- All tasks and Upcoming ---------------------------------------------------
 // A bot and a scheduled task stay two things in schedule.json, each with its
 // own tools and its own view from main (api.bots.view, api.schedule). The
-// Bots page and the sidebar list them together: a scheduled task is a bot
-// that does not learn from its runs.
+// directory lists both. Only bots appear in the sidebar.
 
 // The entries of the one list: { type: 'bot' | 'task', id, item }, the bots
 // first, then the tasks, each in its store's order. An id listed twice (a
@@ -59,16 +94,31 @@ export function entryKindLabel(entry) {
   return isHealthJob(entry?.item) ? 'Health check' : 'Scheduled task';
 }
 
-// The start of an entry's row line: what it is and whether it learns.
+export function entryLearningText(entry) {
+  if (entry?.type === 'bot' || entry?.item?.botId) return 'learns from each run';
+  return isHealthJob(entry?.item) ? '' : 'learns from each run: off';
+}
+
+// The full description for tooltips and search, including the learning mode.
 export function entryKindText(entry) {
-  if (entry?.type === 'bot') return 'Bot · learns from each run';
-  return isHealthJob(entry?.item) ? 'Health check' : 'Scheduled task · learns from each run: off';
+  return [entryKindLabel(entry), entryLearningText(entry)].filter(Boolean).join(' · ');
+}
+
+// A leading @ chooses owners. Instructions can mention someone else, so
+// only the remaining words search the text of a task or profile.
+function searchByOwner(rows, query, fields) {
+  const text = typeof query === 'string' ? query.trimStart().normalize('NFKC') : '';
+  const token = /^@(\S*)\s*/u.exec(text);
+  if (!token) return filterByWords(rows, text, fields);
+  const prefix = token[1].toLowerCase();
+  const owned = (rows ?? []).filter(row => row.owner?.handle?.toLowerCase().startsWith(prefix));
+  return filterByWords(owned, text.slice(token[0].length), fields);
 }
 
 // The entries the Bots page's search keeps: by name, what each does, when
 // it runs and what it is.
 export function filterEntries(entries, query, describe = spec => spec) {
-  return filterByWords(entries, query, ({ type, item }) => [item?.name,
+  return searchByOwner(entries, query, ({ type, item, owner }) => [item?.name, owner?.name,
     type === 'bot' ? item?.mission : isHealthJob(item) ? healthOptionsText(item) : item?.prompt,
     type === 'bot' ? botScheduleText(item, describe) : item?.schedule ? describe(item.schedule) : '',
     entryKindText({ type, item })]);
@@ -90,48 +140,32 @@ export function upcomingDayLabel(time, now = Date.now()) {
 }
 
 // The Upcoming view: every bot and task that is on and has a next run,
-// soonest first, by day: [{ day, entries: [{ id, type, name, at, time, kind }] }].
+// soonest first, by day: [{ date, day, entries: [{ id, type, name, at, time, kind }] }].
 // A run that is due already (queued, or missed and about to run) is Today's.
 export function upcomingDays(entries, now = Date.now()) {
   const due = (Array.isArray(entries) ? entries : [])
     .map(entry => ({ entry, at: Date.parse(entry?.item?.nextRunAt ?? '') }))
     .filter(({ entry, at }) => entry?.item?.enabled && Number.isFinite(at))
     .sort((a, b) => a.at - b.at);
-  const days = [];
+  const days = [], today = startOfDay(now);
   for (const { entry, at } of due) {
-    const day = upcomingDayLabel(at, now);
-    if (days.at(-1)?.day !== day) days.push({ day, entries: [] });
+    // The local date stays the same when "Tomorrow" becomes "Today".
+    const date = Math.max(today, startOfDay(at));
+    if (days.at(-1)?.date !== date) days.push({ date, day: upcomingDayLabel(date, now), entries: [] });
     days.at(-1).entries.push({ id: entry.id, type: entry.type, name: entry.item.name, at: entry.item.nextRunAt,
-      time: formatDate(new Date(at), { hour: 'numeric', minute: '2-digit' }), kind: entryKindLabel(entry) });
+      time: formatTime(at), owner: entry.owner, kind: entry.owner?.qualifiedName ?? entry.owner?.name ?? entryKindLabel(entry) });
   }
   return days;
 }
 
-// The scheduler line and the background offer (schedule-view.js) as the
-// Bots page shows them, under bots and tasks alike: "Scheduled tasks run
-// while Wingman is open" names both. The Settings group's name ("Settings,
-// General, Scheduled tasks") stays as it is.
-export function botsPageNotice(text) {
-  return String(text ?? '').replace(/Scheduled tasks(?!\))/g, 'Bots and scheduled tasks')
-    .replace(/\b(runs?|Run) scheduled tasks(?! and bots)/g, '$1 bots and scheduled tasks');
-}
+const SIDEBAR_TONE = { Running: 'working', Paused: 'paused', Queued: 'idle' };
 
-// A scheduled task's row in the sidebar's Bots band: { tone, sub }, toned
-// like a bot's (botSidebarView). New results stand where a bot's waiting
-// report would.
-export function taskSidebarView(job, when = iso => iso) {
-  const status = botStatus(job);
-  const fresh = newResultsText(job);
-  if (fresh && (!status || status.label === 'Paused')) return { tone: 'unread', sub: fresh };
+function runStatusLine(item, status, when, empty) {
   if (status) return { tone: SIDEBAR_TONE[status.label] ?? (status.className.includes('rose') ? 'error' : 'warn'), sub: status.label };
-  if (job?.enabled && job.nextRunAt) return { tone: 'idle', sub: `Next ${when(job.nextRunAt)}` };
-  if (job?.lastRunAt) return { tone: 'idle', sub: `Last ran ${when(job.lastRunAt)}` };
-  return { tone: 'idle', sub: 'Not run yet' };
+  if (item?.enabled && item.nextRunAt) return { tone: 'idle', sub: `Next ${when(item.nextRunAt)}` };
+  if (item?.lastRunAt) return { tone: 'idle', sub: `Last ran ${when(item.lastRunAt)}` };
+  return { tone: 'idle', sub: empty };
 }
-
-// --- A bot's chat ------------------------------------------------------------
-// Each bot has one chat (ChatSummary.botId). It opens from the bot's row, so
-// it is left out of the chat sections.
 
 const isBot = (bots, id) => Array.isArray(bots) && bots.some(bot => bot.id === id);
 
@@ -154,37 +188,90 @@ export function botChatOf(list, botId) {
   return (Array.isArray(list) ? list : []).find(summary => summary.botId === botId) ?? null;
 }
 
-// The chats the sidebar's chat sections show. A chat whose bot was deleted
-// stays, as an ordinary chat. bots: null while they are still loading.
+// A bound conversation can arrive before the profile. Never label it
+// Orion unless a successful read confirmed the specialist is gone.
+export function botForSummary(summary, bots, error) {
+  if (!summary?.botId) return null;
+  return bots?.find(bot => bot.id === summary.botId) ?? (bots && !error ? null
+    : { id: summary.botId, name: 'Bot', profileStatus: error ? 'Profile unavailable' : 'Loading profile…' });
+}
+
+// A deleted specialist's messages become general work. Keep them separate
+// while the directory is still loading.
 export function chatsWithoutBots(list, bots) {
   return (Array.isArray(list) ? list : []).filter(summary => !summary.botId || (bots !== null && bots !== undefined && !isBot(bots, summary.botId)));
 }
 
-// What the bot's chat adds to its sidebar row, or null when it adds nothing.
-function botChatView(chat) {
-  if (!chat) return null;
-  if (chat.status === 'awaiting_approval') return { tone: 'attention', sub: chat.promptKind && chat.promptKind !== 'confirm' ? 'Needs your answer' : 'Needs approval' };
-  if (chat.status === 'working') return { tone: 'working', sub: 'Working in chat' };
-  if (chat.status === 'error') return { tone: 'error', sub: 'Needs attention' };
-  if (chat.status === 'done') return { tone: 'unread', sub: 'New in chat' };
-  return null;
+// Orion is the existing general assistant. Only specialists need a job
+// record. Return to the same conversation even when another one finishes.
+export const orion = ORION_BOT;
+
+export function mainConversation(list, bots, selected, previous) {
+  const regular = chatsWithoutBots(list, bots);
+  const shown = regular.find(chat => chat.id === selected);
+  // A completed entry explicitly reopened in History stays selected. Work
+  // that finished automatically while we were away can move out of view.
+  const last = regular.find(chat => chat.id === previous?.id && (!chat.settled || previous.settled));
+  return shown ?? last ?? regular.filter(chat => !chat.settled)
+    .reduce((recent, chat) => !recent || chat.lastActivity > recent.lastActivity ? chat : recent, null);
 }
 
-// How many bots have a chat that waits on the user: an approval or question,
-// a problem, or a result not looked at yet. These chats show only on their
-// bot's row, so the Bots heading carries the count while the rows are folded away.
-export function botChatsWaiting(bots, list) {
-  return (Array.isArray(bots) ? bots : []).filter(bot => ['attention', 'error', 'unread'].includes(botChatView(botChatOf(list, bot.id))?.tone)).length;
+// There is one stop per bot, even when History has many saved sessions.
+export function botForShortcut(bots, selected = MAIN_BOT, action, index) {
+  const ids = [MAIN_BOT, ...(bots ?? []).map(bot => bot.id)];
+  if (action === 'chat-number') return ids[index] ?? null;
+  const step = action === 'previous-chat' ? -1 : 1;
+  return ids[(Math.max(0, ids.indexOf(selected)) + step + ids.length) % ids.length];
 }
 
-// Starters for an empty chat with a bot: { label, text }. They fill the
-// composer; nothing is sent until the user sends it.
+// Enter opens the first match. Prefer the bot a person named over
+// another bot whose instructions happen to mention that name.
+export function findBots(main, bots, query) {
+  const profiles = [main, ...(bots ?? [])];
+  const text = query.trim().normalize('NFKC').toLowerCase();
+  if (!text) return profiles;
+  const handles = botRosterHandles(bots);
+  const matches = profiles.map((bot, i) => {
+    const name = bot.name.normalize('NFKC').toLowerCase();
+    const handle = '@' + handles[i].handle.toLowerCase();
+    const rank = name === text || handle === text ? 0 : name.startsWith(text) || handle.startsWith(text) ? 1 : name.includes(text) ? 2 : 3;
+    return { bot, name, handle, rank, owner: handles[i] };
+  });
+  return searchByOwner(matches, text, row => [row.name, row.handle, row.bot.mission])
+    .sort((a, b) => a.rank - b.rank).map(row => row.bot);
+}
+
+// Browser handoffs and live approval prompts take priority over run times.
+// Inactive rows can mention a draft without persisting it in preferences.
+export function botPresence(bot, chat, when, draft) {
+  const main = bot.id === MAIN_BOT;
+  const { tone, sub } = botSidebarView(bot, when, chat);
+  const state = chat?.browserPaused && tone === 'working' ? 'waiting' : botExpression(tone, chat?.phase);
+  const fallback = main ? (chat?.sessionId || chat?.customTitle ? chatTitle(chat) : 'How can I help?') : bot.mission;
+  if (tone === 'idle' && (draft?.text?.trim() || draft?.attachments?.length)) {
+    return { tone, state, sub: draft.text?.trim().slice(0, 100) || 'Attachment', draft: true };
+  }
+  return { tone, state, sub: (!sub || sub === 'On demand') && fallback ? fallback : sub };
+}
+
+// Name the status as well as the current step. The icon-only sidebar
+// exposes the same information, including drafts and pins.
+export function botRowLabel(bot, chat, presence, age) {
+  const { draft, sub, tone } = presence;
+  return [bot.qualifiedName ?? bot.name, bot.id === MAIN_BOT && 'Main bot', age, draft && 'Draft', sub,
+    tone === 'working' && sub !== 'Working' && sub !== 'Running' && 'Working', chat?.kept && 'Pinned'].filter(Boolean).join(', ');
+}
+
+// Follow the saved instructions so renaming a bot keeps its suggestions,
+// and a different job never inherits prompts just because of its name.
 export function botChatStarters(bot) {
-  const starters = [];
-  if (bot?.runs > 0) starters.push({ label: 'What did you find last run?', text: 'What did you find on your last run?' });
-  starters.push({ label: 'Do your task now', text: typeof bot?.teachPrompt === 'string' ? bot.teachPrompt : 'Carry out your mission now with me watching.' });
-  starters.push({ label: 'Change how you work', text: 'From now on, ' });
-  if (bot?.notebook) starters.push({ label: 'What have you learned?', text: 'What have you learned about this task so far?' });
+  const template = BOT_STARTERS.find(item => item.instructions === bot?.mission);
+  const starters = template?.starter ? [template.starter] : [];
+  if (bot?.runs > 0) starters.push({ icon: 'history', label: 'Last report', text: 'What did you find on your last run?' });
+  if (bot?.mission === DEFAULT_MISSION) starters.push({ icon: 'layers', label: 'Plan a task', text: 'Help me plan ' });
+  else starters.push({ icon: 'play', label: 'Work with me', text: bot?.teachPrompt || 'Walk me through your work and ask me about any decisions.' });
+  starters.push({ icon: 'memory', label: 'Set a preference', text: 'From now on, ' });
+  if (bot?.notebook) starters.push({ icon: 'library', label: 'What you learned', text: 'What have you learned from working with me?' });
   return starters;
 }
 
@@ -192,8 +279,6 @@ export function botChatStarters(bot) {
 export function latestReport(bot) {
   return (Array.isArray(bot?.recentRuns) ? bot.recentRuns : []).find(run => run && typeof run.report === 'string' && run.report.trim()) ?? null;
 }
-
-const SIDEBAR_TONE = { Running: 'working', Paused: 'paused', Queued: 'idle' };
 
 // How many run reports wait for the bot's chat (BotView.unreadReports): the
 // chat is given them when it opens.
@@ -207,25 +292,24 @@ export function waitingReportsText(bot) {
   return count === 0 ? '' : count === 1 ? 'New report' : `${count} new reports`;
 }
 
-// A bot's row in the sidebar: { tone, sub }. The tone is attention, working,
-// paused, error, warn, unread or idle; `when` formats an ISO time ("in 2
-// hours"). chat: the bot's open chat (ChatSummary), when it has one; a chat
-// that waits on the user or works comes before the bot's own run status. A
-// report waiting for the chat comes before everything but a run in progress
-// and a run that went wrong (whose label says more).
+// A direct request takes priority over the schedule. A running job takes
+// priority over an earlier reply. Paused bots can still have new reports.
 export function botSidebarView(bot, when = iso => iso, chat = null) {
-  const fromChat = botChatView(chat);
-  if (fromChat && fromChat.tone !== 'unread' && fromChat.tone !== 'error') return fromChat;
-  const status = botStatus(bot);
-  if (fromChat && status?.label !== 'Running') return fromChat;
+  const { tone, detail, label } = chatStatusView(chat);
+  const main = bot?.id === MAIN_BOT;
+  const status = main || bot?.profileStatus ? null : botStatus(bot);
+  const running = bot?.tasks?.find(task => task.lastStatus === 'running');
+  if (running && tone !== 'working' && tone !== 'attention') return { tone: 'working', sub: running.name };
+  if (bot?.folderUnavailable && tone === 'idle' && status?.label !== 'Running') return { tone: 'error', sub: 'Check working folder' };
+  if (tone === 'done' && status?.label !== 'Running') return { tone: 'unread', sub: main ? label : 'New reply' };
+  if (main || tone === 'working' || tone === 'attention' || (tone === 'error' && status?.label !== 'Running')) return { tone, sub: detail || label };
   if (waitingReports(bot) && (!status || status.label === 'Paused' || status.label === 'Queued')) return { tone: 'unread', sub: waitingReportsText(bot) };
-  if (status) {
-    const tone = SIDEBAR_TONE[status.label] ?? (status.className.includes('rose') ? 'error' : 'warn');
-    return { tone, sub: status.label };
+  if (bot?.tasks?.length && (!status || status.label === 'Paused')) {
+    const next = [bot, ...bot.tasks].filter(task => task.enabled && task.nextRunAt)
+      .sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt))[0];
+    if (next) return runStatusLine(next, null, when, '');
   }
-  if (bot?.enabled && bot.nextRunAt) return { tone: 'idle', sub: `Next ${when(bot.nextRunAt)}` };
-  if (bot?.lastRunAt) return { tone: 'idle', sub: `Last ran ${when(bot.lastRunAt)}` };
-  return { tone: 'idle', sub: bot?.schedule ? 'Not run yet' : 'On demand' };
+  return runStatusLine(bot, status, when, bot?.schedule ? 'Not run yet' : 'On demand');
 }
 
 // --- Notebook history ---------------------------------------------------------
@@ -234,8 +318,8 @@ export function botSidebarView(bot, when = iso => iso, chat = null) {
 export function notebookAuthorText(entry, when = iso => iso) {
   switch (entry?.by) {
     case 'run': return entry.run ? `Unattended run of ${when(entry.run)}` : 'Unattended run';
-    case 'chat': return 'The bot, in its chat';
-    case 'review': return 'Review of the chat';
+    case 'chat': return 'The bot, from your messages';
+    case 'review': return 'Message review';
     case 'user': return 'You, on this page';
     case 'undo': return 'Undo last change';
     case 'restore': return Number.isSafeInteger(entry.from) ? `Restored version ${entry.from}` : 'Restored an earlier version';

@@ -1,11 +1,10 @@
-// Wingman's browser opens no window for a page, and keeps what it writes and
+// Orion's browser opens no window for a page, and keeps what it writes and
 // holds to itself: what a page asked for and did not get, screenshots, the
 // profile. The tabs themselves are checked in Electron (test/desktop-smoke.js).
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { claimProfile, refreshProfileClaim, releaseProfile, profileOwnerPath, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../src/browser/profile-owner.js";
-import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createScreenshotStore } from "../src/browser/screenshots.js";
 import { pageRequestNotes, PAGE_REQUEST_KINDS } from "../src/browser/page-requests.js";
@@ -13,6 +12,7 @@ import { pageDialogScript, frameWindowScript, parseDialogRequest, DIALOG_PATH, P
 import { createPageDriver, MAX_HELD_DIALOGS } from "../src/desktop/browser-driver.js";
 import { browserViewOf } from "../src/desktop/renderer/browser-panel-view.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../src/browser/devices.js";
+import { temporaryFolder, removeTree } from "./helpers/fixture-home.js";
 
 const TOKEN = "ab12cd34ef56ab12cd34ef56";
 const PICKERS = ["showOpenFilePicker", "showSaveFilePicker", "showDirectoryPicker"];
@@ -64,14 +64,13 @@ function standInTab() {
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-native-windows-"));
-after(() => rmSync(fixture, { recursive: true, force: true }));
+const fixture = temporaryFolder("orion-native-windows-");
 const emptyFolder = (name) => { const path = join(fixture, name); mkdirSync(path); return path; };
 
 test("what a page asked for and did not get is told once each, in words", () => {
   assert.deepEqual(pageRequestNotes([]), []);
   const [limit] = pageRequestNotes(new Set(["tab_limit"]), { maxTabs: 8 });
-  assert.match(limit, /Wingman already has 8 tabs open in this chat, the most allowed, so none was opened/);
+  assert.match(limit, /Orion already has 8 tabs open here, the most allowed, so none was opened/);
   assert.match(pageRequestNotes(["loaded_limit"], { maxLoaded: 24 })[0], /already has 24 pages loaded, the most at once/);
   assert.match(limit, /close_tab/);
   const [address] = pageRequestNotes(["not_web", "not_web"]);
@@ -307,7 +306,7 @@ test("screenshots go to a folder of this process's own and leave with it", () =>
   const first = store.save(Buffer.from("one"), "png");
   const folder = dirname(first);
   assert.equal(dirname(folder), directory);
-  assert.match(basename(folder), new RegExp(`^wingman-browser-pages-${process.pid}-[A-Za-z0-9]{6}$`), "a new folder under a name nobody could prepare");
+  assert.match(basename(folder), new RegExp(`^orion-browser-pages-${process.pid}-[A-Za-z0-9]{6}$`), "a new folder under a name nobody could prepare");
   assert.equal(readFileSync(first, "utf8"), "one");
   if (process.platform !== "win32") {
     assert.equal(statSync(folder).mode & 0o777, 0o700);
@@ -320,7 +319,7 @@ test("screenshots go to a folder of this process's own and leave with it", () =>
   assert.ok(paths.every((path) => dirname(path) === folder));
   // What a process that is gone left there is removed on request; this process's own stays.
   // Under either name: releases before 27.1 wrote edith-browser-pages-.
-  for (const name of ["edith-browser-pages-999999999-AbC123", "wingman-browser-pages-999999998-AbC123"]) mkdirSync(join(directory, name));
+  for (const name of ["edith-browser-pages-999999999-AbC123", "orion-browser-pages-999999998-AbC123"]) mkdirSync(join(directory, name));
   store.prune();
   assert.deepEqual(readdirSync(directory), [basename(folder)]);
   // Closing the browser removes them all; a later screenshot starts a new folder.
@@ -330,7 +329,7 @@ test("screenshots go to a folder of this process's own and leave with it", () =>
   const again = store.save(Buffer.from("six"), "png");
   assert.notEqual(dirname(again), folder);
   // A folder cleared away under the store (a temp cleaner) is replaced.
-  rmSync(dirname(again), { recursive: true });
+  removeTree(dirname(again));
   const replaced = store.save(Buffer.from("seven"), "png");
   assert.equal(readFileSync(replaced, "utf8"), "seven");
   store.dispose();
@@ -341,7 +340,7 @@ test("screenshots a process left behind are removed by the next one", () => {
   const directory = emptyFolder("stale");
   const LIVE = 4242, GONE = 4343, SELF = 4444;
   const alive = (pid) => pid === LIVE;
-  const folderOf = (pid, suffix = "AbC123", prefix = "wingman") => { const path = join(directory, `${prefix}-browser-pages-${pid}-${suffix}`); mkdirSync(path); writeFileSync(join(path, "page-1.png"), "x"); return path; };
+  const folderOf = (pid, suffix = "AbC123", prefix = "orion") => { const path = join(directory, `${prefix}-browser-pages-${pid}-${suffix}`); mkdirSync(path); writeFileSync(join(path, "page-1.png"), "x"); return path; };
   const live = folderOf(LIVE), gone = folderOf(GONE), earlierSelf = folderOf(SELF);
   // What a release before 27.1 left, under its name: removed alike, unless its process runs.
   const goneEarlier = folderOf(GONE, "XyZ789", "edith"), liveEarlier = folderOf(LIVE, "XyZ789", "edith");
@@ -385,7 +384,7 @@ test("a link where a screenshot folder should be is never followed", { skip: pro
   assert.equal(readdirSync(directory).length, 2);
 });
 
-test("one Wingman process at a time holds the browser's profile", () => {
+test("one Orion process at a time holds the browser's profile", () => {
   const profile = join(emptyFolder("profiles"), "browser");
   const record = profileOwnerPath(profile);
   const NOW = 1_800_000_000_000;
@@ -425,6 +424,6 @@ test("one Wingman process at a time holds the browser's profile", () => {
   assert.equal(claimProfile(profile, { ...background, alive: everyoneAlive, now: NOW }), true);
 
   // Each side is told what holds the browser, in its own words.
-  assert.match(PROFILE_HELD_BY_BACKGROUND, /keep the browser until they finish; it is available here after that/);
+  assert.match(PROFILE_HELD_BY_BACKGROUND, /using this browser profile in the background.*when that work finishes/);
   assert.match(PROFILE_HELD_BY_WINDOW, /continues without the browser/);
 });

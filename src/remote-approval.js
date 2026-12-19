@@ -22,7 +22,8 @@ export function connectionLabel(host) {
   return `WinRM${host.use_ssl ? " HTTPS" : ""} ${port} · ${identity}`;
 }
 
-// The line is a restriction in the user's editable draft, never permission.
+// Older drafts and saved sessions can still name a host this way.
+// The line is a restriction, never permission.
 // Compare it as a whole, without interpreting any of its text as an address.
 const prefix = "Remote Desktop target: ";
 export function desktopTarget(host) {
@@ -60,7 +61,7 @@ export function matchesScope(scope, targets) {
   return !scope || (targets.length === 1 && targets[0].os === "windows" && desktopTarget(targets[0]) === scope.target);
 }
 
-export const wrongTarget = () => refused("This task is limited to its Remote Desktop target. Nothing ran. Ask the user to review the inventory and draft a new task from the intended computer.");
+export const wrongTarget = () => refused("This task is limited to its original computer. Nothing ran. Check the host inventory and start a new task for a different computer.");
 
 // The dispatcher passes the same args object to assessment and execution.
 // Re-check after async parsing, then pass only this snapshot to the runner.
@@ -80,7 +81,7 @@ export async function checkRemoteCall(args, names, assess, options, { executing 
     }
     approvals.set(args, key);
     if (!scope) return assessment;
-    const reasons = [...(assessment?.policy?.reasons ?? []), "Remote Desktop task uses a separate command connection"];
+    const reasons = [...(assessment?.policy?.reasons ?? []), "This saved task requires approval for each separate command on its original computer"];
     return { ...assessment, policy: { reasons }, targets: { ...assessment?.targets, reasons } };
   } catch (error) {
     if (options.signal?.aborted) throw error;

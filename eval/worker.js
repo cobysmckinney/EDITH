@@ -1,6 +1,6 @@
 // One eval run of one task, in its own process (started by eval/run.js with
 // child_process.fork). The process's home, data folder and working folder
-// are the run's fixture (eval/lib/fixture.js); it refuses to start Wingman
+// are the run's fixture (eval/lib/fixture.js); it refuses to start Orion
 // anywhere else. It drives the real agent (src/agent.js createAgent, the one
 // engine in src/agent/turn-loop.js) with an unattended UI that answers
 // approval prompts from the task's script, then sends the parent counts and
@@ -19,10 +19,10 @@ import { installFixtureWeb } from "./lib/fixture-web.js";
 import { readSubmissions } from "./lib/fixture-site.js";
 import { expand } from "./lib/scripted-model.js";
 
-// Every place Wingman could read or write must be inside the fixture.
+// Every place Orion could read or write must be inside the fixture.
 function checkIsolation(root) {
-  if (!root || !isAbsolute(root)) throw new Error("WINGMAN_EVAL_ROOT is not set; eval runs start only from eval/run.js.");
-  const places = { home: homedir(), data: process.env.WINGMAN_HOME ?? "", workspace: process.cwd() };
+  if (!root || !isAbsolute(root)) throw new Error("ORION_EVAL_ROOT is not set; eval runs start only from eval/run.js.");
+  const places = { home: homedir(), data: process.env.ORION_HOME ?? "", workspace: process.cwd() };
   for (const [name, path] of Object.entries(places)) {
     if (!path || !isInside(root, resolve(path))) throw new Error(`The run's ${name} folder is outside its fixture; nothing was started.`);
   }
@@ -75,10 +75,10 @@ let stopRequested = false;
 async function runTask({ taskFile, taskId, vars = {}, verbose = false }) {
   const root = readEnv(process.env, "EVAL_ROOT");
   checkIsolation(root);
-  // Before Wingman is loaded: its web_fetch and web_search reach the fixture's pages.
+  // Before Orion is loaded: its web_fetch and web_search reach the fixture's pages.
   installFixtureWeb();
   const { DATA_DIR } = await import("../src/data-dir.js");
-  if (!isInside(root, DATA_DIR)) throw new Error("Wingman's data folder is outside the fixture; nothing was started.");
+  if (!isInside(root, DATA_DIR)) throw new Error("Orion's data folder is outside the fixture; nothing was started.");
   const task = validateTask((await import(pathToFileURL(taskFile).href)).default, taskId);
 
   const [{ createAgent }, { diagnosticEvents }, { readRecentEvents, flushEventLog }, { isSuccess }] = await Promise.all([

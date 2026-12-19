@@ -23,8 +23,9 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { argument, isMain } from "./cli.js";
 import { assetReference, assetUrl, RELEASE_ASSET_URL, RELEASE_REPOSITORY, validAssetName, validTag } from "../src/update/release-envelope.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -112,7 +113,7 @@ export function draftRelease({ release, deps = null, target, title, bodyFile, re
     }
     if (!existing) {
       const kind = isDeps || unsigned.channel === "beta" ? ["--prerelease"] : [];
-      const notes = isDeps ? ["--notes", `Dependencies for Wingman releases whose lockfile has the fingerprint ${unsigned.manifest.modules.fingerprint}. Not a Wingman release.`]
+      const notes = isDeps ? ["--notes", `Dependency files only for Orion releases with lockfile fingerprint ${unsigned.manifest.modules.fingerprint}.`]
         : ["--notes-file", bodyFile];
       gh(["release", "create", tag, "--repo", repo, "--draft", "--target", target, "--title", isDeps ? `Dependencies ${tag}` : title, ...notes, ...kind]);
     }
@@ -195,11 +196,6 @@ function defaultNotesBody({ channel, version, since }) {
   return result.stdout;
 }
 
-function argument(argv, name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] ?? "" : null;
-}
-
 async function main(argv = process.argv.slice(2)) {
   const [command] = argv;
   const repo = argument(argv, "--repo") || RELEASE_REPOSITORY;
@@ -218,6 +214,6 @@ async function main(argv = process.argv.slice(2)) {
   else throw new Error(`Unknown command ${command}.`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main().catch((error) => { console.error(`release-github: ${error.message}`); process.exitCode = 1; });
 }

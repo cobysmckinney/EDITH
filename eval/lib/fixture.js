@@ -1,5 +1,5 @@
 // The fixture each eval run works in: a new temporary folder with its own
-// home (and Wingman data folder in it) and a workspace copied from
+// home (and Orion data folder in it) and a workspace copied from
 // eval/fixtures/<task>/, its data folder starting with the task's personal
 // skills (eval/skills/<name>.md). Like test/helpers/fixture-home.js, but for a child
 // process: the run's process gets this home in its environment, so the
@@ -23,7 +23,7 @@ const FIXTURE_SETTINGS = new Set(["RECOVERY_ENABLED", "LEARNING", "CONTEXT_TOKEN
 // own (null leaves a setting out). skills: personal skill names. Returns { root, home, dataDir, workspace, remove() }.
 export function createFixture(taskId, fixturesDir, options = {}) {
   const temporary = realpathSync.native(tmpdir());
-  const root = realpathSync.native(mkdtempSync(join(temporary, `wingman-eval-${taskId}-`)));
+  const root = realpathSync.native(mkdtempSync(join(temporary, `orion-eval-${taskId}-`)));
   if (!isInside(temporary, root)) throw new Error("The eval fixture must be in the temporary folder.");
   const remove = () => removeTreeSync(root, CLEANUP_RETRIES);
   try {
@@ -36,7 +36,7 @@ export function createFixture(taskId, fixturesDir, options = {}) {
 
 function populate(root, taskId, fixturesDir, { settings = {}, skills = [], skillsDir = SKILLS_DIR }) {
   const home = join(root, "home");
-  // The folder Wingman would use in this home, as src/data-dir.js decides it.
+  // The folder Orion would use in this home, as src/data-dir.js decides it.
   const dataDir = resolveDataDir({ home, env: {} });
   const workspace = join(root, "workspace");
   mkdirSync(dataDir, { recursive: true });

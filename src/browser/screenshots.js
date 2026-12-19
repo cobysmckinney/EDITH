@@ -1,4 +1,4 @@
-// Screenshots of pages in Wingman's browser, kept by the shared image store
+// Screenshots of pages in Orion's browser, kept by the shared image store
 // (src/image-store.js): a private folder of this process's own, removed when
 // the browser closes or the process ends. What a process that was killed
 // left behind is removed by the next one, as are the pictures earlier
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { processAlive } from "../process-owner.js";
 import { createImageStore, leftOver, ownedByThisUser } from "../image-store.js";
 
-// Folders are named wingman-browser-pages-<owner's pid>-<six characters>
+// Folders are named orion-browser-pages-<owner's pid>-<six characters>
 // (edith-browser-pages-... before 27.1, still removed when left over).
 const KIND = "browser-pages";
 // Earlier versions wrote page-<pid>-<n> into one folder with a fixed name.

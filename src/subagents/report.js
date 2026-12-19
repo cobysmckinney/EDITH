@@ -1,10 +1,11 @@
 // A subagent's report: how it finishes (submit_report), which sources it may
-// cite, and the host-checked result Wingman receives. The model proposes; the
+// cite, and the host-checked result Orion receives. The model proposes; the
 // host decides what stands. A finding may cite only sources this subagent
 // actually read, and the record of what it changed comes from the task
 // evidence, never from the model's own account.
 import { resolveAbsPath } from "../paths.js";
 import { wasRetried } from "../task-evidence.js";
+import { toolDefinition, param } from "../features/tool-definition.js";
 
 export const SUBMIT_REPORT_NAME = "submit_report";
 export const REPORT_STATUSES = ["complete", "partial", "blocked"];
@@ -13,42 +14,29 @@ const MAX_FINDINGS = 30;
 const MAX_GAPS = 20;
 const MAX_REFS = 8;
 
-export const SUBMIT_REPORT_DEFINITION = {
-  type: "function",
-  effect: "read-only",
-  function: {
-    name: SUBMIT_REPORT_NAME,
-    description:
-      "Finish the delegated task and hand your report to Wingman. Call it exactly once, alone in its reply; nothing runs " +
-      "after it. Report only what successful tool results showed.",
-    parameters: {
-      type: "object",
-      properties: {
-        status: { type: "string", enum: REPORT_STATUSES,
-          description: "complete: the task is done (and checked). partial: some of it is done or known. blocked: it needs the user's decision or access." },
-        summary: { type: "string", description: "The answer or outcome for Wingman, short and specific." },
-        findings: {
-          type: "array", maxItems: MAX_FINDINGS,
-          description: "Facts or results, one per key. refs: the exact file paths or URLs you read that show it.",
-          items: {
-            type: "object",
-            properties: {
-              key: { type: "string", description: "What the finding answers, e.g. 'launch date'." },
-              value: { type: "string" },
-              refs: { type: "array", maxItems: MAX_REFS, items: { type: "string" } },
-            },
-            required: ["key", "value"],
-            additionalProperties: false,
-          },
+export const SUBMIT_REPORT_DEFINITION = toolDefinition(SUBMIT_REPORT_NAME,
+  "Finish the delegated task and hand your report to Orion. Call it exactly once, alone in its reply; nothing runs " +
+    "after it. Report only what successful tool results showed.",
+  {
+    status: param.string("complete: the task is done (and checked). partial: some of it is done or known. blocked: it needs the user's decision or access.", { enum: REPORT_STATUSES }),
+    summary: param.string("The answer or outcome for Orion, short and specific."),
+    findings: {
+      type: "array", maxItems: MAX_FINDINGS,
+      description: "Facts or results, one per key. refs: the exact file paths or URLs you read that show it.",
+      items: {
+        type: "object",
+        properties: {
+          key: param.string("What the finding answers, e.g. 'launch date'."),
+          value: { type: "string" },
+          refs: { type: "array", maxItems: MAX_REFS, items: { type: "string" } },
         },
-        gaps: { type: "array", maxItems: MAX_GAPS, items: { type: "string" },
-          description: "What is unfinished, uncertain, conflicting, or needs the user." },
+        required: ["key", "value"],
+        additionalProperties: false,
       },
-      required: ["status", "summary"],
-      additionalProperties: false,
     },
-  },
-};
+    gaps: { type: "array", maxItems: MAX_GAPS, items: { type: "string" },
+      description: "What is unfinished, uncertain, conflicting, or needs the user." },
+  }, ["status", "summary"], { effect: "read-only" });
 
 function pathForms(ref) {
   try { return [ref, resolveAbsPath(ref)]; } catch { return [ref]; }
@@ -129,7 +117,7 @@ export function changesFrom(evidence, actionIds) {
   }));
 }
 
-// The report Wingman receives.
+// The report Orion receives.
 //   outcome: { submission } (submit_report args), { prose } (a final reply
 //   without submit_report), or { stopped | failed: reason }.
 //   run: { profile, observed, changes, blockedRetries, stats }; blockedRetries:

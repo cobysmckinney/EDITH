@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { resolveAbsPath, describeProtection, describeDestructivePath } from "./paths.js";
 import { isProbablyBinaryFile, decodeText } from "./binary.js";
+import { boundedDiff, diffHunks } from "./core/line-diff.js";
 
 // The current file is compared only up to this size.
 const MAX_COMPARED_BYTES = 2 * 1024 * 1024;
@@ -40,71 +41,23 @@ function splitLines(text) {
   return lines;
 }
 
-// The longest common subsequence of a and b, as [kind, line] steps:
-// " " kept, "-" removed, "+" added.
-function matchLines(a, b) {
-  const width = b.length + 1;
-  const table = new Uint32Array((a.length + 1) * width);
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      table[i * width + j] = a[i] === b[j] ? table[(i + 1) * width + j + 1] + 1
-        : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
-    }
-  }
-  const steps = [];
-  let i = 0;
-  let j = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) { steps.push([" ", a[i]]); i++; j++; }
-    else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) steps.push(["-", a[i++]]);
-    else steps.push(["+", b[j++]]);
-  }
-  while (i < a.length) steps.push(["-", a[i++]]);
-  while (j < b.length) steps.push(["+", b[j++]]);
-  return steps;
-}
-
-// A line diff of before and after (arrays of lines). Common leading and
-// trailing lines are set aside first; what is left is matched exactly when
-// small enough, else shown as removed then added.
 export function lineDiff(before, after) {
-  let start = 0;
-  while (start < before.length && start < after.length && before[start] === after[start]) start++;
-  let endBefore = before.length;
-  let endAfter = after.length;
-  while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) { endBefore--; endAfter--; }
-  const removed = before.slice(start, endBefore);
-  const added = after.slice(start, endAfter);
-  const middle = (removed.length + 1) * (added.length + 1) > MAX_DIFF_CELLS
-    ? [...removed.map((line) => ["-", line]), ...added.map((line) => ["+", line])]
-    : matchLines(removed, added);
-  return [...before.slice(0, start).map((line) => [" ", line]), ...middle, ...before.slice(endBefore).map((line) => [" ", line])];
+  return boundedDiff(before, after, MAX_DIFF_CELLS, { showReplacement: true });
 }
 
-// The changed lines with a little context, each group headed by the line of
-// the current file where it starts, and a summary line first.
+// Show only the bounded review, even for a whole-file replacement.
 export function formatDiff(steps) {
-  const removed = steps.filter(([kind]) => kind === "-").length;
-  const added = steps.filter(([kind]) => kind === "+").length;
-  if (!removed && !added) return "Replaces the whole file with the same text.";
-  const shown = new Array(steps.length).fill(false);
-  steps.forEach(([kind], index) => {
-    if (kind === " ") return;
-    for (let near = Math.max(0, index - CONTEXT_LINES); near <= Math.min(steps.length - 1, index + CONTEXT_LINES); near++) shown[near] = true;
-  });
+  const { added, removed, hunks } = diffHunks(steps, CONTEXT_LINES);
+  if (!hunks.length) return "Replaces the whole file with the same text.";
   const lines = [`Replaces the whole file: ${plural(removed, "line")} removed, ${plural(added, "line")} added, ${plural(steps.length - added - removed, "line")} unchanged.`];
-  let line = 1;
-  let previous = -2;
-  steps.forEach(([kind, text], index) => {
-    if (shown[index]) {
-      if (index !== previous + 1) lines.push(`@@ line ${line} @@`);
-      lines.push(`${kind} ${text}`);
-      previous = index;
-    }
-    if (kind !== "+") line++;
-  });
-  if (lines.length <= MAX_SHOWN_LINES + 1) return lines.join("\n");
-  return `${lines.slice(0, MAX_SHOWN_LINES + 1).join("\n")}\n... (${lines.length - MAX_SHOWN_LINES - 1} more lines of the comparison, truncated for review)`;
+  let total = 0;
+  for (const { start, end, oldLine } of hunks) {
+    total += 1 + end - start;
+    if (lines.length <= MAX_SHOWN_LINES) lines.push(`@@ line ${oldLine} @@`);
+    for (let i = start; i < end && lines.length <= MAX_SHOWN_LINES; i++) lines.push(steps[i].join(" "));
+  }
+  if (total > MAX_SHOWN_LINES) lines.push(`... (${total - MAX_SHOWN_LINES} more lines of the comparison, truncated for review)`);
+  return lines.join("\n");
 }
 
 // edit_file with overwrite: what the new text removes from the file and adds.

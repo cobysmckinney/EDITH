@@ -22,9 +22,7 @@ export function cleanProgressText(text) {
 // keep the last nonempty rewrite of each line.
 function resolveRewrites(line) {
   if (!line.includes('\r')) return line;
-  const parts = line.split('\r');
-  for (let i = parts.length - 1; i >= 0; i--) if (parts[i]) return parts[i];
-  return '';
+  return line.split('\r').findLast(Boolean) ?? '';
 }
 
 // Appends a chunk to a tail and keeps its last `maxLines` lines and last

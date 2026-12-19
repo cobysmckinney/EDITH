@@ -1,4 +1,4 @@
-Taking over a tab pauses the task timer. Wingman can alert you when a
+Taking over a tab pauses the task timer. Orion can alert you when a
 site needs help or a certificate. Restoring tabs preserves History, even
 after clearing it. Download waits ignore older files. Closing a chat or
 ending a run stops unfinished downloads. Stop and Close cancel a page

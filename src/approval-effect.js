@@ -1,6 +1,6 @@
 // What an approval will do, in plain words: the `effect` an approval carries
 // (src/approval-wording.js describes its fields and shows it). Built here by
-// Wingman's code from the tool's arguments and the risk analyser's findings,
+// Orion's code from the tool's arguments and the risk analyser's findings,
 // never from text the model wrote to persuade: content, message bodies,
 // typed text, notes and reasons are never read. The only words taken from
 // the call are the names it acts on (a file, a folder, a page's address),
@@ -11,6 +11,7 @@
 // way; a tool without either has no effect and keeps its usual description.
 import { basename, dirname, parse, posix, resolve, win32 } from "node:path";
 import { homedir } from "node:os";
+import { hostLine } from "./host-requests.js";
 import { readdirSync } from "node:fs";
 import { resolveAbsPath, shellFolder, wildcardToRegExp } from "./paths.js";
 import { workspaceDirectory } from "./workspace.js";
@@ -27,7 +28,7 @@ const UNDO = Object.freeze({
   deleteCreated: (what) => ({ undo: `Can be undone: delete the ${what}`, undoable: "yes" }),
   moveBack: { undo: "Can be undone: move it back", undoable: "yes" },
   editBack: { undo: "Can be undone: change the text back", undoable: "yes" },
-  replaced: { undo: "Not by Wingman: the file's previous content is replaced", undoable: "no" },
+  replaced: { undo: "Not by Orion: the file's previous content is replaced", undoable: "no" },
   command: { undo: "Not known: check the exact command", undoable: "unknown" },
 });
 
@@ -216,13 +217,15 @@ export function buildApprovalEffect(tool, { detail = null, shellTool = (name) =>
   return effectView(effect);
 }
 
+const CALL_LINE = hostLine(/\s*[\w.-]+\s*\(/);
+
 // The model's explanation for a round of calls: the prose of its reply,
-// without the lines that are calls (wingman: NAME({...}) in the text
+// without the lines that are calls (orion: NAME({...}) in the text
 // protocol, or edith: and tool:, which the parser also reads), as one
 // line. It travels as the approval's `reason`, apart from the effect.
 export function modelReason(text) {
   if (typeof text !== "string" || !text.trim()) return "";
-  const prose = text.split(/\r?\n/).filter((line) => !/^\s*(?:wingman|edith|tool):\s*[\w.-]+\s*\(/i.test(line)).join("\n").trim();
+  const prose = text.split(/\r?\n/).filter((line) => !CALL_LINE.test(line.trimStart())).join("\n").trim();
   const paragraphs = prose.split(/\n\s*\n/).map((paragraph) => paragraph.trim()).filter(Boolean);
   return plainLine(paragraphs.at(-1) ?? "", 400);
 }

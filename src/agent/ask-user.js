@@ -22,6 +22,7 @@
 
 import { oneLine } from "../plain-text.js";
 import { WAITING_FOR_ANSWER } from "../approval-wording.js";
+import { toolDefinition } from "../features/tool-definition.js";
 
 export const ASK_USER_NAME = "ask_user";
 export const MAX_QUESTION_CHARS = 2000;
@@ -29,27 +30,18 @@ export const MAX_ASK_OPTIONS = 6;
 const MAX_OPTION_CHARS = 200;
 const MAX_ANSWER_CHARS = 10_000;
 
-export const ASK_USER_DEFINITION = {
-  type: "function",
-  // Not task evidence: an answer is not a look at anything (tool-dispatch.js).
-  evidence: false,
-  // A subagent cannot talk to the user (src/agent/subagents.js).
-  subagents: false,
-  function: {
-    name: ASK_USER_NAME,
-    description: "Ask the user and wait; the answer is this call's result. Only when the answer changes " +
-      "what you do and you cannot find it yourself; otherwise proceed and state your assumption.",
-    parameters: {
-      type: "object",
-      properties: {
-        question: { type: "string" },
-        options: { type: "array", maxItems: MAX_ASK_OPTIONS, items: { type: "string" }, description: "Short choices; free text is allowed too." },
-      },
-      required: ["question"],
-      additionalProperties: false,
-    },
-  },
-};
+export const ASK_USER_DEFINITION = toolDefinition(ASK_USER_NAME,
+  "Ask the user and wait; the answer is this call's result. Only when the answer changes " +
+    "what you do and you cannot find it yourself; otherwise proceed and state your assumption.",
+  {
+    question: { type: "string" },
+    options: { type: "array", maxItems: MAX_ASK_OPTIONS, items: { type: "string" }, description: "Short choices; free text is allowed too." },
+  }, ["question"], {
+    // Not task evidence: an answer is not a look at anything (tool-dispatch.js).
+    evidence: false,
+    // A subagent cannot talk to the user (src/agent/subagents.js).
+    subagents: false,
+  });
 
 const NOBODY_NOTE = "Nobody can answer in this run. Proceed on a stated assumption, or report the question as an open item.";
 const DISMISSED_NOTE = "The user closed the question without answering. Proceed on a stated assumption, or say what you need and stop.";

@@ -2,25 +2,20 @@
 // are unavailable, alternate data stream names, the chat's folder in searches,
 // what a search skipped, the guidance file of a chosen folder, and attachment
 // names.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync, truncateSync, chmodSync, statSync, lstatSync, symlinkSync } from "node:fs";
+import fs, {
+  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync,
+  linkSync, truncateSync, chmodSync, statSync, lstatSync, symlinkSync,
+} from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import crypto from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
-import { removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome, baseConfig, modelEnv, removeTree, fileWriter, spyOnFs } from "./helpers/fixture-home.js";
 
 // Isolate the home folder and the start directory before any module reads them.
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-file-tools-")));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(home, "workspace");
-mkdirSync(workspace, { recursive: true });
-const settings = { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" };
-Object.assign(process.env, { HOME: home, USERPROFILE: home }, settings);
-process.chdir(workspace);
+const { root: fixture, workspace } = fixtureHome("file-tools", { workspace: "home", env: modelEnv });
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
 const { atomicWriteFile } = await import("../src/file-writes.js");
@@ -37,15 +32,8 @@ const { storeAttachmentFromPath, storeAttachmentFromBytes, describeAttachments }
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-const writeSettings = () => writeFileSync(CONFIG_PATH, Object.entries(settings).map(([key, value]) => `${key}=${value}\n`).join(""));
+const writeSettings = () => writeFileSync(CONFIG_PATH, baseConfig);
 writeSettings();
-
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTree(fixture);
-});
 
 const windows = process.platform === "win32";
 let folderCount = 0;
@@ -204,7 +192,7 @@ test("search_files and find_files search the chat's folder, as the other file to
   writeFileSync(join(chosen, "in-chat-folder.txt"), "token-in-chat-folder\n");
   writeFileSync(join(workspace, "in-start-directory.txt"), "token-in-start-directory\n");
   await inFolder(chosen, async () => {
-    // No path: the chat's folder, not the directory Wingman was started from.
+    // No path: the chat's folder, not the directory Orion was started from.
     const found = await boundedFindFilesTool({ pattern: "*.txt" });
     assert.equal(found.path, chosen);
     assert.deepEqual(found.files, [join(chosen, "in-chat-folder.txt")]);
@@ -465,7 +453,7 @@ test("the guidance editor loads and saves the file of the chat's folder", () => 
   assert.equal(existsSync(join(workspace, "AGENTS.md")), false, "the start directory's file was not created");
 });
 
-// AGENTS.md is a project file: saving it is not a save of one of Wingman's
+// AGENTS.md is a project file: saving it is not a save of one of Orion's
 // own private files in ~/.edith.
 test("saving guidance keeps the file's mode instead of making it owner-only (#649)", (t) => {
   if (windows) { t.skip("POSIX file modes"); return; }
@@ -638,17 +626,8 @@ test("/agents shows and edits the guidance file the chat reads", async () => {
   } finally { await agent.quit?.(); }
 });
 
-function file(name, content) {
-  const path = join(workspace, name);
-  writeFileSync(path, content);
-  return path;
-}
+const file = fileWriter(workspace);
 
-function spyOn(t, name) {
-  const spy = t.mock.method(fs, name);
-  syncBuiltinESMExports();
-  return { spy, restore() { spy.mock.restore(); syncBuiltinESMExports(); } };
-}
 
 // 12. read_file pages fit the budget and report the exact next line.
 test("read_file pages below the result budget with exact next_start, and accepts path", () => {
@@ -682,7 +661,7 @@ test("read_file pages below the result budget with exact next_start, and accepts
 test("read_file reuses its line index until the file changes", (t) => {
   const path = file("cached.txt", "a\nb\n");
   readFileTool({ path });
-  const reads = spyOn(t, "readFileSync");
+  const reads = spyOnFs(t, "readFileSync");
   try {
     assert.equal(readFileTool({ path, start_line: 2 }).content, "b\n");
     assert.equal(reads.spy.mock.callCount(), 0);
@@ -1123,7 +1102,7 @@ function removeLink(path) {
   catch (error) { if (error.code !== "ENOENT") fs.rmdirSync(path); }
 }
 
-test("a link inside Wingman's folder is protected wherever it points, and workspace links still work", (t) => {
+test("a link inside Orion's folder is protected wherever it points, and workspace links still work", (t) => {
   const dotfiles = join(fixture, "dotfiles");
   mkdirSync(dotfiles, { recursive: true });
   writeFileSync(join(dotfiles, "linked.md"), "skill");

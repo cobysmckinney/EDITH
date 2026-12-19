@@ -1,1 +1,1 @@
-Fixed an HTTP 400 error that could stop Gemini on Envision after a native tool call. Wingman now sends its step context before the calls and keeps the results together in their own turn, including when Gemini calls several tools at once.
+Fixed an HTTP 400 error that could stop Gemini on Envision after a native tool call. Orion now sends its step context before the calls and keeps the results together in their own turn, including when Gemini calls several tools at once.

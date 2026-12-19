@@ -19,11 +19,11 @@ import { botStatus, botListEntries, filterEntries } from "../src/desktop/rendere
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 test("a Settings pointer names a tab by its id", () => {
-  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "safety", "models", "connections", "updates",
+  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "bots", "safety", "models", "connections", "updates",
     "model-details", "subagents", "web", "permissions", "system", "usage", "learning"]);
-  // Five plain tabs, then Advanced (#756, board M6).
+  // Everyday sections, followed by Advanced.
   assert.deepEqual(SETTINGS_TABS.filter((entry) => entry[3] === "plain").map(([, label]) => label),
-    ["General", "Asking and safety", "AI model", "Accounts", "Updates"]);
+    ["General", "Bots and tasks", "Asking and safety", "AI model", "Accounts", "Updates"]);
   assert.equal(settingsPointer("connections"), "Settings, Accounts");
   assert.equal(settingsPointer("permissions"), "Settings, Rules");
   assert.equal(settingsPointer("models"), "Settings, AI model");
@@ -32,35 +32,49 @@ test("a Settings pointer names a tab by its id", () => {
   assert.throws(() => settingsPointer("providers"), /Unknown Settings tab/);
   // The panel shows the same list.
   const panel = readFileSync(join(root, "src/desktop/renderer/SettingsPanel.jsx"), "utf8");
-  assert.match(panel, /import \{ SETTINGS_TABS, settingsTab, tabAfterKey \} from '\.\/settings-tabs\.js';/);
+  assert.match(panel, /import \{ SETTINGS_TABS, settingsTab, tabAfterKey, findSettings \} from '\.\/settings-tabs\.js';/);
 });
 
 test("remembered flags are '1' or '0', and survive storage that is missing or throws", () => {
   const saved = new Map();
   const storage = { getItem: (key) => (saved.has(key) ? saved.get(key) : null), setItem: (key, value) => saved.set(key, value) };
-  assert.equal(readStoredFlag("wingman.x", true, storage), true, "nothing saved: the fallback");
-  writeStoredFlag("wingman.x", false, storage);
-  assert.equal(saved.get("wingman.x"), "0");
-  assert.equal(readStoredFlag("wingman.x", true, storage), false);
-  writeStoredFlag("wingman.x", "yes", storage);
-  assert.equal(readStoredFlag("wingman.x", false, storage), true);
-  assert.equal(readStoredFlag("wingman.x", null, undefined), null);
+  assert.equal(readStoredFlag("orion.x", true, storage), true, "nothing saved: the fallback");
+  writeStoredFlag("orion.x", false, storage);
+  assert.equal(saved.get("orion.x"), "0");
+  assert.equal(readStoredFlag("orion.x", true, storage), false);
+  writeStoredFlag("orion.x", "yes", storage);
+  assert.equal(readStoredFlag("orion.x", false, storage), true);
+  assert.equal(readStoredFlag("orion.x", null, undefined), null);
   const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };
-  assert.equal(readStoredFlag("wingman.x", false, broken), false);
-  assert.doesNotThrow(() => writeStoredFlag("wingman.x", true, broken));
+  assert.equal(readStoredFlag("orion.x", false, broken), false);
+  assert.doesNotThrow(() => writeStoredFlag("orion.x", true, broken));
 });
 
-test("a wingman.* key falls back to the edith.* key releases before 27.1 saved, and writes only the new one", () => {
+test("preferences still work in memory when a browser denies access to localStorage itself", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, get() { throw new Error("denied"); } });
+  try {
+    assert.equal(readStoredText("orion.botLooks", "fallback"), "fallback");
+    assert.equal(readStoredFlag("orion.animateBots", true), true);
+    assert.doesNotThrow(() => writeStoredFlag("orion.animateBots", false));
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  }
+});
+
+test("Orion preferences fall back through prior names and write only the new key", () => {
   const saved = new Map([["edith.sidebarCollapsed", "1"], ["edith.panel", "old"]]);
   const storage = { getItem: (key) => (saved.has(key) ? saved.get(key) : null), setItem: (key, value) => saved.set(key, value) };
-  assert.equal(readStoredFlag("wingman.sidebarCollapsed", false, storage), true, "the old value is read");
-  writeStoredFlag("wingman.sidebarCollapsed", false, storage);
-  assert.equal(readStoredFlag("wingman.sidebarCollapsed", true, storage), false, "the new value wins");
+  assert.equal(readStoredFlag("orion.sidebarCollapsed", false, storage), true, "the old value is read");
+  writeStoredFlag("orion.sidebarCollapsed", false, storage);
+  assert.equal(readStoredFlag("orion.sidebarCollapsed", true, storage), false, "the new value wins");
   assert.equal(saved.get("edith.sidebarCollapsed"), "1", "the old key is left as it was");
-  assert.equal(readStoredText("wingman.panel", null, storage), "old");
-  assert.equal(readStoredText("wingman.missing", "fallback", storage), "fallback");
-  // Only wingman.* keys have an older name.
+  assert.equal(readStoredText("orion.panel", null, storage), "old");
+  assert.equal(readStoredText("orion.missing", "fallback", storage), "fallback");
+  // An unprefixed setting has no earlier name.
   assert.equal(readStoredText("panel", "fallback", storage), "fallback");
+  assert.equal(legacyStorageKey("orion.tabs"), "wingman.tabs");
   assert.equal(legacyStorageKey("wingman.tabs"), "edith.tabs");
   assert.equal(legacyStorageKey("other.tabs"), null);
 });
@@ -189,23 +203,26 @@ test("every page tags an outcome from one map", () => {
   }
 });
 
-test("list rows, search boxes and delete confirmations each have one implementation", () => {
+test("list rows, search boxes, icon buttons and delete confirmations share their implementations", () => {
   const folder = join(root, "src/desktop/renderer");
   const pages = readdirSync(folder).filter((name) => name.endsWith(".jsx") && name !== "ui.jsx");
-  const uses = { ExpandableRow: 0, SearchField: 0 };
+  const sources = new Map();
   for (const file of pages) {
     const text = readFileSync(join(folder, file), "utf8");
     assert.doesNotMatch(text, /className="row-head"|className="row-body"/, `${file}: a list row is an ExpandableRow`);
     assert.doesNotMatch(text, /type="search"/, `${file}: a search box is a SearchField`);
     assert.doesNotMatch(text, /delete-confirm/, `${file}: a delete asks through ConfirmButton`);
-    for (const name of Object.keys(uses)) uses[name] += (text.match(new RegExp(`<${name}\\b`, "g")) ?? []).length;
+    if (file !== "Icons.jsx") assert.doesNotMatch(text, /<button\b[^>]*className="icon-button\b/, file);
+    sources.set(file, text);
   }
-  assert.ok(uses.ExpandableRow >= 8, `ExpandableRow: ${uses.ExpandableRow}`);
-  assert.ok(uses.SearchField >= 9, `SearchField: ${uses.SearchField}`);
-  assert.match(readFileSync(join(folder, "HistoryPage.jsx"), "utf8"), /<ConfirmButton className="session-delete/);
-  for (const page of ["SkillsPage.jsx", "BotsPage.jsx"]) {
-    assert.match(readFileSync(join(folder, page), "utf8"), /<SearchField /, page);
+  for (const page of ["ChangesPage", "MemoryPage", "ScheduleRow", "ScriptsPage", "SkillsPage"]) {
+    assert.match(sources.get(`${page}.jsx`), /<ExpandableRow\b/, page);
   }
+  for (const page of ["BotsPage", "BrowserPanel", "ChangesPage", "HelpPage", "HistoryPage", "MemoryPage", "ModelPicker", "ScriptsPage", "SkillsPage"]) {
+    assert.match(sources.get(`${page}.jsx`), /<SearchField\b/, page);
+  }
+  assert.match(sources.get("BotsPage.jsx"), /<ScheduleRow\b/);
+  assert.match(sources.get("HistoryPage.jsx"), /<ConfirmButton className="session-delete/);
 });
 
 // Lists the sandboxed preload and the renderer pages keep as their own copies

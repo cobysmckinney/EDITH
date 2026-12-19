@@ -1,4 +1,4 @@
-// What Wingman's DPAPI-protected stores share: a PowerShell child (PowerShell 7
+// What Orion's DPAPI-protected stores share: a PowerShell child (PowerShell 7
 // when installed, else Windows PowerShell 5.1; src/windows-system.js) that is
 // handed its secret on stdin (never on a command line or in the environment)
 // and the ACL that restricts a file or folder to the current Windows user.
@@ -17,7 +17,7 @@ const STORE_TIMEOUT_MS = 30_000;
 // PowerShell 5.1's FileInfo and DirectoryInfo have SetAccessControl; in
 // PowerShell 7 (.NET) it is the static FileSystemAclExtensions method.
 export const ACL_FUNCTION = String.raw`
-function Protect-EdithPath([string]$Path, [bool]$Directory) {
+function Protect-StorePath([string]$Path, [bool]$Directory) {
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
   if ($Directory) {
     $acl = New-Object System.Security.AccessControl.DirectorySecurity
@@ -42,13 +42,56 @@ function Protect-EdithPath([string]$Path, [bool]$Directory) {
 // its own assembly, shipped with pwsh; in Windows PowerShell 5.1 it is in
 // System.Security. Both editions make the same DPAPI call, so what one
 // sealed the other opens.
-export const PROTECTED_DATA_FUNCTION = String.raw`
-function Import-EdithProtectedData {
+const PROTECTED_DATA_FUNCTION = String.raw`
+function Import-StoreProtection {
   if ('System.Security.Cryptography.ProtectedData' -as [type]) { return }
   try { Add-Type -AssemblyName System.Security.Cryptography.ProtectedData } catch { }
   if (-not ('System.Security.Cryptography.ProtectedData' -as [type])) { Add-Type -AssemblyName System.Security }
 }
 `;
+
+// Only constant PowerShell fragments belong here. Paths, names and secret
+// values are supplied on stdin. A Graph write already targets a new file
+// and moves it under the sign-in lock, so it needs no second temporary file.
+export const STORED_MARKER = "edith-stored";
+
+export function writeSecretScript(action, { direct = false, credential = false } = {}) {
+  return String.raw`
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+${ACL_FUNCTION}
+${credential ? "" : PROTECTED_DATA_FUNCTION}
+$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+${direct ? "" : "$temporary = $null"}
+try {
+${credential ? "" : "  Import-StoreProtection"}
+  if (-not (Test-Path -LiteralPath $request.directory)) { New-Item -ItemType Directory -Path $request.directory -Force | Out-Null }
+  Protect-StorePath $request.directory $true
+${action}
+  [Console]::Out.Write('${STORED_MARKER}')
+} catch {
+  [Console]::Error.Write($_.Exception.Message)
+${direct ? "" : "  if ($temporary) { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }"}
+  exit 1
+}
+`;
+}
+
+export function readSecretScript(action) {
+  return String.raw`
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+${PROTECTED_DATA_FUNCTION}
+$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+try {
+  Import-StoreProtection
+${action}
+} catch {
+  [Console]::Error.Write($_.Exception.Message)
+  exit 1
+}
+`;
+}
 
 // JSON for a PowerShell child's stdin. ASCII only: Windows PowerShell
 // decodes redirected stdin with the OEM code page, which would silently turn

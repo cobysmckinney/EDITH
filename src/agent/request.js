@@ -10,7 +10,7 @@ import { partialOutcome, isSuccess } from "../outcomes.js";
 // request is aborted (a tool or model call that never returns).
 export const DEADLINE_GRACE_MS = 5 * 60_000;
 
-// A request's time budget (REQUEST_DEADLINE_MS), counted only while Wingman
+// A request's time budget (REQUEST_DEADLINE_MS), counted only while Orion
 // works. work() marks a unit of work in flight (a frame's model round, a
 // tool call; src/agent/turn-loop.js, src/agent/tool-dispatch.js) and hold()
 // a prompt waiting on the user (an approval, a plan, ask_user); each returns
@@ -92,7 +92,7 @@ export function installRequests(ctx) {
   // refused plain text goes back to the input so it is not lost.
   function refuseWhenBusy(raw, isCommand) {
     if (!ctx.operation) return false;
-    display("Busy", "A request is active. Use /stop to cancel it or /new to start fresh.");
+    display("Busy", "A request is active. Use /stop to cancel it and keep earlier messages. Use /new to clear the active message history.");
     if (!isCommand) ui.restoreInput(raw);
     return true;
   }

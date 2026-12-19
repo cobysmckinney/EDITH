@@ -14,7 +14,6 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
-const { createRemoteDesktop } = await import("../src/desktop/remote-desktop.js");
 const { overviewView, schedulerView, jobTimingView } = await import("../src/desktop/data.js");
 const { startScheduler, runDirectJobHere, runJobHere } = await import("../src/scheduler.js");
 const { addJob, findJob, queueJobRun } = await import("../src/schedule.js");
@@ -36,7 +35,7 @@ test("only the Windows machine folder supplies policy and it may be absent", () 
   assert.deepEqual(readMachinePolicy(options), restricted);
   assert.equal(readMachinePolicy({ ...options, platform: "linux" }).managed, false);
   assert.ok(Object.isFrozen(restricted) && Object.isFrozen(restricted.disabledTools));
-  assert.equal(toolDisabled("open_remote_desktop", restricted), true);
+  assert.equal("disableRemoteDesktop" in restricted, false, "accept retired settings without exposing them");
   assert.equal(toolDisabled("fixture_block", restricted), true);
   assert.equal(toolDisabled("fixture_ask", restricted), false);
 });
@@ -54,24 +53,18 @@ test("an invalid, linked, oversized or unreadable policy pauses managed capabili
     { read: () => Buffer.from("bad-private") }, { read: () => Buffer.alloc(32769) },
   ]) {
     const broken = readMachinePolicy({ ...options, ...overrides });
-    assert.ok(broken.invalid && broken.disableRemoteDesktop && broken.disableScheduledRuns && broken.disableCustomTools);
+    assert.ok(broken.invalid && broken.disableScheduledRuns && broken.disableCustomTools);
     assert.equal(toolDisabled("read_file", broken), true);
     assert.doesNotMatch(JSON.stringify(broken), /private/);
   }
 });
 
-test("disabled extensions never execute module initialization and RDP never opens a dialog or child", async () => {
+test("disabled extensions never execute module initialization", async () => {
   mkdirSync(TOOLS_DIR, { recursive: true });
   const marker = join(fixture.root, "loaded");
   writeFileSync(join(TOOLS_DIR, "fixture.mjs"), 'import { writeFileSync } from "node:fs"; writeFileSync(' + JSON.stringify(marker) + ', "loaded");');
   assert.deepEqual(await loadCustomTools(restricted), []);
   assert.equal(existsSync(marker), false);
-  const sideEffects = [];
-  const stop = () => sideEffects.push("called");
-  const desktop = createRemoteDesktop({ policy: restricted, confirm: stop, launch: stop, notify: stop });
-  await assert.rejects(desktop.connect("chat", "test.invalid", 3389), /administrator/);
-  await assert.rejects(desktop.request("chat", "test.invalid", 3389), /administrator/);
-  assert.deepEqual(sideEffects, []);
 });
 
 test("scheduled, direct and command-line jobs stay paused without claiming their slot", async () => {
@@ -90,7 +83,7 @@ test("scheduled, direct and command-line jobs stay paused without claiming their
   assert.deepEqual(overview.policy, restricted);
   assert.equal(overview.next, null);
   const { schedulerNotice } = await import("../src/desktop/renderer/schedule-view.js");
-  const { botSidebarView, taskSidebarView, upcomingDays } = await import("../src/desktop/renderer/bots-view.js");
+  const { botSidebarView, botStatus, upcomingDays } = await import("../src/desktop/renderer/bots-view.js");
   const { trayMenuTemplate } = await import("../src/desktop/tray-host.js");
   const { markup } = await import("./fixtures/renderer-components.js");
   const { BotBar } = await import("../src/desktop/renderer/BotChat.jsx");
@@ -99,14 +92,17 @@ test("scheduled, direct and command-line jobs stay paused without claiming their
   assert.equal(item.nextRunAt, null);
   assert.deepEqual(upcomingDays([{ item }]), []);
   assert.match(schedulerNotice(schedulerView(restricted)).text, /paused by your administrator/i);
-  for (const sidebar of [botSidebarView, taskSidebarView]) assert.match(sidebar(item).sub, /Paused by administrator/);
+  assert.match(botSidebarView(item).sub, /Paused by administrator/);
+  assert.match(botStatus(item).label, /Paused by administrator/);
   const tray = trayMenuTemplate({ runsDisabled: true });
   assert.equal(tray[1].enabled, false);
   assert.equal(tray[1].click, undefined);
   const bar = markup(BotBar, { bot: item });
   assert.match(bar, /Paused by administrator/);
   assert.doesNotMatch(bar, /Run now|Next /);
-  assert.match(markup(BotBar, { bot: { ...item, ...jobTimingView(before), runsDisabled: false } }), /Run now/);
+  const { RunControls } = await import("../src/desktop/renderer/ScheduleParts.jsx");
+  assert.doesNotMatch(markup(RunControls, { item }), /Run now/);
+  assert.match(markup(RunControls, { item: { ...item, ...jobTimingView(before), runsDisabled: false } }), /Run now/);
   assert.deepEqual(findJob(id), before);
 });
 

@@ -1,0 +1,13 @@
+[
+  ["rmSync(dir, { recursive: true, force: true });", "rmSync(..., { recursive })"],
+  ["await rm(join(a, b), {\n  force: true,\n  recursive: true,\n});", "rm(..., { recursive })"],
+  ["fs.rmSync(dir, options.recursive ? { recursive: true } : {});", "rmSync(..., { recursive })"],
+  ["fsPromises.rm(dir, { recursive: true });", "rm(..., { recursive })"],
+  ["await fs.promises.rm(dir, { recursive: true });", "rm(..., { recursive })"],
+  ["rmdirSync(dir, { recursive: true });", "rmdirSync(..., { recursive })"],
+  ["function f({ remove = rmSync } = {}) {}", "rmSync as a value"],
+  ["const remove = { remove: rmSync };", "rmSync as a value"],
+  ["import { rmSync } from 'node:fs';\nrmSync(file, { force: true });\nrmdirSync(dir);"],
+  ["removeTreeSync(dir, { maxRetries: 5 }); const rmSyncCount = 1; myrm(x, { recursive: true });"],
+  ["const fixture = 'echo $(rm -rf ~)'"]
+]

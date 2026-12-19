@@ -14,7 +14,7 @@
 // falls back to Windows PowerShell 5.1's "Microsoft.PowerShell" only when the
 // host has no PowerShell.7 configuration (nothing has run then). Sessions are
 // cached per endpoint choice, and every result says which endpoint and
-// edition ran. Commands may meet either edition, so what Wingman generates
+// edition ran. Commands may meet either edition, so what Orion generates
 // for them stays valid on both.
 //
 // SSH: ssh.exe/ssh (OpenSSH client) with BatchMode=yes (key auth only, never
@@ -112,7 +112,7 @@ export async function assessRemoteCommand(args = {}, { headless = false, signal,
       mergeFindings(findings, classifyParsedCommands(parsed).findings);
       problems.push(readOnlyCommandProblem(command, suffix), parsedReadOnlyProblem(parsed, suffix));
     } else {
-      problems.push(readOnlyCommandProblem(command, suffix), `Refused: Wingman could not parse the command to confirm it is read-only. ${suffix}`);
+      problems.push(readOnlyCommandProblem(command, suffix), `Refused: Orion could not parse the command to confirm it is read-only. ${suffix}`);
     }
   }
   if (shells.has("bash")) problems.push(bashReadOnlyProblem(command, suffix));
@@ -130,7 +130,7 @@ export async function assessRemoteCommand(args = {}, { headless = false, signal,
   }
   if (headless && !readOnly) {
     return refuse("Not executed: unattended (scheduled) runs may only run read-only commands on remote hosts, and this command is not read-only. "
-      + "Tell the user so they can run it in an interactive Wingman session.");
+      + "Tell the user so they can run it in an interactive Orion session.");
   }
   const reasons = [];
   const production = targets.filter((host) => host.production);
@@ -317,7 +317,7 @@ try {
           # SilentlyContinue. It does not mean the user stopped the run.
           $__out = @()
           $__r.outcome_unknown = $true
-          $__jobErrors = 'Wingman could not read the WinRM result. The command may have run. Check the host before retrying.'
+          $__jobErrors = 'Orion could not read the WinRM result. The command may have run. Check the host before retrying.'
         }
         $__value = $__out | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['edith_result'] } | Select-Object -Last 1
         if ($null -ne $__value) {
@@ -414,8 +414,8 @@ export function winRmRunBudget(hostCount, parallel, timeoutMs) {
 export function createWinRmTransport({ sessionFor, credentialDir } = {}) {
   return async function runWinRm({ hosts, command, data, timeoutMs, parallel, signal, state }) {
     const session = sessionFor?.(state);
-    if (!session) return hosts.map((host) => ({ host: host.name, error: "WinRM needs Wingman running on Windows." }));
-    const directory = mkdtempSync(join(tmpdir(), "wingman-remote-"));
+    if (!session) return hosts.map((host) => ({ host: host.name, error: "WinRM needs Orion running on Windows." }));
+    const directory = mkdtempSync(join(tmpdir(), "orion-remote-"));
     try {
       const spec = { hosts: hosts.map((host) => winRmHostSpec(host, { credentialDir })), command, ...(data ? { data } : {}), timeout_ms: timeoutMs, parallel, open_timeout_ms: OPEN_TIMEOUT_MS, result_dir: directory };
       const budget = winRmRunBudget(hosts.length, parallel, timeoutMs);
@@ -546,7 +546,7 @@ function runSshWith(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, sign
       else if (code == null) { result.outcome_unknown = true; result.error = "SSH ended without an exit code. The remote outcome is unknown."; }
       else {
         result.exit_code = code;
-        if (code === 255) result.error = `ssh could not connect or authenticate: ${stderr.trim().split(/\r?\n/).slice(-2).join(" ").slice(0, 300) || "exit 255"}. Wingman uses key authentication only (BatchMode); the host key must already be known.`;
+        if (code === 255) result.error = `ssh could not connect or authenticate: ${stderr.trim().split(/\r?\n/).slice(-2).join(" ").slice(0, 300) || "exit 255"}. Orion uses key authentication only (BatchMode); the host key must already be known.`;
       }
       resolve(result);
     };
@@ -620,7 +620,7 @@ function rowFor(result, host, budget) {
 }
 
 function fullOutputText(rows, results, targets) {
-  const sections = [`Wingman run_remote full output, saved ${new Date().toISOString()}`, `hosts: ${targets.length}`, ""];
+  const sections = [`Orion run_remote full output, saved ${new Date().toISOString()}`, `hosts: ${targets.length}`, ""];
   targets.forEach((host, index) => {
     const result = results[index] ?? {};
     const row = rows[index];
@@ -714,13 +714,13 @@ const SKIPPED_LINE = "EDITH-SKIPPED:";
 // Bypass affects only that process. A child that did not start is an error,
 // never exit 0. It then prints the files whose names start with `collect` as
 // EDITH-FILE:<name>:<base64> lines (bounded) and removes the folder. Nothing
-// from the data is ever turned into code here; main.ps1 is Wingman-generated.
+// from the data is ever turned into code here; main.ps1 is Orion-generated.
 const REMOTE_CHILD_COMMAND = String.raw`
 param($__edithData)
 $ErrorActionPreference = 'Stop'
 ${PS_JSON_READER}
 $__d = ConvertFrom-EdithJson $__edithData
-$__dir = Join-Path ([System.IO.Path]::GetTempPath()) ('wingman-' + [guid]::NewGuid().ToString('N'))
+$__dir = Join-Path ([System.IO.Path]::GetTempPath()) ('orion-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $__dir -Force | Out-Null
 try {
   foreach ($__f in @($__d.files.PSObject.Properties)) {
@@ -766,7 +766,7 @@ function parseChildOutput(text) {
   return { output: lines.join("\n").replace(/\n+$/, ""), files, skipped };
 }
 
-// runRemoteChild's callers are Wingman's own (safe changes): a change's
+// runRemoteChild's callers are Orion's own (safe changes): a change's
 // apply or rollback script keeps its timeout_seconds (up to an hour), unlike
 // run_remote's 300 s.
 function childTimeout(value) {

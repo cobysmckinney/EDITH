@@ -1,23 +1,16 @@
 // Bots and scheduled runs: what a run leaves behind (its record, its report
 // in the bot's chat, its notification) when it ends in an unusual way, and
 // what Run now, Remove and Undo do to a task or bot in an unusual state.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
+import fs, { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { agentFixture } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-bots-schedule-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+agentFixture("bots-schedule");
 
 const { CONFIG_DIR, CONFIG_PATH, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
 const schedule = await import("../src/schedule.js");
@@ -26,24 +19,17 @@ const bots = await import("../src/bots.js");
 const { reviewBotChat } = await import("../src/bot-chat-review.js");
 const { startScheduler, runJobHere, spawnJobProcess, stopJobRun } = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const data = await import("../src/desktop/data.js");
 const sessions = await import("../src/sessions.js");
 const botsData = await import("../src/desktop/bots-data.js");
 const { default: botsFeature } = await import("../src/features/bots.js");
 
-after(() => {
-  process.chdir(originalCwd);
-  process.env = originalEnv;
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
-});
 
 beforeEach(() => {
-  rmSync(CONFIG_DIR, { recursive: true, force: true });
+  removeTreeSync(CONFIG_DIR);
   bots.setActiveBotRun(null);
 });
-
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 
 // Runs a job here with a scripted model: `api(messages)` answers each request.
 function runScripted(id, api, notifications = []) {
@@ -308,7 +294,7 @@ test("repeating Resume keeps an enabled task's queued run and overdue slot", () 
   assert.ok(schedule.isRunNow(active));
 });
 
-test("/schedule run on a paused task runs it once, and /schedule remove takes a bot's notebook with it", async () => {
+test("/schedule manages the selected bot’s tasks without deleting the bot, its notebook or siblings", async () => {
   const { createHeadlessUI } = await import("../src/headless-ui.js");
   const ui = createHeadlessUI();
   const agent = createAgent(ui, { processHooks: false, loadCustomTools: async () => [], executeLlmCall: async () => final("unused") });
@@ -322,10 +308,37 @@ test("/schedule run on a paused task runs it once, and /schedule remove takes a 
     const bot = bots.createBot({ name: "Inbox", mission: "Sort my inbox." });
     bots.writeNotebook(bot.id, "- Newsletters go to Later.");
     bots.recordChatExchange(bot.id, { user: "Skip receipts.", reply: "Will do." });
+    const create = name => schedule.addJob({ name, botId: bot.id, schedule: "0 8 * * *", prompt: "Check my inbox." });
+    const morning = create("Morning mail");
+    const later = create("Flagged mail");
     await agent.submit(`/schedule remove ${bot.id}`);
-    assert.match(ui.transcript.at(-1).text, /Removed Inbox\./);
-    assert.equal(schedule.findJob(bot.id), null);
-    assert.deepEqual(existsSync(BOTS_DIR) ? readdirSync(BOTS_DIR) : [], []);
+    assert.match(ui.transcript.at(-1).text, /already runs on demand/);
+    bots.updateBot(bot.id, { schedule: "0 12 * * *" });
+    await agent.submit("/schedule list");
+    assert.match(ui.transcript.at(-1).text, /Weekly report/);
+    assert.match(ui.transcript.at(-1).text, /Morning mail/);
+    ui.openSchedule = () => {};
+    await agent.submit("/schedule list");
+    assert.match(ui.transcript.at(-1).text, /Weekly report/);
+    assert.doesNotMatch(ui.transcript.at(-1).text, /Morning mail/);
+    agent.featureAction("bindBotChat", bot.id);
+    await agent.submit("/schedule list");
+    assert.match(ui.transcript.at(-1).text, /Morning mail/);
+    assert.doesNotMatch(ui.transcript.at(-1).text, /Weekly report/);
+    for (const action of ["run", "pause", "resume", "remove"]) {
+      await agent.submit(`/schedule ${action} ${task.id}`);
+      assert.match(ui.transcript.at(-1).text, /No such task here/);
+    }
+    assert.equal(schedule.findJob(task.id).pause_after_run, true);
+    await agent.submit(`/schedule remove ${bot.id}`);
+    assert.match(ui.transcript.at(-1).text, /Removed the schedule for Inbox/);
+    assert.equal(schedule.findJob(bot.id).schedule, null);
+    assert.equal(schedule.findJob(morning.id).ownerBotId, bot.id);
+    await agent.submit(`/schedule remove ${morning.id}`);
+    assert.equal(schedule.findJob(morning.id), null);
+    assert.equal(schedule.findJob(later.id).ownerBotId, bot.id);
+    assert.equal(bots.readNotebook(bot.id), "- Newsletters go to Later.");
+    assert.equal(bots.pendingChat(bot.id).length, 1);
   } finally { await agent.quit(); }
 });
 
@@ -355,11 +368,11 @@ test("a bot run that times out is recorded by the scheduler, reaches the bot's c
   const owed = bots.unreportedRuns(bot.id).runs;
   assert.equal(owed.length, 1);
   assert.equal(owed[0].outcome, "Timed out");
-  assert.match(owed[0].report, /^Wingman stopped this run after 37 minutes, the limit for an unattended run, before it reported\. Check what it changed/);
+  assert.match(owed[0].report, /^Orion stopped this run after 37 minutes, the limit for an unattended run, before it reported\. Check what it changed/);
   assert.equal(owed[0].started, bots.findBot(bot.id).last_run_at, "the record is the one of the run the scheduler started");
-  assert.match(bots.runReportPost(owed[0]).text, /^\*\*Unattended run: Timed out\*\* · .*\n\nWingman stopped this run/);
-  assert.deepEqual(notifications.map((sent) => sent.title), ["Wingman · Supplier portal"]);
-  assert.match(notifications[0].message, /^Timed out\. Wingman stopped this run after 37 minutes/);
+  assert.match(bots.runReportPost(owed[0]).text, /^\*\*Unattended run: Timed out\*\* · .*\n\nOrion stopped this run/);
+  assert.deepEqual(notifications.map((sent) => sent.title), ["Orion · Supplier portal"]);
+  assert.match(notifications[0].message, /^Timed out\. Orion stopped this run after 37 minutes/);
   // The app is told the run has a record, so it does not report it a second way.
   const finished = events.find((event) => event.type === "finished");
   assert.equal(finished.result.outcome, "Timed out");
@@ -378,7 +391,7 @@ test("a run that crashes or cannot start is recorded too, for scheduled tasks as
   await tickOnce(async (job) => { if (job.id === bot.id) throw new Error("spawn node ENOENT"); return finishedRun(); }, { notify });
   assert.equal(bots.recentRuns(bot.id)[0].outcome, "Failed to start");
   assert.equal(bots.recentRuns(bot.id)[0].report, "The run could not be started: spawn node ENOENT");
-  assert.equal(notifications.at(-1).title, "Wingman · Starter");
+  assert.equal(notifications.at(-1).title, "Orion · Starter");
   // A failing notification does not undo the record or stop the scheduler.
   const quiet = queuedBot("Quiet");
   await tickOnce(async () => ({ outcome: "Crashed" }), { notify: async () => { throw new Error("no notification service"); } });
@@ -431,9 +444,9 @@ test("a run cut off when its scheduler died is recorded and announced by the sch
   assert.equal(bots.findBot(bot.id).last_status, "Interrupted");
   const owed = bots.unreportedRuns(bot.id).runs;
   assert.deepEqual(owed.map((run) => [run.started, run.outcome]), [[started, "Interrupted"]]);
-  assert.match(owed[0].report, /^Wingman's scheduler stopped while this task was running\. It was not retried/);
-  assert.deepEqual(notifications.map((sent) => sent.title), ["Wingman · Night shift"]);
-  assert.match(notifications[0].message, /^Interrupted\. Wingman's scheduler stopped/);
+  assert.match(owed[0].report, /^Orion's scheduler stopped while this task was running\. It was not retried/);
+  assert.deepEqual(notifications.map((sent) => sent.title), ["Orion · Night shift"]);
+  assert.match(notifications[0].message, /^Interrupted\. Orion's scheduler stopped/);
   assert.deepEqual(events.map((event) => [event.type, event.job.id, event.result.outcome]), [["finished", bot.id, "Interrupted"]]);
   // Reported once: the next check has nothing left to say.
   await tickOnce(finishedRun, { notify: async (args) => { notifications.push(args); } });
@@ -720,7 +733,7 @@ test("a chat that is only read keeps its newest unanswered reports instead of gr
     assert.equal(kept.at(-1), `Report ${total}.`);
     // Each kept report still follows the note that says what it is, and roles alternate.
     assert.deepEqual(conversation.map((message) => message.role), Array.from({ length: conversation.length }, (_, index) => (index % 2 ? "assistant" : "user")));
-    assert.match(conversation.at(-2).content, new RegExp(`MESSAGE PLACED BY WINGMAN, SHOWN AS: RUN REPORT\\nYour unattended run ${total} ended`));
+    assert.match(conversation.at(-2).content, new RegExp(`MESSAGE PLACED BY ORION, SHOWN AS: RUN REPORT\\nYour unattended run ${total} ended`));
     // What is saved is what the conversation holds.
     assert.equal(sessions.loadSession(agent.recoveryId).messages.length, conversation.length);
   } finally { await agent.quit(); }
@@ -769,6 +782,30 @@ test("the first desktop edit after a crash reclaims an abandoned notebook Undo l
   assert.equal((await bots.writeNotebookAsync(id, "Next")).changed, true);
   assert.equal(existsSync(lock), false);
   assert.equal(bots.restorePreviousNotebook(id), "Original");
+});
+
+test("a run that finishes while the editor is saving wins until its changes have been reviewed", async (t) => {
+  const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  const latest = () => botsData.botsView().bots.find(bot => bot.id === id);
+  const save = (text, revision) => botsData.botActionFromDesktop(id, "notebook", { text, revision });
+  const restore = revision => botsData.botActionFromDesktop(id, "restore-notebook-version", { version: 1, revision });
+  assert.equal(latest().notebookRevision, 0);
+  await save("Original", 0);
+  const seen = latest().notebookRevision;
+  beforeNotebookLock(t, id, () => bots.writeNotebook(id, "Run finished", { by: "run" }));
+  await assert.rejects(save("My draft", seen), /notebook has changed/);
+  await assert.rejects(restore(seen), /notebook has changed/);
+  await assert.rejects(botsData.botActionFromDesktop(id, "restore-notebook", seen), /notebook has changed/);
+  for (const invalid of [null, "0", -1, 1.5, undefined]) {
+    await assert.rejects(save("Bad edit", invalid), /Invalid notebook revision/);
+    await assert.rejects(restore(invalid), /Invalid notebook revision/);
+  }
+  assert.equal(latest().notebook, "Run finished");
+  await save("Run finished and my draft", latest().notebookRevision);
+  assert.equal(latest().notebook, "Run finished and my draft");
+  assert.equal(bots.restorePreviousNotebook(id), "Run finished");
+  await restore(latest().notebookRevision);
+  assert.equal(latest().notebook, "Original");
 });
 
 test("Undo rechecks the notice after waiting for the notebook lock", async (t) => {

@@ -1,4 +1,4 @@
-// #565: on Windows Wingman runs on the desktop runtime's own Node.js. The
+// #565: on Windows Orion runs on the desktop runtime's own Node.js. The
 // shortcuts start electron.exe with the launcher (src/main.js), which then
 // runs in Electron's main process (src/desktop/electron-launcher.js); the
 // edith command runs it as Node, reading keys from the console
@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDesktop, runInElectronMain } from "../src/desktop/electron-launcher.js";
@@ -14,14 +14,13 @@ import { asNodeEnvironment, insideElectronMain, isElectronExecutable, samePath }
 import { terminalInput, releaseTerminalInput } from "../src/console-input.js";
 import { desktopEnvironment, preparedDesktopRuntime, relaunchCommand } from "../src/desktop/launch.js";
 import { LAUNCHED_AT_ENV } from "../src/desktop/launch-timings.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const electron = join("C:", "Users", "me", "AppData", "Local", "edith-electron", "win32-x64-v44.4.5-8ea7670d94e5", "electron.exe");
-const launcher = join("C:", "Users", "me", "AppData", "Local", "Programs", "Wingman", "src", "main.js");
+const launcher = join("C:", "Users", "me", "AppData", "Local", "Programs", "Orion", "src", "main.js");
 
 function folder(t) {
-  const directory = mkdtempSync(join(tmpdir(), "edith-electron-launcher-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  return directory;
+  return temporaryFolder("orion-electron-launcher-", t);
 }
 
 function recordingSpawn(spawned) {
@@ -132,15 +131,15 @@ test("on Windows the desktop knows the runtime as the program that runs the laun
 });
 
 test('"Restart to update" with the runtime runs the launcher as Node, which starts the active release\'s runtime', () => {
-  const [file, args, options] = relaunchCommand({ node: electron, root: join("C:", "Wingman"), cwd: () => tmpdir(), env: { PATH: "x" } });
+  const [file, args, options] = relaunchCommand({ node: electron, root: join("C:", "Orion"), cwd: () => tmpdir(), env: { PATH: "x" } });
   assert.equal(file, electron);
-  assert.deepEqual(args, [join("C:", "Wingman", "src", "main.js"), "desktop", "--detach"]);
+  assert.deepEqual(args, [join("C:", "Orion", "src", "main.js"), "desktop", "--detach"]);
   assert.equal(options.env.ELECTRON_RUN_AS_NODE, "1");
   assert.equal(options.env.PATH, "x");
   // From the tray, the new release starts hidden in it too (#776), on the same runtime.
-  const [hiddenFile, hiddenArgs] = relaunchCommand({ node: electron, root: join("C:", "Wingman"), hidden: true, cwd: () => tmpdir(), env: { PATH: "x" } });
+  const [hiddenFile, hiddenArgs] = relaunchCommand({ node: electron, root: join("C:", "Orion"), hidden: true, cwd: () => tmpdir(), env: { PATH: "x" } });
   assert.equal(hiddenFile, electron);
-  assert.deepEqual(hiddenArgs, [join("C:", "Wingman", "src", "main.js"), "desktop", "--detach", "--hidden"]);
+  assert.deepEqual(hiddenArgs, [join("C:", "Orion", "src", "main.js"), "desktop", "--detach", "--hidden"]);
 });
 
 test("the sign-in entry's --hidden goes along when the desktop is left to another runtime", async () => {

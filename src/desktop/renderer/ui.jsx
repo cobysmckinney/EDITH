@@ -1,15 +1,27 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { Icon } from './Icons.jsx';
+import { Icon, IconButton } from './Icons.jsx';
 import { copyText } from './clipboard.js';
 import { settingsPointer } from './settings-tabs.js';
 import { readStoredFlag, writeStoredFlag } from './stored-flag.js';
 import { latestOnly } from './latest-only.js';
 import { offeredFilter } from './search-view.js';
-import { formatDate } from './date-format.js';
+import { formatDate, formatTime } from './date-format.js';
 import { diffLines } from './learning-view.js';
 import { menuStep } from './focus-policy.js';
 
 // Small pieces shared by the pages.
+
+// Plain actions don't submit their surrounding form. A submit button opts in.
+export function Button({ id, type = 'button', variant = 'outline', small, className, icon, iconSize = 14, children, ...props }) {
+  const classes = [`${variant}-button`, small && 'small-button', className].filter(Boolean).join(' ');
+  return <button id={id} type={type} className={classes} {...props}>
+    {icon && <Icon name={icon} size={iconSize} />}{children}
+  </button>;
+}
+
+export function FormError({ children }) {
+  return children ? <p className="form-error" role="alert">{children}</p> : null;
+}
 
 // How a provider's tool mode is labelled in the picker and in Settings.
 export const MODE_LABEL = { bridge: 'Text bridge', native: 'Native tools' };
@@ -27,7 +39,7 @@ export function providerOff(provider, now = Date.now()) {
 
 export function offUntilLabel(provider) {
   const until = new Date(provider.disabledUntil);
-  const time = until.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const time = formatTime(until);
   return until.toDateString() === new Date().toDateString() ? `until ${time}` : `until ${until.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
 }
 
@@ -47,33 +59,34 @@ export function useStableCallback(fn) {
   return useCallback((...args) => latest.current(...args), []);
 }
 
-// Loads data from the main process; reload() fetches again. `refresh` is any
-// value whose change should trigger a reload (for example, a finished run),
-// and `key` names what is loaded (a chat id, a period): a new key loads again.
-// Nothing else does: the fetcher may be a new function on every render (an
-// inline arrow, the website demo's stand-in API), and the newest one is the
-// one called. Only the newest request's reply is shown: after a quick switch
-// (another chat's figures) an older reply arriving last is dropped.
-export function useLoader(fetcher, refresh, key) {
-  const [state, setState] = useState({ data: null, error: '' });
-  const requests = useRef(null);
-  requests.current ??= latestOnly();
-  const latest = useLatest(fetcher);
+// Only the newest request wins. A change of key (bot, period, search)
+// hides the previous result immediately. Refresh keeps it while loading.
+export function useLoader(fetcher, refresh, key, delay = 0) {
+  const [state, setState] = useState({ key, data: null, error: '' });
+  const [requests] = useState(latestOnly);
+  const latest = useLatest({ key, fetcher });
   const reload = useCallback(() => {
-    const newest = requests.current.start();
-    return Promise.resolve().then(() => latest.current()).then(
-      data => { if (newest()) setState({ data, error: '' }); },
-      error => { if (newest()) setState(previous => ({ ...previous, error: error?.message || String(error) })); },
+    if (key !== latest.current.key) return Promise.resolve();
+    const newest = requests.start();
+    const { fetcher } = latest.current;
+    return Promise.resolve().then(() => fetcher()).then(
+      data => { if (newest()) setState({ key, data, error: '' }); },
+      error => { if (newest()) setState(previous => ({ key, data: previous.key === key ? previous.data : null, error: error?.message || String(error) })); },
     );
-  }, []);
-  useEffect(() => { reload(); }, [refresh, key]);
+  }, [key]);
+  useEffect(() => {
+    if (!delay) { reload(); return; }
+    const timer = setTimeout(reload, delay);
+    return () => clearTimeout(timer);
+  }, [delay, refresh, reload]);
   const setData = useCallback(data => {
-    // A save can finish before a refresh that started before it. Never
-    // replace the save's result with that older list.
-    requests.current.start();
-    setState({ data, error: '' });
-  }, []);
-  return { ...state, reload, setData };
+    if (key !== latest.current.key) return;
+    requests.start(); // A late refresh must never replace a save.
+    setState({ key, data, error: '' });
+  }, [key]);
+  const data = state.key === key ? state.data : null;
+  const error = state.key === key ? state.error : '';
+  return React.useMemo(() => ({ data, error, reload, setData }), [data, error, reload, setData]);
 }
 
 // A list filter whose choices come from the page's data ('' is "All").
@@ -85,6 +98,16 @@ export function useOfferedFilter(choices) {
   const applied = offeredFilter(value, choices);
   useEffect(() => { if (value !== applied) setValue(''); }, [value, applied]);
   return [applied, setValue];
+}
+
+// React to a change, skipping the value already present at mount.
+export function useChange(value, effect) {
+  const previous = useRef(value);
+  useEffect(() => {
+    if (value === previous.current) return;
+    previous.current = value;
+    effect(value);
+  }, [value]);
 }
 
 // An on/off state remembered across launches (./stored-flag.js).
@@ -103,48 +126,77 @@ export function usePoll(active, poll, ms) {
   }, [active, poll, ms]);
 }
 
-// While active: a press outside ref's element calls onClose, and with
-// escape, so does the Escape key anywhere. returnTo: the control focus goes
-// back to when Escape closes it with focus inside (or nowhere), so the
-// keyboard is not left on the page body. A press outside leaves focus where
-// it lands.
-// A role="menu" list's keys (#759): the arrow keys, Home and End move
-// between its items, as a menu's do; Tab still leaves it.
-export function onMenuKeys(event) {
-  const items = [...event.currentTarget.querySelectorAll('[role^=menuitem]:not(:disabled)')];
-  const next = menuStep(event.key, items.indexOf(document.activeElement), items.length);
+// Keep one time value between ticks so memoized rows can skip unrelated
+// renders. A finished reply passes zero and keeps no timer.
+export function useClock(ms) {
+  const [now, setNow] = useState(Date.now);
+  const tick = useCallback(() => setNow(Date.now()), []);
+  usePoll(ms > 0, tick, ms);
+  return now;
+}
+
+// One timer for the date, scheduled work and relative times. Only the
+// parts that read it redraw when the window is left open.
+const Minute = createContext(null);
+export function MinuteClock({ children }) {
+  const now = useClock(60_000);
+  return <Minute.Provider value={now}>{children}</Minute.Provider>;
+}
+export const useMinute = () => useContext(Minute) ?? Date.now();
+
+// Menus and the horizontal usage chart share one Tab stop per group.
+export function onMenuKeys(event, { selector = '[role^=menuitem]:not(:disabled)', horizontal = false } = {}) {
+  const items = [...event.currentTarget.querySelectorAll(selector)];
+  const direction = horizontal && { ArrowLeft: 'ArrowUp', ArrowRight: 'ArrowDown' }[event.key];
+  const next = menuStep(direction || event.key, items.indexOf(document.activeElement), items.length);
   if (next === null) return;
   event.preventDefault();
   items[next].focus();
 }
 
-export function useDismiss(active, ref, onClose, { escape = false, returnTo = null } = {}) {
-  const close = useRef(onClose);
-  close.current = onClose;
+// Items take focus on open or with the arrow keys. Tab leaves the group.
+export function MenuItem({ role = 'menuitem', className = 'header-menu-item', ...props }) {
+  return <button type="button" role={role} className={className} tabIndex={-1} {...props} />;
+}
+
+// A press or Tab outside leaves focus where it lands. Return to the trigger
+// on Escape, Shift+Tab or selection, before the action can open a new view.
+export function useMenu() {
+  const [open, setOpen] = useState(false);
+  const root = useRef(null);
+  const trigger = useRef(null);
+  const close = useCallback(() => {
+    setOpen(false);
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || root.current?.contains(focused)) trigger.current?.focus();
+  }, []);
+  const act = action => () => { close(); action(); };
   useEffect(() => {
-    if (!active) return undefined;
-    const outside = event => { if (!ref.current?.contains(event.target)) close.current(); };
+    if (!open) return undefined;
+    const outside = event => { if (!root.current?.contains(event.target)) setOpen(false); };
     const key = event => {
-      if (event.key !== 'Escape') return;
       const focused = document.activeElement;
-      const lost = !focused || focused === document.body || ref.current?.contains(focused);
+      const back = event.key === 'Tab' && event.shiftKey && focused?.matches('[role^=menuitem]');
+      if (event.key !== 'Escape' && !back) return;
       // Taken: what listens further out (the page, the Activity drawer) leaves the key alone.
       event.preventDefault();
-      close.current();
-      if (lost) returnTo?.current?.focus();
+      close();
     };
     // contextmenu also comes from the keyboard (the Menu key, Shift+F10),
     // with no press before it. Caught on the way down, before a menu it
     // opens has a listener of its own.
     document.addEventListener('mousedown', outside);
+    document.addEventListener('focusin', outside);
     document.addEventListener('contextmenu', outside, true);
-    if (escape) document.addEventListener('keydown', key);
+    document.addEventListener('keydown', key);
     return () => {
       document.removeEventListener('mousedown', outside);
+      document.removeEventListener('focusin', outside);
       document.removeEventListener('contextmenu', outside, true);
       document.removeEventListener('keydown', key);
     };
-  }, [active, escape]);
+  }, [open, close]);
+  return { open, setOpen, root, trigger, act, close };
 }
 
 // Focuses ref's element after the next render: for a control that comes back
@@ -160,27 +212,31 @@ export function useFocusAfterRender(ref) {
   return useCallback(() => { pending.current = true; }, []);
 }
 
-export function PageHeader({ title, description, children }) {
-  return <header className="page-header">
-    <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
+export function PageHeader({ description, children }) {
+  return <header className="page-header wrap-row">
+    <p>{description}</p>
     {children && <div className="page-actions">{children}</div>}
   </header>;
 }
 
-// setting: the config key it shows (src/settings-registry.js), as data-setting.
-export function Toggle({ label, description, checked, onChange, id, disabled = false, setting }) {
-  return <label className="setting-toggle" htmlFor={id} data-setting={setting}>
-    <span className="toggle-copy"><strong>{label}</strong>{description && <small>{description}</small>}</span>
-    <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
+function SettingText({ label, description }) {
+  return <span className="toggle-copy"><strong>{label}</strong>{description && <small>{description}</small>}</span>;
+}
+
+// A row that already names its switch can hide the visible label.
+export function Toggle({ label, description, checked, onChange, id, disabled = false, setting, hideLabel = false, title }) {
+  return <label className={hideLabel ? 'setting-toggle spread switch-only' : 'setting-toggle spread'} htmlFor={id} data-setting={setting} title={title}>
+    {!hideLabel && <SettingText label={label} description={description} />}
+    <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} aria-label={hideLabel ? label : undefined} />
     <span className="toggle-track" aria-hidden="true" />
   </label>;
 }
 
-// Settings: a titled card of rows. action sits beside the title.
+// Settings: a group of rows. action sits beside the title.
 export function SettingsGroup({ id, title, description, action, children }) {
   const titleId = `${id ?? `group-${String(title).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}-title`;
   return <section id={id} className="settings-group" aria-labelledby={titleId}>
-    <div className="settings-group-head">
+    <div className="settings-group-head spread">
       <div><h3 id={titleId}>{title}</h3>{description && <p>{description}</p>}</div>
       {action}
     </div>
@@ -191,18 +247,19 @@ export function SettingsGroup({ id, title, description, action, children }) {
 // One setting: what it is on the left, its control on the right. setting:
 // the config key it shows, when it shows one (data-setting).
 export function SettingRow({ label, description, children, setting, id }) {
-  return <div className="setting-row" id={id} data-setting={setting}>
-    <span className="toggle-copy"><strong>{label}</strong>{description && <small>{description}</small>}</span>
+  return <div className="setting-row spread" id={id} data-setting={setting}>
+    <SettingText label={label} description={description} />
     <div className="setting-control">{children}</div>
   </div>;
 }
 
-// A toggle without visible text, for a row that names it already.
-export function Switch({ label, checked, onChange }) {
-  return <label className="setting-toggle switch-only">
-    <input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} aria-label={label} />
-    <span className="toggle-track" aria-hidden="true" />
-  </label>;
+// Match the visible and accessible names. A native select supplies a string.
+export function SettingSelect({ id, label, value, onChange, choices, children, ...row }) {
+  return <SettingRow label={label} {...row}>
+    <select id={id} value={value} onChange={event => onChange(event.target.value)} aria-label={label}>
+      {choices ? choices.map(([key, name]) => <option key={key} value={key}>{name}</option>) : children}
+    </select>
+  </SettingRow>;
 }
 
 export function Field({ label, hint, children }) {
@@ -210,7 +267,7 @@ export function Field({ label, hint, children }) {
 }
 
 export function Empty({ title, children }) {
-  return <div className="empty"><strong>{title}</strong>{children}</div>;
+  return <div className="empty subtext"><strong>{title}</strong>{children}</div>;
 }
 
 // What a copy button shows after a click ('Copied', 'Copy failed'), or null:
@@ -249,9 +306,9 @@ export const NavigationContext = createContext(null);
 // App.jsx: { autoDoneDays, showUsage }. Until they arrive usage stays hidden.
 export const PreferencesContext = createContext({ autoDoneDays: 7, showUsage: false });
 export const usePreferences = () => useContext(PreferencesContext);
-export function SettingsLink({ tab }) {
+export function SettingsLink({ tab, anchor }) {
   const navigate = useContext(NavigationContext);
-  return <button type="button" className="settings-link" onClick={() => navigate?.('settings', tab)}>{settingsPointer(tab)}</button>;
+  return <button type="button" className="settings-link" onClick={() => navigate?.('settings', tab, anchor)}>{settingsPointer(tab)}</button>;
 }
 
 // Two clicks: the first arms the button, the second confirms. Armed, it
@@ -272,18 +329,17 @@ export function ConfirmButton({ children, confirmLabel, onConfirm, className = '
 }
 
 // A search box with its magnifier. inputRef: to focus it (Ctrl+K).
-export function SearchField({ value, onChange, label, placeholder, maxLength, inputRef }) {
-  return <label className="search-field"><Icon name="search" size={15} />
-    <input ref={inputRef} type="search" value={value} onChange={event => onChange(event.target.value)} maxLength={maxLength}
-      placeholder={placeholder} aria-label={label} />
+export function SearchField({ value, onChange, label, inputRef, ...input }) {
+  return <label className="search-field hstack"><Icon name="search" size={15} />
+    <input {...input} ref={inputRef} type="search" value={value} onChange={event => onChange(event.target.value)} aria-label={label} />
   </label>;
 }
 
-// A line diff of text the model wrote or influenced (a skill, a bot's
-// notebook): every line is a text node, nothing in it is treated as markup.
-export function LineDiff({ diff, label }) {
-  return <pre className="skill-diff" aria-label={label}>
-    {diffLines(diff).map((line, index) => <span key={index} className={`diff-line diff-${line.kind}`}>{line.text}{'\n'}</span>)}
+// Changes and scripts supply parsed lines. Skills and notebooks supply
+// plain diffs. Render every line as text, including any embedded markup.
+export function LineDiff({ diff, label, lines = diffLines(diff), className = 'skill-diff' }) {
+  return <pre className={className} aria-label={label}>
+    {lines.map((line, index) => <span key={index} className={`diff-line diff-${line.kind}`}>{line.text}{'\n'}</span>)}
   </pre>;
 }
 
@@ -314,8 +370,8 @@ export function RenameField({ title, onDone, className, label }) {
 // it, open or closed. onOpen: called as the row opens. focused: a nonce;
 // each new one opens the row and brings it into view. icon: shown before the
 // title, such as what kind of thing the row is. Other props (data-*) go to
-// the row.
-export function ExpandableRow({ title, sub, meta, icon, children, footer, onOpen, focused, ...rest }) {
+// the row. With a primary action, a separate button expands the details.
+export function ExpandableRow({ title, sub, meta, icon, controls, onSelect, detailsLabel, children, footer, onOpen, focused, ...rest }) {
   const [open, setOpen] = useState(false);
   const row = useRef(null);
   useEffect(() => {
@@ -326,12 +382,16 @@ export function ExpandableRow({ title, sub, meta, icon, children, footer, onOpen
   }, [focused]);
   const toggle = () => { if (!open) onOpen?.(); setOpen(!open); };
   const body = open && children;
+  const heading = <button type="button" className="row-head" aria-expanded={onSelect ? undefined : open} onClick={onSelect ?? toggle}>
+    {icon}
+    <div className="row-main"><div className="row-title hstack">{title}</div>{sub}</div>
+    {meta !== undefined && <div className="row-meta caption">{meta}</div>}
+    {!onSelect && <Icon name="chevron" size={16} />}
+  </button>;
   return <div className="row" ref={row} {...rest}>
-    <button type="button" className="row-head" aria-expanded={open} onClick={toggle}>
-      {icon}
-      <div className="row-main"><div className="row-title">{title}</div>{sub}</div>
-      {meta !== undefined && <div className="row-meta">{meta}</div>}
-    </button>
+    {controls ? <div className="row-top">{heading}{controls}
+      {onSelect && children && <IconButton icon="more" label={detailsLabel} aria-expanded={open} onClick={toggle} />}
+    </div> : heading}
     {(body || footer) && <div className="row-body">{body}{footer}</div>}
   </div>;
 }
@@ -348,17 +408,7 @@ export function whenLabel(iso, now = Date.now()) {
   const hours = Math.round(minutes / 60);
   if (Math.abs(hours) < 24) return relative.format(hours, 'hour');
   const days = Math.round(hours / 24);
-  if (Math.abs(days) < 7) {
-    const clock = formatDate(new Date(time), { hour: 'numeric', minute: '2-digit' });
-    return `${relative.format(days, 'day')}, ${clock}`;
-  }
+  if (Math.abs(days) < 7) return `${relative.format(days, 'day')}, ${formatTime(time)}`;
   const otherYear = new Date(time).getFullYear() !== new Date(now).getFullYear();
   return formatDate(new Date(time), { month: 'short', day: 'numeric', ...(otherYear ? { year: 'numeric' } : {}), hour: 'numeric', minute: '2-digit' });
-}
-
-export function formatTokens(count) {
-  if (!count) return '0';
-  if (count < 1000) return String(count);
-  if (count < 1_000_000) return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k`;
-  return `${(count / 1_000_000).toFixed(1)}M`;
 }

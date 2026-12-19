@@ -4,17 +4,13 @@
 // them. The keys here are made-up fixtures and are never printed.
 //
 // Most tests use an in-memory backend; one Windows test runs real DPAPI.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-key-store-"));
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home;
+const { root: fixture, home, teardown } = fixtureHome("key-store");
 delete process.env.API_KEY;
 
 const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
@@ -55,17 +51,12 @@ function useStore(options = {}) {
 }
 
 beforeEach(() => {
-  rmSync(CONFIG_DIR, { recursive: true, force: true });
+  removeTree(CONFIG_DIR);
   mkdirSync(CONFIG_DIR, { recursive: true });
   writeFileSync(CONFIG_PATH, "API_URL=https://gateway.example/v1\nAPI_KEY=sk-config-fixture\nMODEL=model-a\nSEARCH_PROVIDER=brave\nSEARCH_API_KEY=search-fixture\n");
   keys.resetKeyStoreForTests();
 });
-after(() => {
-  keys.resetKeyStoreForTests();
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+teardown(keys.resetKeyStoreForTests);
 
 test("under the test runner there is no store unless a test gives one, and keys stay in the files", () => {
   assert.equal(keys.keyStore().active, false);
@@ -76,7 +67,7 @@ test("under the test runner there is no store unless a test gives one, and keys 
   assert.equal(keys.keySavedNote(), "saved in plain text on disk");
 });
 
-test("the first read moves config keys into the store; while copies are kept the file still has them for an older Wingman", () => {
+test("the first read moves config keys into the store; while copies are kept the file still has them for an older Orion", () => {
   const backend = useStore();
   const config = readSavedConfig();
   assert.equal(config.API_KEY, "sk-config-fixture");
@@ -108,7 +99,7 @@ test("without copies, a migrated key leaves the file and is read back from the s
   assert.equal(config.API_KEY, "sk-config-fixture");
   assert.equal(config.SEARCH_API_KEY, "search-fixture");
   assert.ok(backend.calls.get > 0);
-  // A key saved through Wingman goes only to the store.
+  // A key saved through Orion goes only to the store.
   saveConfig({ API_KEY: "sk-new-config" });
   assert.doesNotMatch(configText(), /sk-new-config/);
   assert.equal(readSavedConfig().API_KEY, "sk-new-config");
@@ -129,7 +120,7 @@ test("a migrated config key is used only for the address it was saved for", () =
   assert.equal(readSavedConfig().API_KEY, "sk-config-fixture");
 });
 
-test("a key changed in the file by an older Wingman wins, and a copy it removed means the key was deleted", () => {
+test("a key changed in the file by an older Orion wins, and a copy it removed means the key was deleted", () => {
   const backend = useStore();
   readSavedConfig();
   writeFileSync(CONFIG_PATH, configText().replace("sk-config-fixture", "sk-changed-by-6.4"));
@@ -242,7 +233,7 @@ test("a store that cannot be read just now never loses a provider's key on the n
   assert.equal(providers.readProviders().providers[0].apiKey, "sk-provider-fixture");
 });
 
-test("an older Wingman after a migration without copies finds no key and asks for it again", () => {
+test("an older Orion after a migration without copies finds no key and asks for it again", () => {
   useStore({ keepPlainCopies: false });
   writeProvidersFile([provider()]);
   readSavedConfig(); providers.readProviders();
@@ -372,7 +363,7 @@ test("DPAPI: keys cross to PowerShell on stdin, never on its command line", () =
   assert.equal(request.items[0].path, join(fixture, "dpapi", "config-API_KEY.bin"));
   assert.equal(Buffer.from(request.items[0].data, "base64").toString("utf8"), "sk-dpapi-fixture");
   assert.match(runs[0].script, /Protect\(\$plain, \$entropy, \[Security\.Cryptography\.DataProtectionScope\]::CurrentUser\)/);
-  assert.match(runs[0].script, /Protect-EdithPath \$request\.directory \$true/);
+  assert.match(runs[0].script, /Protect-StorePath \$request\.directory \$true/);
   // A failure names no key.
   const failing = backends.dpapiBackend({ directory: join(fixture, "dpapi"), run: () => ({ code: 1, stdout: "", stderr: "bad sk-dpapi-fixture" }) });
   assert.throws(() => failing.put([{ name: "config:API_KEY", value: "sk-dpapi-fixture" }]), (error) => !error.message.includes("sk-dpapi-fixture"));
@@ -471,7 +462,10 @@ test("macOS and Linux keep the Microsoft 365 sign-in in the keyring across resta
   controller.abort(new Error("cancelled while waiting for the lock"));
   await assert.rejects(pending, /cancelled/);
   assert.deepEqual(await restarted.load(), record);
+  const over = store.version();
   assert.equal(await restarted.clear(), true);
+  assert.equal(await store.save(record, { over }), null, "a late refresh cannot undo sign-out");
+  assert.equal(store.readAccount(), null);
   assert.equal(backend.secrets.size, 0);
   assert.equal(await restarted.load(), null);
   // Without a keyring the sign-in stays in memory, as before.

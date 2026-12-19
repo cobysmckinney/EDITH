@@ -9,7 +9,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,15 +23,14 @@ import { installerDownloads } from "../src/update/install-release.js";
 import { findCurl } from "../src/update/curl.js";
 import { removeTreeSync } from "../src/core/remove-tree.js";
 
-const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const keys = generateReleaseKeyPair();
 const LOCK = JSON.stringify({ name: "edith", version: "1.0.0", packages: { "": { version: "1.0.0" }, "node_modules/dep": { version: "1.0.0" } } });
 // Every release carries this checkout's installer and updater.
-const BASE = { "package.json": "{\"name\":\"Wingman\",\"type\":\"module\"}", "package-lock.json": LOCK, ...installerSources() };
+const BASE = { "package.json": "{\"name\":\"Orion\",\"type\":\"module\"}", "package-lock.json": LOCK, ...installerSources() };
 
 // The signed files of one release (manifest and source archive).
 function release(version, commit, releasedAt, { channel = "stable", files = {}, archived = null, source = true } = {}) {
-  const all = { ...BASE, "src/main.js": `// Wingman ${version}`, ...files };
+  const all = { ...BASE, "src/main.js": `// Orion ${version}`, ...files };
   return releaseFiles(all, { keys, channel, version, commit, releasedAt, source, archived: archived?.(all) ?? null });
 }
 
@@ -93,14 +91,14 @@ test("the installer run again stages the newer release beside the installed copy
   assert.equal(site.requests.filter((path) => path.startsWith("source/")).length, 1, "the release's installer reuses the archive the bootstrap checked");
   assert.deepEqual(result, { status: "updated", directory: target, channel: "stable", version: "5.1.0", commit: TWO, from: "5.0.0", dependencies: "install_folder" });
 
-  // The installed copy itself is untouched: a running Wingman may be using it.
-  assert.equal(readFileSync(join(target, "src", "main.js"), "utf8"), "// Wingman 5.0.0");
+  // The installed copy itself is untouched: a running Orion may be using it.
+  assert.equal(readFileSync(join(target, "src", "main.js"), "utf8"), "// Orion 5.0.0");
   assert.equal(existsSync(join(target, "docs")), false);
   assert.equal(JSON.parse(readFileSync(join(target, "release.json"), "utf8")).version, "5.0.0");
   // The app's launcher starts the new release, and its updater sees nothing left to do.
   assert.deepEqual(readActive(target), { channel: "stable", stable: TWO, beta: null, previous: { stable: null, beta: null } });
   assert.equal(activeVersionEntry(target), join(versionPath(target, TWO), "src", "main.js"));
-  assert.equal(readFileSync(activeVersionEntry(target), "utf8"), "// Wingman 5.1.0");
+  assert.equal(readFileSync(activeVersionEntry(target), "utf8"), "// Orion 5.1.0");
   assert.equal(readFileSync(join(versionPath(target, TWO), "docs", "new.txt"), "utf8"), "new");
   const stamped = currentRelease(activeVersionRoot(target));
   assert.deepEqual([stamped.version, stamped.commit, stamped.checkout], ["5.1.0", TWO, false]);
@@ -150,7 +148,7 @@ test("changed dependencies get a shared set by lockfile, and releases nothing us
   assert.equal(realpathSync(join(versionPath(target, TWO), "node_modules")), realpathSync(join(shared, "node_modules")));
   assert.equal(readFileSync(join(versionPath(target, TWO), "node_modules", "dep", "index.js"), "utf8"), "export default 1;");
 
-  // A terminal Wingman still running 5.1.0 (the launcher's record) keeps it on disk.
+  // A terminal Orion still running 5.1.0 (the launcher's record) keeps it on disk.
   mkdirSync(join(target, "versions", "running"), { recursive: true });
   writeFileSync(join(target, "versions", "running", `${process.pid}.json`), JSON.stringify({ pid: process.pid, commit: TWO }));
   site.publish(release("5.2.0", THREE, "2026-11-23T10:00:00.000Z", withNewLock));
@@ -232,7 +230,7 @@ test("a failed update leaves the installed copy as it was", async (t) => {
   }
   // An unsigned manifest is refused before anything is touched.
   site.publish({ "channels/stable.json.sig": Buffer.from(signRelease(Buffer.from("something else"), keys.privateKey)) });
-  await assert.rejects(install({ directory: target, base: site.base, ...options }), /not signed by the Wingman release key/);
+  await assert.rejects(install({ directory: target, base: site.base, ...options }), /not signed by the Orion release key/);
   unchanged();
 });
 
@@ -241,10 +239,10 @@ test("a release published before the shared installer is refused, and nothing ch
   const { site, target } = await installed(t, options);
   const { [ "src/update/install-release.js"]: _, ...withoutInstaller } = BASE;
   for (const [name, files] of [["no source archive", release("5.1.0", TWO, "2026-11-22T10:00:00.000Z", { source: false })],
-    ["no installer", releaseFiles({ ...withoutInstaller, "src/main.js": "// Wingman 5.1.0" }, { keys, version: "5.1.0", commit: TWO, releasedAt: "2026-11-22T10:00:00.000Z" })]]) {
+    ["no installer", releaseFiles({ ...withoutInstaller, "src/main.js": "// Orion 5.1.0" }, { keys, version: "5.1.0", commit: TWO, releasedAt: "2026-11-22T10:00:00.000Z" })]]) {
     site.publish(files);
     site.requests.length = 0;
-    await assert.rejects(install({ directory: target, base: site.base, ...options }), /Wingman 5\.1\.0 \(stable\) was published before this installer/, name);
+    await assert.rejects(install({ directory: target, base: site.base, ...options }), /Orion 5\.1\.0 \(stable\) was published before this installer/, name);
     assert.deepEqual(site.requests, ["channels/stable.json", "channels/stable.json.sig"], `${name}: nothing is downloaded`);
     assert.deepEqual(names(join(target, "versions")), ["active.json"]);
     const fresh = folder(t);
@@ -329,6 +327,11 @@ test("--runtime-dir reaches the release's installer, which then works only in th
     { directory: target, channel: null, base: DEFAULT_BASE, runtimeDirectory: machineRuntimes });
   assert.deepEqual(installOptions(["--dir", target, "--channel", "beta"], {}), { directory: target, channel: "beta", base: DEFAULT_BASE });
   assert.throws(() => installOptions(["--dir", target, "--runtime-dir"], {}), /--runtime-dir needs a folder/);
+  const settings = { EDITH_UPDATE_URL: "https://first.test/", WINGMAN_UPDATE_URL: "https://prior.test/" };
+  const server = env => installOptions(["--dir", target], env).base;
+  assert.equal(server(settings), settings.WINGMAN_UPDATE_URL);
+  assert.equal(server({ ...settings, ORION_UPDATE_URL: "https://current.test/" }), "https://current.test/");
+  assert.throws(() => server({ ...settings, ORION_UPDATE_URL: "http://untrusted.test/" }), /HTTPS/);
 });
 
 test("the installer says what it did: installed, updated, or nothing to do", () => {
@@ -337,13 +340,13 @@ test("the installer says what it did: installed, updated, or nothing to do", () 
     const code = reportResult(result, { ...silentReporter, done: (label, detail) => lines.push(`${label} | ${detail}`), note: (text) => lines.push(text) });
     return { code, lines };
   };
-  assert.deepEqual(said({ status: "installed", directory: "/apps/edith", version: "5.1.0" }), { code: 0, lines: ["Installed Wingman 5.1.0 | /apps/edith"] });
+  assert.deepEqual(said({ status: "installed", directory: "/apps/edith", version: "5.1.0" }), { code: 0, lines: ["Installed Orion 5.1.0 | /apps/edith"] });
   const updated = said({ status: "updated", directory: "/apps/edith", version: "5.1.0", from: "5.0.0" });
   assert.equal(updated.code, 0);
-  assert.equal(updated.lines[0], "Updated Wingman 5.0.0 to 5.1.0 | /apps/edith");
-  assert.match(updated.lines[1], /starts the next time Wingman does/);
+  assert.equal(updated.lines[0], "Updated Orion 5.0.0 to 5.1.0 | /apps/edith");
+  assert.match(updated.lines[1], /next time you start Orion/);
   assert.deepEqual(said({ status: "up-to-date", directory: "/apps/edith", version: "5.1.0", channel: "beta" }),
-    { code: NOTHING_TO_DO, lines: ["Wingman 5.1.0 is up to date | beta channel, /apps/edith"] });
+    { code: NOTHING_TO_DO, lines: ["Orion 5.1.0 is up to date | beta channel, /apps/edith"] });
   for (const status of ["checkout", "too-old"]) {
     const { code, lines } = said({ status, directory: "/apps/edith" });
     assert.equal(code, NOTHING_TO_DO);
@@ -352,79 +355,78 @@ test("the installer says what it did: installed, updated, or nothing to do", () 
   }
 });
 
-// --- The shell wrappers, run again where Wingman is installed --------------------
+// --- The shell wrappers, run again where Orion is installed --------------------
 
 // install.sh with stand-ins for node and curl on PATH. The node stand-in
 // records its arguments and exits with STUB_EXIT, as install.mjs would.
 const unixOnly = { skip: !["linux", "darwin"].includes(process.platform) && "install.sh runs on macOS and Linux" };
 
-function runInstallSh(t, env = {}, installDirectory = (directory) => join(directory, "edith")) {
-  const directory = folder(t);
+function runInstallSh(directory, env = {}) {
   const stubs = join(directory, "stubs");
   mkdirSync(stubs);
   writeFileSync(join(stubs, "node"), `#!/usr/bin/env bash\nif [[ \${1:-} == -p ]]; then echo 24.11.0; exit 0; fi\nshift\necho "$*" >> "${directory}/arguments"\nexit \${STUB_EXIT:-0}\n`, { mode: 0o755 });
   writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
   mkdirSync(join(directory, "edith", "src"), { recursive: true });
   writeFileSync(join(directory, "edith", "src", "main.js"), "// installed");
-  const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
-    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: installDirectory(directory), EDITH_BIN_DIR: join(directory, "bin"), ...env } });
+  const result = spawnSync("bash", [join(import.meta.dirname, "../site/public/install.sh")], { cwd: directory, encoding: "utf8",
+    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: join(directory, "edith"), EDITH_BIN_DIR: join(directory, "bin"), ...env } });
   return { ...result, directory, passed: existsSync(join(directory, "arguments")) ? readFileSync(join(directory, "arguments"), "utf8").trim() : "" };
 }
 
 test("install.sh run again updates: it asks for a channel only when one was given, and says what happened", unixOnly, (t) => {
-  const updated = runInstallSh(t);
+  const updated = runInstallSh(folder(t));
   assert.equal(updated.status, 0, updated.stdout + updated.stderr);
-  assert.match(updated.stdout, /Updating Wingman/);
+  assert.match(updated.stdout, /Updating Orion/);
   assert.equal(updated.passed, `--dir ${join(updated.directory, "edith")}`, "no --channel: the copy keeps the one it follows");
-  assert.match(updated.stdout, /Wingman is updated\./);
+  assert.match(updated.stdout, /Orion is updated\./);
   assert.ok(existsSync(join(updated.directory, "bin", "edith")), "the edith command is written again");
 
-  const current = runInstallSh(t, { STUB_EXIT: "3", EDITH_CHANNEL: "beta" });
+  const current = runInstallSh(folder(t), { STUB_EXIT: "3", EDITH_CHANNEL: "beta" });
   assert.equal(current.status, 0, current.stdout + current.stderr);
   assert.equal(current.passed, `--dir ${join(current.directory, "edith")} --channel beta`);
-  assert.match(current.stdout, /Wingman is installed\. Nothing needed to change\./);
+  assert.match(current.stdout, /Orion is installed\. Nothing needed to change\./);
 
-  const failed = runInstallSh(t, { STUB_EXIT: "1" });
+  const failed = runInstallSh(folder(t), { STUB_EXIT: "1" });
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /Nothing was changed\./);
-  assert.doesNotMatch(failed.stdout + failed.stderr, /Nothing was installed|Wingman is installed/);
+  assert.doesNotMatch(failed.stdout + failed.stderr, /Nothing was installed|Orion is installed/);
 });
 
 test("install.sh writes the edith command with the install folder's real path", unixOnly, (t) => {
   // The launcher of a copy installed earlier does nothing when it is reached through a link.
-  const result = runInstallSh(t, {}, (directory) => {
-    symlinkSync(join(directory, "edith"), join(directory, "linked"));
-    return join(directory, "linked");
-  });
+  const directory = folder(t);
+  const linked = join(directory, "linked");
+  symlinkSync(join(directory, "edith"), linked);
+  const result = runInstallSh(directory, { EDITH_INSTALL_DIR: linked });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const command = readFileSync(join(result.directory, "bin", "edith"), "utf8");
   assert.ok(command.includes(` ${realpathSync(join(result.directory, "edith"))}/src/main.js "$@"`), command);
 });
 
-test("install.sh reads the WINGMAN_ settings and writes wingman beside edith; another program's wingman stays", unixOnly, (t) => {
-  // Only WINGMAN_ names: the harness's EDITH_ ones are cleared.
-  const renamed = (directory) => ({ EDITH_INSTALL_DIR: "", EDITH_BIN_DIR: "", WINGMAN_INSTALL_DIR: join(directory, "edith"), WINGMAN_BIN_DIR: join(directory, "wbin") });
-  const both = runInstallSh(t);
-  assert.equal(both.status, 0, both.stdout + both.stderr);
-  for (const name of ["wingman", "edith"]) assert.match(readFileSync(join(both.directory, "bin", name), "utf8"), /src\/main\.js "\$@"/);
-  assert.match(both.stdout, /Start it with: wingman/);
-
-  const directory = folder(t);
-  const stubs = join(directory, "stubs");
-  mkdirSync(stubs);
-  writeFileSync(join(stubs, "node"), `#!/usr/bin/env bash\nif [[ \${1:-} == -p ]]; then echo 24.11.0; exit 0; fi\nexit 0\n`, { mode: 0o755 });
-  writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
-  mkdirSync(join(directory, "edith", "src"), { recursive: true });
-  writeFileSync(join(directory, "edith", "src", "main.js"), "// installed");
-  mkdirSync(join(directory, "wbin"));
-  writeFileSync(join(directory, "wbin", "wingman"), "#!/bin/sh\necho another program\n", { mode: 0o755 });
-  const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
-    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, ...renamed(directory) } });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(readFileSync(join(directory, "wbin", "wingman"), "utf8"), "#!/bin/sh\necho another program\n");
-  assert.match(result.stdout, /wingman is another program's, so it was left as it is/);
-  assert.ok(existsSync(join(directory, "wbin", "edith")), "WINGMAN_BIN_DIR is where the commands go");
-  assert.match(result.stdout, /Start it with: edith/);
+test("install.sh honors WINGMAN_ settings and recommends the first available command without replacing other programs", unixOnly, (t) => {
+  const names = ["orion", "wingman", "edith"];
+  const other = "#!/bin/sh\necho another program\n";
+  for (const [taken, preferred] of [[[], "orion"], [["wingman"], "orion"], [["orion"], "wingman"], [["orion", "wingman"], "edith"], [names, null]]) {
+    const directory = folder(t);
+    const bin = join(directory, "wbin");
+    mkdirSync(bin);
+    for (const name of taken) writeFileSync(join(bin, name), other, { mode: 0o755 });
+    const result = runInstallSh(directory, {
+      EDITH_INSTALL_DIR: "", EDITH_BIN_DIR: "", WINGMAN_INSTALL_DIR: join(directory, "edith"), WINGMAN_BIN_DIR: bin,
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /Updating Orion/);
+    for (const name of names) {
+      const path = join(bin, name);
+      const command = readFileSync(path, "utf8");
+      if (taken.includes(name)) {
+        assert.equal(command, other);
+        assert.ok(result.stdout.includes(`Left the existing command at ${path} in place`), result.stdout);
+      } else assert.match(command, /src\/main\.js "\$@"/);
+    }
+    if (preferred) assert.ok(result.stdout.includes(`Start it with: ${preferred}\n`), result.stdout);
+    else assert.match(result.stdout, /Start it with: .*\/stubs\/node .*\/src\/main\.js/);
+  }
 });
 
 // install.ps1 in each PowerShell this computer has (test/powershells.js)
@@ -444,7 +446,7 @@ async function runInstallPs1(t, host, exitCode, env = {}) {
   const local = source.replace("$site = 'https://agent.ascii.computer'", `$site = 'http://127.0.0.1:${listener.address().port}'`);
   assert.notEqual(local, source, "the site address was replaced");
   writeFileSync(join(directory, "install.ps1"), local);
-  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "EDITH_CHANNEL"));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(ORION|WINGMAN|EDITH)_/i.test(name)));
   // Not spawnSync: the stand-in site above answers from this process.
   const child = spawnPowerShell(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
     { env: { ...environment, EDITH_INSTALL_DIR: join(directory, "EDITH"), EDITH_ELECTRON_PATH: process.execPath, ...env }, windowsHide: true });
@@ -457,7 +459,7 @@ async function runInstallPs1(t, host, exitCode, env = {}) {
 for (const host of everyPowerShell()) {
 test(`install.ps1 run again updates: it asks for a channel only when one was given, and says what happened (${host.image})`, windowsOnly, async (t) => {
   const failed = await runInstallPs1(t, host, 1);
-  assert.match(failed, /Updating Wingman/);
+  assert.match(failed, /Updating Orion/);
   // Run as an administrator (CI), the runtime folder under Program Files too (#983).
   assert.match(failed, /STAND-IN RAN --dir \S+EDITH( --runtime-dir .+\\Wingman\\electron)? END/, "no --channel: the copy keeps the one it follows");
   assert.match(failed, /Nothing was changed\./);
@@ -465,8 +467,8 @@ test(`install.ps1 run again updates: it asks for a channel only when one was giv
   // Updated, then the installed copy's own setup is looked for (this stand-in has none).
   const updated = await runInstallPs1(t, host, 0, { EDITH_CHANNEL: "beta" });
   assert.match(updated, /STAND-IN RAN --dir \S+EDITH --channel beta( --runtime-dir .+\\Wingman\\electron)? END/);
-  assert.match(updated, /Wingman is updated, but its setup did not finish/);
+  assert.match(updated, /Orion is updated, but its setup did not finish/);
   const current = await runInstallPs1(t, host, 3);
-  assert.match(current, /Wingman is installed, but its setup did not finish/);
+  assert.match(current, /Orion is installed, but its setup did not finish/);
 });
 }

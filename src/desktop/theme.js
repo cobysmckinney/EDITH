@@ -1,6 +1,6 @@
 // The window's theme (#747): Settings, General, Appearance chooses System,
 // Light or Dark (src/desktop/preferences.js). Electron's nativeTheme carries
-// it to every page Wingman shows (the window, the splash, the crash page, the
+// it to every page Orion shows (the window, the splash, the crash page, the
 // Files and Browser panels' own pages), whose stylesheets follow
 // prefers-color-scheme. Applied before the window opens, so the first frame
 // already has it.

@@ -2,12 +2,12 @@ import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import { removeTreeSync } from "../core/remove-tree.js";
 import { join } from "node:path";
 
-// Packages npm installs that Wingman never runs, removed from node_modules
+// Packages npm installs that Orion never runs, removed from node_modules
 // after npm ci. The Claude Agent SDK's optional dependencies are Claude Code
-// itself, about 400 MB for each platform: Wingman starts the user's own
+// itself, about 400 MB for each platform: Orion starts the user's own
 // Claude Code instead (#811, src/model-runtimes/claude-code.js).
 // @napi-rs/canvas is an optional dependency of pdfjs-dist for drawing pages:
-// Wingman reads a PDF's text and never draws one (src/pdf-worker.js), and the
+// Orion reads a PDF's text and never draws one (src/pdf-worker.js), and the
 // package is 38 MB of native code on Windows.
 export const UNUSED_PACKAGES = Object.freeze([{ scope: "@anthropic-ai", prefix: "claude-agent-sdk-" }, { scope: "@napi-rs", prefix: "canvas" }]);
 

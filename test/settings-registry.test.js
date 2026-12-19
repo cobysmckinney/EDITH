@@ -2,22 +2,14 @@
 // is defined once, readers take their defaults and ranges from it, a
 // misspelt key is reported once with the likely intended key, and /config
 // shows and changes settings.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-settings-registry-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+agentFixture("settings-registry");
 delete process.env.EDITH_KEEP_AWAKE;
 
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
@@ -25,7 +17,7 @@ const registry = await import("../src/settings-registry.js");
 const { readTunables, readSavedConfig, guidanceSharingEnabled, freshConfigWarnings } = await import("../src/config.js");
 const { readLearningConfig } = await import("../src/learning/state.js");
 const { normalizeMaxWorking } = await import("../src/desktop/chats.js");
-const { desktopSettingsChanges, changesNeedIdleChats, desktopSettingsSnapshot } = await import("../src/desktop/settings.js");
+const { desktopSettingsChanges, changesNeedIdleChats, desktopSettingsSnapshot, orderedSettingsWriter } = await import("../src/desktop/settings.js");
 const { safeConfig } = await import("../src/debug.js");
 const { configCommandText } = await import("../src/agent/config-command.js");
 const { HELP_TEXT } = await import("../src/agent/command-catalog.js");
@@ -33,15 +25,8 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 
 mkdirSync(CONFIG_DIR);
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
 beforeEach(() => config());
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 function sourceFiles(directory) {
@@ -52,7 +37,7 @@ function sourceFiles(directory) {
   });
 }
 
-test("every config key Wingman reads or writes is in the registry, and every registry key is used", () => {
+test("every config key Orion reads or writes is in the registry, and every registry key is used", () => {
   const known = new Set(registry.SETTINGS.flatMap((entry) => [entry.key, ...(entry.aliases ?? [])]));
   const patterns = [
     /\b(?:config|saved|readSavedConfig\(\))\??\.([A-Z][A-Z0-9_]{2,})\b/g,
@@ -74,7 +59,7 @@ test("every config key Wingman reads or writes is in the registry, and every reg
   for (const entry of registry.SETTINGS) assert.ok(used.has(entry.key), `${entry.key} is defined but nothing reads it`);
 });
 
-test("defaults are those Wingman always had", () => {
+test("defaults are those Orion always had", () => {
   const { tunables, warnings } = readTunables({});
   assert.deepEqual(warnings, []);
   assert.deepEqual({ ...tunables, confirmToolsSkip: [...tunables.confirmToolsSkip] }, {
@@ -96,10 +81,12 @@ test("defaults are those Wingman always had", () => {
 test("a misspelt key gets one warning naming the likely intended key; an unrelated one says it is ignored", () => {
   const { warnings } = readTunables({ MAX_TOOL_ROUND: "500", KEEPAWAKE: "0", SOMETHING_ELSE_ENTIRELY: "1" });
   assert.deepEqual(warnings, [
-    "MAX_TOOL_ROUND in ~/.edith/config is not a Wingman setting; did you mean MAX_TOOL_ROUNDS? It is ignored.",
-    "KEEPAWAKE in ~/.edith/config is not a Wingman setting; did you mean KEEP_AWAKE? It is ignored.",
-    "SOMETHING_ELSE_ENTIRELY in ~/.edith/config is not a Wingman setting; it is ignored.",
+    "MAX_TOOL_ROUND in ~/.edith/config is not an Orion setting; did you mean MAX_TOOL_ROUNDS? It is ignored.",
+    "KEEPAWAKE in ~/.edith/config is not an Orion setting; did you mean KEEP_AWAKE? It is ignored.",
+    "SOMETHING_ELSE_ENTIRELY in ~/.edith/config is not an Orion setting; it is ignored.",
   ]);
+  assert.equal(registry.nearestSettingKey("model"), "MODEL");
+  assert.equal(registry.nearestSettingKey("X".repeat(20_000)), null);
   // The old name of AGENTS_ENABLED is still a known key.
   assert.deepEqual(readTunables({ NOTES_ENABLED: "0" }).warnings, []);
   assert.equal(guidanceSharingEnabled({ NOTES_ENABLED: "0" }), false);
@@ -170,11 +157,11 @@ test("/config lists what is set and where it comes from, explains one setting an
     assert.doesNotMatch(text, /super-secret|search-secret/);
   }
   const explained = configCommandText("max_working_chats", { config: {}, env: {} });
-  assert.match(explained, /^MAX_WORKING_CHATS: Chats working at once/);
+  assert.match(explained, /^MAX_WORKING_CHATS: Concurrent tasks/);
   assert.match(explained, /Value: 4 \(default\); default 4\./);
   assert.match(explained, /whole number of at least 1 \(above 16 counts as 16\)/);
   assert.match(explained, /Also in Settings\./);
-  assert.match(configCommandText("MAX_TOOL_ROUND", { config: {}, env: {} }), /not a Wingman setting; did you mean MAX_TOOL_ROUNDS\?/);
+  assert.match(configCommandText("MAX_TOOL_ROUND", { config: {}, env: {} }), /not an Orion setting; did you mean MAX_TOOL_ROUNDS\?/);
 });
 
 test("/config KEY value checks and saves through the config file; default removes it; secrets, the model and busy chats are refused", () => {
@@ -196,7 +183,7 @@ test("/config KEY value checks and saves through the config file; default remove
   assert.equal(guidanceSharingEnabled(), true, "the older name is cleared with it");
   assert.match(configCommandText("MODEL other"), /part of the model connection/);
   assert.match(configCommandText("SEARCH_API_KEY abc"), /secret/);
-  assert.match(configCommandText("MAX_TOOL_ROUNDS 9", { busy: true }), /This chat is working/);
+  assert.match(configCommandText("MAX_TOOL_ROUNDS 9", { busy: true }), /A task is running/);
   assert.equal(readSavedConfig().MODEL, "fixture");
   assert.equal(readSavedConfig().SEARCH_API_KEY, undefined);
 });
@@ -209,6 +196,25 @@ test("/config SEARCH_PROVIDER leaves a saved key with the provider it was used w
   assert.equal(readTunables().warnings.length, 0, "the record is a known setting");
   assert.match(configCommandText("SEARCH_PROVIDER brave"), /saved: brave/);
   assert.equal(readSavedConfig().SEARCH_KEY_PROVIDER, "brave");
+});
+
+test("a busy config file cannot put earlier settings changes after newer ones", async () => {
+  const saved = [];
+  const lock = Promise.withResolvers();
+  const write = orderedSettingsWriter(async value => {
+    if (value === "first") await lock.promise;
+    if (value === "invalid") throw new Error("Invalid edit");
+    saved.push(value);
+    return value;
+  });
+  const first = write("first");
+  const invalid = assert.rejects(write("invalid"), /Invalid edit/);
+  const last = write("last");
+  await Promise.resolve();
+  assert.deepEqual(saved, []);
+  lock.resolve();
+  assert.deepEqual(await Promise.all([first, invalid, last]), ["first", undefined, "last"]);
+  assert.deepEqual(saved, ["first", "last"]);
 });
 
 test("desktop Settings checks its fields against the registry", () => {

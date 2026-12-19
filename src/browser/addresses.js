@@ -1,4 +1,4 @@
-// Small rules of Wingman's browser that need nothing from Electron: its user
+// Small rules of Orion's browser that need nothing from Electron: its user
 // agent, what the address bar opens, and where a download is saved.
 import { existsSync } from "node:fs";
 import { extname, join, win32 } from "node:path";
@@ -55,7 +55,7 @@ export function downloadPathTaken(path, entries, exists = existsSync) {
 
 // Page zoom steps, as other browsers have them (1 is 100 %). The browser's
 // own profile remembers a site's zoom for every tab of that site while
-// Wingman runs (Chromium keeps zoom per host).
+// Orion runs (Chromium keeps zoom per host).
 export const PAGE_ZOOM_FACTORS = Object.freeze([0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]);
 
 // The zoom factor after a step: direction "in", "out" or "reset".

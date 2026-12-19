@@ -1,23 +1,16 @@
 // Slash commands (src/agent/commands.js, src/agent/command-catalog.js).
 
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, rmSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-const fixture = mkdtempSync(join(tmpdir(), "edith-commands-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+import { agentFixture } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
+agentFixture("commands");
 delete process.env.MODEL_RUNTIME;
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 // LEARNING=off: these tests count model calls; a background learning review would add one.
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nLEARNING=off\n";
@@ -26,24 +19,7 @@ beforeEach(() => {
   config(); process.env.TOOL_MODE = "native"; process.env.MODEL = "fixture"; process.env.API_KEY = "fixture-not-a-secret";
   rmSync(APPROVALS_PATH, { force: true }); rmSync(PROVIDERS_PATH, { force: true });
 });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
-function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return ui;
-}
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
-async function agentWith(api, tools = [], ui = mockUi(), extra = {}) {
+async function agentWith(api, tools = [], ui = approvingUi(), extra = {}) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extra });
   await agent.start();
   return { agent, ui };
@@ -68,7 +44,7 @@ test("/schedule and the desktop schedule view say when the schedule file was set
     const { agent, ui } = await agentWith(async () => final());
     await agent.submit("/schedule");
     const shown = ui.events.filter(([name]) => name === "notice").map((event) => event[2]).join("\n");
-    assert.match(shown, /could not be read, so Wingman carried on from its last good copy/);
+    assert.match(shown, /could not be read, so Orion carried on from its last good copy/);
     assert.ok(shown.includes(kept()[0]));
     assert.match(shown, /Kept task/);
     assert.match(shown, /scheduler/i);
@@ -85,7 +61,7 @@ test("the command catalog drives /help, the picker list and unknown-command chec
   assert(COMMAND_DETAILS.some(({ command }) => command === "/skills run"));
   const { agent, ui } = await agentWith(async () => final());
   await agent.submit("/help");
-  assert(ui.events.some(([name, title, text]) => name === "notice" && title === "Wingman help" && text === HELP_TEXT));
+  assert(ui.events.some(([name, title, text]) => name === "notice" && title === "Orion help" && text === HELP_TEXT));
   await agent.submit("/definitely-not-a-command");
   assert(ui.events.some(([name, title, text]) => name === "notice" && title === "Error" && /Unknown command: \/definitely-not-a-command/.test(text)));
   agent.quit();

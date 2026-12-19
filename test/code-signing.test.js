@@ -1,18 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { needsSignature, signArguments, signingEnvironment, signingIdentity, signingIdentityWarning, signingSetup, signScripts, TIMESTAMP_URL } from '../scripts/code-signing.js';
 import { signingMode, signReleaseScripts } from '../scripts/release-build.js';
+import { temporaryFolder } from './helpers/fixture-home.js';
 
 const SETUP = { signtool: 'C:\\tools\\signtool.exe', dlib: 'C:\\tools\\dlib.dll', metadata: 'C:\\tools\\metadata.json', dotnetRoot: null };
 const BLOCK = '\r\n# SIG # Begin signature block\r\n# fixture\r\n# SIG # End signature block\r\n';
 
 function cache(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'edith-sign-test-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  return directory;
+  return temporaryFolder('orion-sign-test-', t);
 }
 
 // Stands in for signtool.exe: "sign" appends a signature block to each file,

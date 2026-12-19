@@ -1,30 +1,15 @@
 // The agent context contract (src/agent/agent-contract.js): each module in
 // AGENT_MODULES returns the functions it shares, createAgent puts them on ctx,
 // and every ctx.<name>(...) call in the agent modules names one of them.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { agentFixture } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-contract-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+agentFixture("contract");
 const { createAgent, AGENT_MODULES } = await import("../src/agent.js");
 const { createAgentContext } = await import("../src/agent/agent-state.js");
 const { installAgentModules, contextFunctionNames } = await import("../src/agent/agent-contract.js");
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 function mockUi() {
   const ui = { viewMode: "splash" };

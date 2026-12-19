@@ -7,7 +7,7 @@
 // to pass its stand-in. The lane runner also guards every test process
 // (test/helpers/machine-guard.js).
 //
-// NODE_TEST_CONTEXT is Node's own variable, not one of Wingman's
+// NODE_TEST_CONTEXT is Node's own variable, not one of Orion's
 // (src/env-names.js). It only ever stops a prompt from starting.
 export function refuseElevationUnderTests(what, env = process.env) {
   if (env?.NODE_TEST_CONTEXT) {

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureHome } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 // HOME and the workspace are set before src/ is imported; the fixture quits
 // the agents and removes the folder (with retries: a PowerShell child can
@@ -14,7 +15,7 @@ const fixture = fixtureHome("alongside", { workspace: true, env: {
 const { workspace } = fixture;
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { callsWith, final, scripted } = await import("./helpers/model-replies.js");
 const { decideApproval, parseRules, shellCommandRisk } = await import("../src/approvals.js");
 const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
@@ -36,23 +37,10 @@ const SAFE = process.platform === "win32" ? "Write-Output edith-safe" : "echo ed
 const marker = join(workspace, "marker.txt");
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
+  const ui = recordingUi();
   ui.approvals = [];
   ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return false; };
   return ui;
-}
-function callsWith(name, args) {
-  return finishReply({ role: "assistant", content: null, tool_calls: [{ id: "id-0", type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
-}
-const final = () => finishReply({ role: "assistant", content: "done" }, "stop");
-function scripted(...replies) {
-  let count = 0;
-  return async () => replies[Math.min(count++, replies.length - 1)];
 }
 async function runShell(command, ui = mockUi(), deps = {}) {
   rmSync(marker, { force: true });
@@ -160,7 +148,7 @@ test("headless runs refuse risky commands with an explanation and record only ca
   assert.equal(asked, 0);
   assert.equal(result.denied, true);
   assert.match(result.error, /flagged as risky \(Deletes files recursively/);
-  assert.match(result.error, /interactive Wingman session/);
+  assert.match(result.error, /interactive Orion session/);
   assert.match(result.error, /choose Always allow there/);
   assert.equal(existsSync(marker), false);
   const events = diagnosticEvents().filter((event) => event.event === "command_risk");

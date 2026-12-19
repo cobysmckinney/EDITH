@@ -1,12 +1,13 @@
-import React, { useEffect, useState, memo } from 'react';
-import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, ConfirmButton, ExpandableRow, Field, SearchField, useLatest, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
+import React, { useState, memo } from 'react';
+import { LoadError } from './LoadError.jsx';
+import { useFields, useSubmission } from './EditorForm.jsx';
+import { Button, FormError, LineDiff, PageHeader, Empty, ConfirmButton, ExpandableRow, Field, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   filterScripts, allTags, scriptBadges, runRequestText, runStatsText, diffLineKind, importFileLine, importedNotice, restoredNotice,
   SCRIPT_NAME_INPUT_PATTERN,
 } from './scripts-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 // Everything here is rendered as text: script code, diffs and descriptions
 // never become HTML.
@@ -20,9 +21,8 @@ function Badges({ script }) {
 function DiffView({ diff }) {
   if (!diff) return null;
   if (!diff.text) return <p className="page-note">{diff.note || 'No differences.'}</p>;
-  return <pre className="script-code script-diff" aria-label={`Changes from version ${diff.from} to ${diff.to}`}>
-    {diff.text.split('\n').map((line, index) => <span key={index} className={`diff-${diffLineKind(line)}`}>{line}{'\n'}</span>)}
-  </pre>;
+  const lines = diff.text.split('\n').map(text => ({ text, kind: diffLineKind(text) }));
+  return <LineDiff lines={lines} className="script-code script-diff" label={`Changes from version ${diff.from} to ${diff.to}`} />;
 }
 
 function Parameters({ parameters }) {
@@ -44,25 +44,19 @@ function Parameters({ parameters }) {
 // It holds a token for that file, never a path; a file with syntax errors has
 // no token and cannot be imported.
 function ImportForm({ preview, onImported, onCancel }) {
-  const [name, setName] = useState(preview.name);
-  const [description, setDescription] = useState(preview.description);
+  const { values: { name, description }, input } = useFields({ name: preview.name, description: preview.description });
   // The name of an existing script this import would add a version to.
   const [taken, setTaken] = useState(preview.exists ? preview.name : '');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const importable = Boolean(preview.token);
   const replaces = taken !== '' && taken === name.trim();
-  const submit = event => {
-    event.preventDefault();
-    setError('');
-    setBusy(true);
-    api.importScript(preview.token, { name: name.trim(), description: description.trim(), overwrite: replaces }).then(result => {
-      if (result.exists) setTaken(name.trim());
-      else if (result.error) setError(result.error);
-      else onImported(result);
-    }, problem => setError(problem.message)).finally(() => setBusy(false));
-  };
-  return <form className="editor" onSubmit={submit} aria-label="Import a script">
+  const { submit, saving, error, setError } = useSubmission(async () => {
+    if (!importable) return;
+    const result = await api.importScript(preview.token, { name: name.trim(), description: description.trim(), overwrite: replaces });
+    if (result.exists) setTaken(name.trim());
+    else if (result.error) setError(result.error);
+    else onImported(result);
+  });
+  return <form className="editor" onSubmit={submit} aria-busy={saving} aria-label="Import a script">
     <h2>Import {preview.file}</h2>
     <p className="page-note">{importFileLine(preview)}</p>
     {!importable && <>
@@ -71,88 +65,95 @@ function ImportForm({ preview, onImported, onCancel }) {
     </>}
     {preview.admin && <p className="page-note">Needs administrator rights{preview.admin.length ? `: ${preview.admin.join('; ')}` : ''}</p>}
     {preview.risks.length > 0 && <ul className="script-risks">{preview.risks.map(risk => <li key={`${risk.category}-${risk.label}`}>⚠ {risk.label}{risk.reason ? ` — ${risk.reason}` : ''}</li>)}</ul>}
-    {importable && <div className="editor-grid">
-      <Field label="Name" hint="Letters, digits, - and _. This is how Wingman and you refer to the script.">
-        <input value={name} onChange={event => setName(event.target.value)} maxLength={64} pattern={SCRIPT_NAME_INPUT_PATTERN} required autoFocus />
+    {importable && <fieldset className="editor-grid" disabled={saving}>
+      <Field label="Name" hint="Letters, digits, - and _. This is how Orion and you refer to the script.">
+        <input {...input('name')} maxLength={64} pattern={SCRIPT_NAME_INPUT_PATTERN} required autoFocus />
       </Field>
       <div className="wide"><Field label="Description" hint="What the script does. Taken from the script's own help when it has some.">
-        <textarea rows={3} value={description} onChange={event => setDescription(event.target.value)} maxLength={2000} required />
+        <textarea rows={3} {...input('description')} maxLength={2000} required />
       </Field></div>
-    </div>}
+    </fieldset>}
     <pre className="script-code" aria-label={`Contents of ${preview.file}`}><code>{preview.text}</code></pre>
     {replaces && <p className="page-note" role="status">A script named {taken} already exists. Importing saves this file as its next version; earlier versions are kept.</p>}
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
     <div className="editor-actions">
-      <button type="button" className="outline-button" onClick={onCancel}>{importable ? 'Cancel' : 'Close'}</button>
-      {importable && <button type="submit" className="primary-button" disabled={busy}>{replaces ? 'Import as a new version' : 'Import'}</button>}
+      <Button disabled={saving} onClick={onCancel}>{importable ? 'Cancel' : 'Close'}</Button>
+      {importable && <Button type="submit" variant="primary" disabled={saving}>{replaces ? 'Import as a new version' : 'Import'}</Button>}
     </div>
   </form>;
 }
 
-function ScriptDetail({ name, onCompose, onDeleted, onChanged, onError }) {
-  const [version, setVersion] = useState(null);
-  const [detail, setDetail] = useState(null);
+function ScriptDetail({ name, onCompose, onChanged, onError }) {
+  // Keep the picker focused while the selected version loads. Never show
+  // the previous version's code, risk notes or actions under the new number.
+  const [choice, setChoice] = useState(null);
   const [showDiff, setShowDiff] = useState(false);
   const [notice, setNotice] = useState('');
-  const reportError = useLatest(onError);
-  useEffect(() => {
-    let live = true;
-    api.script(name, version ?? undefined).then(value => { if (live) setDetail(value); }, error => reportError.current(error));
-    return () => { live = false; };
-  }, [name, version]);
-  if (!detail) return <p className="page-note">Loading…</p>;
-  const exportScript = () => api.exportScript(name).then(result => { if (result) setNotice(`Exported to ${result.path}`); }, onError);
-  const remove = () => api.deleteScript(name).then(onDeleted, onError);
-  // Saves the shown earlier version as the next version; nothing is removed.
-  const restore = () => api.restoreScript(name, detail.version).then(value => {
+  const request = useLoader(() => api.script(name, choice?.version), null, choice?.version);
+  const detail = request.data;
+  const versions = detail?.versions ?? choice?.versions;
+  const choose = version => { setChoice(version ? { version, versions } : null); setNotice(''); };
+  const { saving, run } = useSubmission(action => action(), onError);
+  const exportScript = async () => {
+    const result = await api.exportScript(name);
+    if (result) setNotice(`Exported to ${result.path}`);
+  };
+  const restore = async () => {
+    const value = await api.restoreScript(name, detail.version);
     setNotice(restoredNotice(detail, value));
     setShowDiff(false);
-    setDetail(value);
-    setVersion(null);
-    onChanged();
-  }, onError);
+    setChoice(null);
+    await onChanged();
+  };
+  const remove = () => api.deleteScript(name).then(onChanged);
+  const previous = detail && detail.version < detail.current_version;
   return <>
-    <p className="page-note">{detail.description}</p>
-    <p className="page-note">{runStatsText(detail, whenLabel)} · version {detail.version} of {detail.current_version} · {detail.origin === 'user' ? 'written by you' : detail.origin === 'learned' ? 'learned' : 'saved by Wingman'}</p>
-    {detail.modified_outside_wingman && <p className="load-error">script.ps1 was changed outside Wingman after it was saved.</p>}
-    {detail.requires?.admin?.required && <p className="page-note">Needs administrator rights: {detail.requires.admin.reasons.join('; ')}</p>}
-    {detail.risks?.length > 0 && <ul className="script-risks">{detail.risks.map(risk => <li key={`${risk.category}-${risk.label}`}>⚠ {risk.label}{risk.reason ? ` — ${risk.reason}` : ''}</li>)}</ul>}
-    <h3 className="section-title">Parameters</h3>
-    <Parameters parameters={detail.parameters} />
-    <div className="script-versions">
+    {versions && <div className="script-versions wrap-row">
       <label>Version{' '}
-        <select value={detail.version} onChange={event => setVersion(Number(event.target.value))} aria-label="Version">
-          {[...detail.versions].reverse().map(record => <option key={record.version} value={record.version}>
+        <select value={detail?.version ?? choice?.version} disabled={saving} onChange={event => choose(Number(event.target.value))} aria-label="Version">
+          {[...versions].reverse().map(record => <option key={record.version} value={record.version}>
             v{record.version} · {whenLabel(record.at)}</option>)}
         </select>
       </label>
-      {detail.version > 1 && <button type="button" className="outline-button small-button" onClick={() => setShowDiff(value => !value)} aria-pressed={showDiff}>
-        {showDiff ? 'Hide changes' : `Changes from v${detail.version - 1}`}</button>}
-      {detail.version < detail.current_version && <button type="button" className="outline-button small-button" onClick={restore}>Restore this version</button>}
-    </div>
-    {showDiff && <DiffView diff={detail.diff} />}
-    <pre className="script-code" aria-label={`${detail.name} version ${detail.version}`}><code>{detail.text}</code></pre>
+      {detail?.version > 1 && <Button small onClick={() => setShowDiff(value => !value)} aria-pressed={showDiff}>
+        {showDiff ? 'Hide changes' : `Changes from v${detail.version - 1}`}</Button>}
+      {previous && <Button small disabled={saving} onClick={() => run(restore)}>Restore this version</Button>}
+    </div>}
     {notice && <p className="page-note" role="status">{notice}</p>}
-    <div className="row-actions">
-      <button type="button" className="primary-button small-button" onClick={() => onCompose(runRequestText(detail))}>Ask Wingman to run</button>
-      <button type="button" className="outline-button small-button" onClick={exportScript}>Export…</button>
-      <ConfirmButton confirmLabel="Delete? Click again" onConfirm={remove}>Delete</ConfirmButton>
-    </div>
+    {!detail ? <LoadError request={request} label="this script" loading /> : <>
+      <p className="page-note">{detail.description}</p>
+      <p className="page-note">{runStatsText(detail, whenLabel)} · version {detail.version} of {detail.current_version} · {detail.origin === 'user' ? 'written by you' : detail.origin === 'learned' ? 'learned' : 'saved by Orion'}</p>
+      {detail.modified_outside_orion && <p className="load-error">script.ps1 was changed outside Orion after it was saved.</p>}
+      {detail.requires?.admin?.required && <p className="page-note">Needs administrator rights: {detail.requires.admin.reasons.join('; ')}</p>}
+      {detail.risks?.length > 0 && <ul className="script-risks">{detail.risks.map(risk => <li key={`${risk.category}-${risk.label}`}>⚠ {risk.label}{risk.reason ? ` — ${risk.reason}` : ''}</li>)}</ul>}
+      <h3 className="section-title">Parameters</h3>
+      <Parameters parameters={detail.parameters} />
+      {showDiff && <DiffView diff={detail.diff} />}
+      <pre className="script-code" aria-label={`${detail.name} version ${detail.version}`}><code>{detail.text}</code></pre>
+      <div className="row-actions">
+        {previous ? <Button small disabled={saving} onClick={() => choose(null)}>View current version</Button> : <>
+          <Button variant="primary" small disabled={saving} onClick={() => onCompose(runRequestText(detail))}>Ask Orion to run</Button>
+          <Button small disabled={saving} onClick={() => run(exportScript)}>Export…</Button>
+          <ConfirmButton disabled={saving} confirmLabel="Delete? Click again" onConfirm={() => run(remove)}>Delete</ConfirmButton>
+        </>}
+      </div>
+    </>}
   </>;
 }
 
-function ScriptRow({ script, onCompose, onDeleted, onChanged, onError }) {
-  return <ExpandableRow title={<><span>{script.name}</span> <span className="script-version">v{script.version}</span> <Badges script={script} /></>}
+function ScriptRow({ script, onCompose, onChanged, onError }) {
+  return <ExpandableRow title={<><span>{script.name}</span> <span className="script-version caption">v{script.version}</span> <Badges script={script} /></>}
     sub={<>
       <div className="row-sub">{script.description}</div>
       <div className="row-sub">{runStatsText(script, whenLabel)}{script.tags?.length ? ` · ${script.tags.join(', ')}` : ''}</div>
     </>}>
-    <ScriptDetail name={script.name} onCompose={onCompose} onDeleted={onDeleted} onChanged={onChanged} onError={onError} />
+    <ScriptDetail name={script.name} onCompose={onCompose} onChanged={onChanged} onError={onError} />
   </ExpandableRow>;
 }
 
 export const ScriptsPage = memo(function ScriptsPage({ refresh, onError, onCompose }) {
-  const { data, error, reload } = useLoader(api.scripts, refresh);
+  const library = useLoader(api.scripts, refresh);
+  const { data, reload } = library;
   const [query, setQuery] = useState('');
   const [preview, setPreview] = useState(null);
   const [notice, setNotice] = useState('');
@@ -163,11 +164,11 @@ export const ScriptsPage = memo(function ScriptsPage({ refresh, onError, onCompo
   const [tag, setTag] = useOfferedFilter(tags);
   const shown = filterScripts(scripts, query, tag);
   return <main className="page" aria-label="Scripts">
-    <PageHeader title="Scripts" description="PowerShell scripts that worked, saved as reusable, versioned tools. Wingman runs them with checked parameters after you approve.">
-      <button className="outline-button" onClick={chooseImport}><Icon name="plus" size={15} /> Import…</button>
-      <button className="outline-button" onClick={() => api.openFolder('scripts').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>
+    <PageHeader description="Reuse saved PowerShell scripts. Orion checks parameters and asks before running them.">
+      <Button icon="plus" iconSize={15} onClick={chooseImport}> Import…</Button>
+      <Button icon="folder" iconSize={15} onClick={() => api.openFolder('scripts').catch(onError)}> Open folder</Button>
     </PageHeader>
-    {error && <p className="load-error">{error}</p>}
+    <LoadError request={library} label="scripts" />
     {preview && <ImportForm key={preview.token ?? preview.path} preview={preview} onImported={imported} onCancel={() => setPreview(null)} />}
     {notice && <p className="form-ok" role="status">{notice}</p>}
     {data && (scripts.length
@@ -180,9 +181,9 @@ export const ScriptsPage = memo(function ScriptsPage({ refresh, onError, onCompo
           </select>}
         </div>
         {shown.length
-          ? <div className="rows">{shown.map(script => <ScriptRow key={script.name} script={script} onCompose={onCompose} onDeleted={reload} onChanged={reload} onError={onError} />)}</div>
+          ? <div className="rows">{shown.map(script => <ScriptRow key={script.name} script={script} onCompose={onCompose} onChanged={reload} onError={onError} />)}</div>
           : <Empty title="No matching scripts">Try other words or another tag.</Empty>}
       </>
-      : <Empty title="No saved scripts yet">When a script Wingman wrote works for you, ask it to save the script, or import a .ps1 file you already have. Saved scripts keep every version and can be run again with new parameters.</Empty>)}
+      : <Empty title="No saved scripts yet">When a script Orion wrote works for you, ask it to save the script, or import a .ps1 file you already have. Saved scripts keep every version and can be run again with new parameters.</Empty>)}
   </main>;
 });

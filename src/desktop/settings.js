@@ -5,7 +5,18 @@ import { configWarningList } from './config-warnings.js';
 
 const text = value => value === null || value === undefined ? '' : String(value);
 
-// The settings General shows and saves (src/settings-registry.js, `field`),
+// Another process can hold the config lock. Apply edits in arrival order
+// even then, and let the next edit through if the last one was rejected.
+export function orderedSettingsWriter(save) {
+  let pending = Promise.resolve();
+  return values => {
+    const write = () => save(values);
+    pending = pending.then(write, write);
+    return pending;
+  };
+}
+
+// The settings the desktop shows and saves (src/settings-registry.js, `field`),
 // by how a value travels: booleans as true/false, choices and optional
 // numbers as text ('' clears an optional number), whole numbers as numbers.
 const FIELDS = SETTINGS.filter(entry => entry.field);
@@ -34,7 +45,7 @@ export function desktopSettingsSnapshot(saved, env, agentsEnabled) {
   // STREAM_USAGE default as this process's requests use it.
   snapshot.agentsEnabled = agentsEnabled;
   snapshot.streamUsage = tunables.streamUsage;
-  // WINGMAN_KEEP_AWAKE (or EDITH_KEEP_AWAKE) in the environment wins over
+  // ORION_KEEP_AWAKE (or EDITH_KEEP_AWAKE) in the environment wins over
   // the saved value; Settings names the one that is set.
   const keepAwake = settingSource('KEEP_AWAKE', saved, env);
   snapshot.keepAwakeFromEnvironment = keepAwake.source === 'environment';

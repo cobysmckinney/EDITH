@@ -156,7 +156,7 @@ export function signScripts(files, setup, { cacheDirectory, run = spawnSync, env
   const targets = files.filter((file) => needsSignature(file.path));
   const signedByHash = new Map();
   let reused = 0;
-  const work = mkdtempSync(join(tmpdir(), "wingman-sign-"));
+  const work = mkdtempSync(join(tmpdir(), "orion-sign-"));
   try {
     const pending = [];
     for (const file of targets) {

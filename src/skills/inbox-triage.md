@@ -1,6 +1,6 @@
 # Inbox triage
 
-Turn a mailbox or chat backlog into a short list of decisions: what needs the user, what to reply, what to file. This workflow owns prioritization and reply policy. For a Microsoft 365 mailbox, use the graph tools (load_tools graph; graph_sign_in if graph_status says the user is not signed in): they read, search, draft and file mail directly, and every send asks the user. Otherwise, for web mail use browser (Wingman's own browser, when its tool group is listed): open the mailbox there, and if the site asks for a sign-in, show the tab and ask the user to sign in. Wingman does not control a desktop mail client: without either, say so rather than launching one from the shell. An installed tool from ~/.edith/tools beats both.
+Turn a mailbox or chat backlog into a short list of decisions: what needs the user, what to reply, what to file. This workflow owns prioritization and reply policy. For a Microsoft 365 mailbox, use the graph tools (load_tools graph; graph_sign_in if graph_status says the user is not signed in): they read, search, draft and file mail directly, and every send asks the user. Otherwise, for web mail use browser (Orion's own browser) with this bot's website sign-ins. If a site requires sign-in, show the tab for the user to sign in. During a scheduled run, report the need to sign in from that bot’s Browser and stop. Prefer a dedicated user-installed mail tool when available. If none of these tools are available, say so. Orion does not control a desktop mail client. Never launch one from the shell.
 
 ## When to use
 

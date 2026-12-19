@@ -1,5 +1,5 @@
 // Every method of the desktop bridge, declared once (#772). The tables
-// (./<domain>.js) give each method's path on window.wingman, its channel and
+// (./<domain>.js) give each method's path on window.orion, its channel and
 // the checks on its arguments; from them scripts/build-ipc.js writes
 // src/desktop/preload.cjs and the method tables in src/desktop/PROTOCOL.md,
 // and main.js's handle() checks every call with the same declaration
@@ -7,7 +7,6 @@
 // main (handle('<channel>', ...)), the website demo's stand-in or refusal
 // (site/demo/backend.js), then `npm run build:ipc`.
 import { CHECKS, ID_PATTERNS, RULES, SHAPES } from './contract.js';
-import rdp from './rdp.js';
 import app from './app.js';
 import artifacts from './artifacts.js';
 import automation from './automation.js';
@@ -21,12 +20,12 @@ import settings from './settings.js';
 import updates from './updates.js';
 
 // The tables, in the order the preload builds them.
-export const IPC_DOMAINS = Object.freeze({ chats, history, browser, rdp, artifacts, settings, library, automation, app, updates, connections, dictation });
+export const IPC_DOMAINS = Object.freeze({ chats, history, browser, artifacts, settings, library, automation, app, updates, connections, dictation });
 export const IPC_METHODS = Object.freeze(Object.values(IPC_DOMAINS).flat());
 
 // PROTOCOL.md's method tables: each one's result column (null: none).
 export const PROTOCOL_TABLES = Object.freeze({
-  chats: 'Returns', history: 'Returns', browser: 'Resolves to', rdp: 'Resolves to', artifacts: 'Resolves to', subagents: 'Resolves to',
+  chats: 'Returns', history: 'Returns', browser: 'Resolves to', artifacts: 'Resolves to', subagents: 'Resolves to',
   scripts: 'Resolves to', changes: 'Resolves to', updates: null, tour: 'Resolves to', 'unclean-exit': 'Resolves to',
   connections: 'Resolves to', dictation: 'Resolves to', learning: 'Returns',
 });

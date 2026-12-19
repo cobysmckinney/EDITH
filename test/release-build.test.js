@@ -7,8 +7,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { temporaryFolder, removeTree } from "./helpers/fixture-home.js";
 import { join } from "node:path";
 import { generateReleaseKeyPair } from "../src/update/signing.js";
 import { parseChannelManifest } from "../src/update/release.js";
@@ -28,17 +28,11 @@ const FINGERPRINT = "f".repeat(64);
 const COMMIT = "abcdef123456";
 const quiet = () => {};
 
-function temporary(t, prefix) {
-  const folder = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
-  return folder;
-}
-
 // A staged release (what --stage leaves) with one script to sign, a
 // dependencies archive built here for win32-x64, and linux-x64 reused from a
 // published deps release.
 function stagedRelease(t, { channel = "beta", tag = "nightly-20261212" } = {}) {
-  const out = temporary(t, "wingman-stage-");
+  const out = temporaryFolder("orion-stage-", t);
   const files = { "install.ps1": "Write-Output 'hi'\n", "src/main.js": "console.log('main');\n", "src/update/release-envelope.js": "// reader\n", "package.json": "{}\n" };
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(join(out, "tree", ...path.split("/").slice(0, -1)), { recursive: true });
@@ -72,8 +66,8 @@ function signedRelease(t, options) {
 }
 
 test("the signing catalog lists the release's PowerShell scripts, relative to itself", () => {
-  const catalog = signingCatalog(["install.ps1", "src/main.js", "scripts/Wingman.psm1", "scripts/Wingman.psd1", "site/public/install.sh"]);
-  assert.deepEqual(catalog.trim().split("\n"), [join("tree", "install.ps1"), join("tree", "scripts", "Wingman.psm1"), join("tree", "scripts", "Wingman.psd1")]);
+  const catalog = signingCatalog(["install.ps1", "src/main.js", "scripts/Orion.psm1", "scripts/Orion.psd1", "site/public/install.sh"]);
+  assert.deepEqual(catalog.trim().split("\n"), [join("tree", "install.ps1"), join("tree", "scripts", "Orion.psm1"), join("tree", "scripts", "Orion.psd1")]);
 });
 
 test("--seal writes the source asset, the new dependencies archive and the unsigned manifest with its assets", (t) => {
@@ -94,7 +88,7 @@ test("--seal writes the source asset, the new dependencies archive and the unsig
   });
   assert.equal(written.manifest.modules.builds["win32-x64"].asset, undefined, "the manifest keeps format 2's fields only");
   // deps/ is always there, so the workflow artifact of release/ and deps/ keeps both folders.
-  rmSync(join(out, "modules"), { recursive: true });
+  removeTree(join(out, "modules"));
   const reused = JSON.parse(readFileSync(join(out, "stage.json"), "utf8"));
   writeFileSync(join(out, "stage.json"), JSON.stringify({ ...reused, built: [] }));
   assert.equal(sealRelease({ out, log: quiet }).unsigned.depsTag, undefined);
@@ -175,7 +169,7 @@ test("the candidate is served in both layouts: copies from 27.1 and 6.4 read it,
 });
 
 test("check-active reads the channel's commit from versions/active.json", (t) => {
-  const folder = temporary(t, "wingman-active-");
+  const folder = temporaryFolder("orion-active-", t);
   mkdirSync(join(folder, "versions"));
   writeFileSync(join(folder, "versions", "active.json"), JSON.stringify({ channel: "beta", stable: "111111111111", beta: COMMIT }));
   assert.equal(checkActive(folder, "beta", `${COMMIT}7890abcdef1234567890abcdef12`), COMMIT);
@@ -212,7 +206,7 @@ test("draft uploads every asset and the new dependencies archive to drafts, chec
   const body = join(release, "..", "body.md");
   writeFileSync(body, "- A change\n");
   const target = "a".repeat(40);
-  assert.deepEqual(draftRelease({ release, deps, target, title: "Wingman 27.2 beta", bodyFile: body, gh: github.gh, log: quiet }),
+  assert.deepEqual(draftRelease({ release, deps, target, title: "Orion 27.2 beta", bodyFile: body, gh: github.gh, log: quiet }),
     { tag: "nightly-20261212", depsTag: "deps-ffffffffffff-r3" });
   const nightly = github.releases.get("nightly-20261212");
   assert.equal(nightly.draft, true);
@@ -297,7 +291,7 @@ test("the release body comes from release-notes.js when there is one, else from 
 });
 
 test("the bridge test installs a bridge target with its own installer, then updates it with its own code to the candidate", (t) => {
-  const folder = temporary(t, "wingman-bridge-");
+  const folder = temporaryFolder("orion-bridge-", t);
   const state = join(folder, "state");
   mkdirSync(state);
   writeFileSync(join(state, "bridge.json"), JSON.stringify({ targets: { stable: { commit: "ebf3893fa462" }, beta: { commit: "b96b4cdf92a0" } }, keep: [] }));

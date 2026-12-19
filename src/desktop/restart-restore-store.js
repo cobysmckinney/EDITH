@@ -6,12 +6,13 @@
 // by a process finishing chats, so it is not relied on (the renderer keeps
 // writing it too, for a release before this one; renderer/restart-restore.js).
 //
-// ~/.wingman/desktop-restart.json { chatId, text, at }: a file of its own,
+// ~/.orion/desktop-restart.json { chatId, text, at }: a file of its own,
 // which no older release reads.
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
-import { defineStore } from "../core/store.js";
+import { defineStore, jsonObjectParser } from "../core/store.js";
 import { CHAT_ID_PATTERN } from "./ids.js";
+import { workInProgress } from "./close-prompt.js";
 import { MAX_RESTORE_TEXT } from "./ipc/contract.js";
 
 export const RESTART_RESTORE_PATH = join(CONFIG_DIR, "desktop-restart.json");
@@ -20,7 +21,7 @@ export const RESTORE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 // The longest message-box text kept (as the renderer's restart-restore.js).
 export { MAX_RESTORE_TEXT };
 
-// { chatId, text } when value is a restore Wingman can bring back, else null.
+// { chatId, text } when value is a restore Orion can bring back, else null.
 export function restartRestoreOf(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   if (typeof value.chatId !== "string" || !CHAT_ID_PATTERN.test(value.chatId)) return null;
@@ -29,11 +30,7 @@ export function restartRestoreOf(value) {
 }
 
 const restoreStore = (path) => defineStore({ name: "desktop-restart", path, kind: "record", empty: () => null,
-  parse: (text) => {
-    const value = JSON.parse(text);
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Not a desktop-restart record.");
-    return value;
-  } });
+  parse: jsonObjectParser("Not a desktop-restart record.") });
 
 // Saves what the next window brings back; resolves once it is written.
 export async function saveRestartRestore(restore, { path = RESTART_RESTORE_PATH, now = Date.now() } = {}) {
@@ -61,9 +58,7 @@ export function takeRestartRestore({ path = RESTART_RESTORE_PATH, now = Date.now
 // not open the window's storage or the browser's sign-ins they hold (#998).
 export function restartWaitsMessage(count, scheduled = false) {
   if (scheduled) return count
-    ? "Chats and a scheduled run are still working. Restart once they finish."
-    : "A scheduled task or bot is still working. Restart once it finishes.";
-  if (!count) return null;
-  const chats = count === 1 ? "A chat is" : `${count} chats are`;
-  return `${chats} still working. Restart once ${count === 1 ? "it finishes" : "they finish"}, or stop ${count === 1 ? "it" : "them"} first.`;
+    ? "A scheduled task and other work are still in progress. Restart when they finish."
+    : "A scheduled task is running. Restart when it finishes.";
+  return count ? `${workInProgress(count)} Finish or stop all work before restarting.` : null;
 }

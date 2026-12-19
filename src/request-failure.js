@@ -127,7 +127,7 @@ function shortReason(error) {
   return withoutStatus.length > 300 ? `${withoutStatus.slice(0, 300)}…` : withoutStatus;
 }
 
-// The words for any failed request: Wingman's own sentence when the error
+// The words for any failed request: Orion's own sentence when the error
 // already has a kind (src/api.js), else one made from the SDK error.
 export function explainRequestFailure(error, target = {}) {
   if (typeof error?.failureKind === "string") return String(error.message);
@@ -154,7 +154,7 @@ export function describeRequestFailure(failure, error, target = {}) {
       return `${provider} has no chat endpoint at ${target.apiUrl || host}${http}. Check the address in Settings, AI model; most servers expect it to end in /v1.`;
     case "context_overflow":
       return `The request is larger than ${model}'s context window on ${provider}${failure.limit ? ` (${failure.limit.toLocaleString("en-US")} tokens)` : ""}. ` +
-        "Start a new chat with /new, or set the model's context window with /context window <tokens>.";
+        "Check the model’s limit with /context. Use /context window <tokens> to correct it, or /new to clear the active message history.";
     case "usage_limit":
       return `${provider} reports that its usage limit is reached${http}: ${shortReason(error) || "no reason given"}. Choose another provider with the model picker.`;
     case "rate_limit":

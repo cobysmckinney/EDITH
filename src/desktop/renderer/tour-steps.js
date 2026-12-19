@@ -1,12 +1,12 @@
 // The feature tour: what each step points at and says, and which steps to
 // show. One list serves both tours. The tour is four steps (#755): the message
-// box, watching Wingman work, answering it, and the sidebar. First launch
+// box, watching Orion work, answering it, and the sidebar. First launch
 // offers it on the welcome screen and never starts it by itself. After an
 // update, the steps whose `since` is newer than the release whose tour was
 // last seen show as "What's new".
 //
 // To announce a feature in a release: add a step with `since` set to the
-// first release of its line, in three parts: '27.2.0' for Wingman 27.2
+// first release of its line, in three parts: '27.2.0' for Orion 27.2
 // (src/update/version-scheme.js; a test checks the form). Nightlies toward
 // it (27.2.0-beta.20270415) show the step already, since the suffix is
 // ignored. `target` is a CSS selector; a step whose
@@ -23,72 +23,66 @@ import { versionLine } from '../../update/version-scheme.js';
 export const BASELINE = '1.0.0';
 
 export const TOUR_STEPS = [
-  { id: 'rename', since: '5.5.0', newsOnly: true, area: 'sidebar', target: '.sidebar-top .brand', title: 'EDITH is now Wingman',
-    body: 'A new name, a new look and a new icon. Everything else is as you left it: your chats, memory, skills, bots and settings are all still here, and your shortcuts now say Wingman.' },
-  { id: 'desktop-control', since: '27.1.0', newsOnly: true, area: 'chat', target: '#composer', title: 'Wingman no longer controls desktop apps',
-    body: 'Wingman no longer clicks and types in the apps on your screen, so it needs no extra driver that your organization would have to approve. Websites still work in Wingman\'s own browser, and files, documents, commands, Microsoft 365 and the clipboard work as before. A bot or scheduled task that used desktop apps says so in its report.' },
-  { id: 'settings-regrouped', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Settings, regrouped',
-    body: 'Settings has five tabs for everyday choices: General, Asking and safety, AI model, Accounts and Updates. Everything else is under Advanced: model details, subagents, web search, rules, tools and folders, usage and learning. No setting is gone.' },
-  { id: 'update-line', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Updates wait for you',
-    body: 'When an update is ready, a line under Settings says so, with Restart. Working chats keep going, and the open chat and what you typed come back. With a window open Wingman never restarts without your click. After an update, What\'s new shows here on the welcome screen.' },
-  { id: 'composer', since: BASELINE, area: 'chat', target: '#composer', title: 'Tell Wingman what you need',
-    body: 'Describe a task in plain words: research a question, sort out admin, or work on a website. Attach files or choose a folder with the clip below it, or drop files on it, and type / for commands.' },
-  { id: 'conversation', since: BASELINE, area: 'chat', target: '#conversation', title: 'Watch it work',
-    body: 'Each reply shows its steps live, with a status line, then folds them into a one-line summary. When Wingman works on a website, the Browser button above shows the page as it goes, and you can take over at any time.' },
-  { id: 'answer', since: BASELINE, area: 'chat', target: '#mode-chip', title: 'Answer when it asks',
-    body: 'When Wingman needs your approval or an answer, a card appears in the chat and the message box waits for you. The chip below the message box says how much this chat asks: Asks first, Works on its own or Plans first. Risky commands and Administrator actions always ask.' },
-  { id: 'sidebar', since: BASELINE, area: 'sidebar', target: '#sidebar', title: 'Your chats and places',
-    body: 'Start a new chat while another one works. A chat that needs you moves up to Needs you. Your bots are listed under the chats, and History, Skills and Memory have their own rows. Help, at the foot, has guides for common tasks.' },
+  { id: 'rename', since: '5.5.0', newsOnly: true, area: 'sidebar', target: '.sidebar-top', title: 'EDITH is now Orion',
+    body: 'Your messages, memories, skills, bots and settings are still here. Your shortcuts now say Orion.' },
+  { id: 'meet-orion', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '.bots-group', title: 'Switch between bots',
+    body: 'Orion is your main bot. Pick a bot in the sidebar or use Find a bot to get back to its messages and draft. History still holds your earlier work.' },
+  { id: 'bots-and-tasks', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#new-bot', title: 'Create a bot and schedule tasks',
+    body: 'Choose a template or start from scratch. Open Tasks beside the bot’s name to schedule work. Reports arrive in its messages. Upcoming shows the next runs for all bots.' },
+  { id: 'invite-bots', since: '27.1.0', newsOnly: true, area: 'chat', target: '#composer', title: 'Invite another bot with @',
+    body: 'Type @ and pick a bot to help with this request. Invited bots see the message and posts on a shared board. Earlier messages and attachments stay out of it. Your bot gives you one reply.' },
+  { id: 'panel', since: '27.1.0', newsOnly: true, area: 'chat', target: '#browser-toggle', title: 'Browse alongside your bot',
+    body: 'Open Browser to watch or take over a page. The bot’s name shows whose tabs you’re looking at. Give a bot separate sign-ins and a local folder in Manage. Orion can no longer control other desktop apps.' },
+  { id: 'settings-regrouped', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Find a setting',
+    body: 'Search for a setting by name. In Bots and tasks, edit one bot or set limits for all bots. Open Updates for release notes and restart when you’re ready.' },
+  { id: 'composer', since: BASELINE, area: 'chat', target: '#composer', title: 'Tell your bot what you need',
+    body: 'Try “What needs my attention today?” Attach a file with the paperclip, type @ to invite another bot or type / for commands.' },
+  { id: 'conversation', since: BASELINE, area: 'chat', target: '#conversation', title: 'Follow the work',
+    body: 'Watch the steps in each reply. Open Browser to see a page or take over. When the work is done, expand the summary to review it.' },
+  { id: 'answer', since: BASELINE, area: 'chat', target: '#mode-chip', title: 'Choose when to approve',
+    body: 'Choose Asks first, Works on its own or Plans first. Approvals appear above the message box. Risky commands and administrator actions always ask.' },
+  { id: 'sidebar', since: BASELINE, area: 'sidebar', target: '#sidebar', title: 'Pick up where you left off',
+    body: 'Use Orion for everything or choose New bot to add a specialist. Each bot keeps its own messages and draft. Open Tasks to schedule regular work.' },
   { id: 'modes', since: '5.0.0', newsOnly: true, area: 'chat', target: '#mode-chip', title: 'Choose how much it asks',
-    body: 'The chip below the message box says how this chat works. Asks first waits for your approval before every change. Works on its own makes changes without asking. Plans first looks around read-only and proposes a plan; approving it carries the plan out. Risky commands and Administrator actions always ask.' },
-  { id: 'browser', since: '5.3.0', newsOnly: true, area: 'chat', target: '#browser-toggle', title: 'Wingman\'s own browser',
-    body: 'Wingman has a browser built in, so it works on websites directly instead of steering yours. Open it here to watch a page as Wingman works, or to click and type yourself. Sign in to a site once and Wingman can work there; it asks you to take over for sign-ins, codes and CAPTCHAs.' },
+    body: 'Choose Asks first to approve each change or Works on its own to allow routine changes. Plans first lets you review a plan before the bot acts. Risky commands and Administrator actions always ask.' },
+  { id: 'browser', since: '5.3.0', newsOnly: true, area: 'chat', target: '#browser-toggle', title: 'Orion\'s own browser',
+    body: 'Open Browser to watch your bot work or take over for sign-ins, codes and CAPTCHAs. New bots have separate website sign-ins. Sign in here for this bot and its scheduled tasks.' },
   { id: 'artifacts', since: '5.5.0', newsOnly: true, area: 'chat', target: '#artifact-toggle', title: 'Documents you can see and keep',
-    body: 'Ask for a report, a one-pager, a slide deck or a spreadsheet and Wingman makes it as a real file: an HTML page, a PDF, a PowerPoint presentation or an Excel workbook. It opens beside the conversation in the Files panel. From there you can save a copy, open it in its own app, or ask Wingman to change it.' },
-  { id: 'panel', since: '27.1.0', newsOnly: true, area: 'chat', target: '#browser-toggle', title: 'One panel for the browser and files',
-    body: 'The tab strip is gone: the sidebar is the only list of chats. The browser and Files share one panel beside the chat, with a switch between them, and the panel always shows the chat in view: switch chats and it switches too, and it never jumps to another chat. Ctrl+Tab and Ctrl+1 to 9 move through the chats in the sidebar, and Ctrl+W closes the panel.' },
-  { id: 'chats', since: '5.0.0', newsOnly: true, area: 'sidebar', target: '#new-chat', title: 'Several chats at once',
-    body: 'Start a new chat while another one works. A chat that needs your approval or answer moves up to Needs you. The others are under Chats, newest first: a spinner shows one at work, and a check marks a result you have not read yet. Mark a chat Done when its work is finished: it moves to History and a new chat opens, and sending it a message brings it back. Pin one in its ⋯ menu to keep it at the top.' },
-  { id: 'places', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#places', title: 'Places with names',
-    body: 'Skills, Memory and History have their own rows in the sidebar, with Help and Settings at its foot; there is no More menu. A place opens in the middle of the window, in the chat\'s stead, and replaces the one shown before: Back to chat, Escape or Ctrl+W take you back. Usage is now in Settings, and the Artifacts panel is now called Files.' },
-  { id: 'done-pin', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#new-chat', title: 'Done, Pin and Delete',
-    body: 'Settle is now Done: a chat you mark Done moves to History and a new chat opens, and a message brings it back. Keep is now Pin, in the chat\'s ⋯ menu. A chat left idle for 7 days becomes Done by itself; change that in Settings. Delete a conversation from its ⋯ menu or in History.' },
-  { id: 'bots', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '.bots-group', title: 'Bots',
-    body: 'A bot is a task Wingman keeps doing, on a schedule or whenever you run it. Each run reads the bot\'s notebook and updates it with what it learned, so it gets better at the job. Your bots are listed under your chats with what each is doing or when it runs next. Click one to chat with it: ask what it found, tell it what to change, or have it do the task while you watch. Scheduled tasks are listed with them, with a clock. All bots opens them all.' },
-  { id: 'bots-and-tasks', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '.bots-group', title: 'Bots and scheduled tasks in one list',
-    body: 'Scheduled tasks are now listed with your bots, on the Bots page and under Bots in the sidebar: a scheduled task is a bot that does not learn from its runs. To make one a bot, edit it and turn on Learns from each run. Upcoming replaces the Schedule page and shows what runs next; /schedule opens it.' },
+    body: 'Ask for a report, a one-pager, a slide deck or a spreadsheet and Orion makes it as a real file: an HTML page, a PDF, a PowerPoint presentation or an Excel workbook. It opens beside the conversation in the Files panel. From there you can save a copy, open it in its own app, or ask Orion to change it.' },
+  { id: 'chats', since: '5.0.0', newsOnly: true, area: 'sidebar', target: '#new-bot', title: 'Create a specialist',
+    body: 'Start from a template or name your bot and tell it what to do. Choose a face and a color. Open Tasks after creating it to schedule work. Ctrl+N opens New bot.' },
+  { id: 'bots', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '.bots-group', title: 'Switch bots',
+    body: 'Click a bot to see its messages. Its face shows when it’s thinking, working or waiting for you. Ctrl+Tab cycles through bots. Ctrl+1 to Ctrl+9 go directly to a bot by position.' },
   { id: 'subagents', since: '5.0.0', newsOnly: true, title: 'Subagents',
-    body: 'For bigger tasks Wingman can hand parts to subagents (a researcher, a verifier, a worker) that run at the same time and report back. Their steps appear nested in the reply.' },
+    body: 'For bigger tasks Orion can hand parts to subagents (a researcher, a verifier, a worker) that run at the same time and report back. Their steps appear nested in the reply.' },
   { id: 'usage-pause', since: '5.0.0', newsOnly: true, title: 'Pauses on usage limits',
     body: 'When every provider is out of quota, a task pauses and continues by itself after the limit resets, instead of failing.' },
   { id: 'context', since: '5.1.0', newsOnly: true, area: 'chat', target: '#chat-menu-toggle', title: 'Fewer tokens for long work',
-    body: 'Wingman now fits each request to the model\'s context window and sends older results of a long task in shortened form. Activity and diagnostics, in the chat\'s ⋯ menu, shows how full the window is, or type /context.' },
+    body: 'Orion shortens older results to keep longer tasks within the model’s limits. Open Activity and diagnostics in the bot menu or type /context to see how much space is left.' },
   { id: 'live-output', since: '5.2.0', newsOnly: true, area: 'chat', target: '#conversation', title: 'See commands as they run',
     body: 'A running step now shows its output as it arrives. Expand it to follow along; when the step ends, its result takes the place of the live output.' },
   { id: 'dictation', since: '5.4.0', newsOnly: true, area: 'chat', target: '#dictate', title: 'Dictate instead of typing',
-    body: 'Click the microphone below the message box and speak: your words appear where the cursor is as you say them, punctuated. Pause, click again or press Enter to finish. Speech is turned into text on this computer and never leaves it. The first time, Wingman downloads the speech model once (about 660 MB).' },
-  { id: 'chat-folder', since: '5.3.0', newsOnly: true, area: 'chat', target: '#attach', title: 'A folder for each chat',
-    body: 'Choose Work in a folder… under the clip and Wingman works there: its file tools and commands start in that folder.' },
+    body: 'Click the microphone below the message box and speak: your words appear where the cursor is as you say them, punctuated. Pause, click again or press Enter to finish. Speech is turned into text on this computer and never leaves it. The first time, Orion downloads the speech model once (about 660 MB).' },
+  { id: 'chat-folder', since: '5.3.0', newsOnly: true, area: 'chat', target: '#attach', title: 'Choose a working folder',
+    body: 'Choose Work in a folder under the attachment button. The bot’s file tools and commands will start there.' },
   { id: 'microsoft-365', since: '5.3.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Microsoft 365',
-    body: 'Sign in to Microsoft 365 from Settings and Wingman can read and organise your mail, calendar and files. Anything that reaches other people or cannot be undone always asks first.' },
-  { id: 'learn', since: '5.3.0', newsOnly: true, area: 'chat', target: '#composer', title: 'Teach Wingman your procedures',
-    body: 'Type /learn with a folder of SOPs, a document, a page or a described workflow, and Wingman saves skills from it. Type /btw to ask a side question without interrupting the task.' },
-  { id: 'review-learning', since: '5.3.0', newsOnly: true, area: 'sidebar', target: '#nav-memory', title: 'Review what Wingman learned',
-    body: 'Memory shows where each memory came from, and you can undo learned ones. Correct a skill in Skills or just ask; suggested updates show as a diff.' },
-  { id: 'bot-chats', since: '5.3.0', newsOnly: true, area: 'sidebar', target: '.bots-group', title: 'Every bot run in its chat',
-    body: 'The report of each bot run now lands in that bot\'s chat, so you can ask about it right there.' },
+    body: 'Sign in to Microsoft 365 from Settings and Orion can read and organise your mail, calendar and files. Anything that reaches other people or cannot be undone always asks first.' },
+  { id: 'learn', since: '5.3.0', newsOnly: true, area: 'chat', target: '#composer', title: 'Teach Orion your procedures',
+    body: 'Type /learn with a folder of SOPs, a document, a page or a described workflow, and Orion saves skills from it. Type /btw to ask a side question without interrupting the task.' },
+  { id: 'review-learning', since: '5.3.0', newsOnly: true, area: 'sidebar', target: '.sidebar-tools', title: 'Review what Orion learned',
+    body: 'Open Tools and choose Memory to see where a memory came from and undo learned ones. In Skills, you can correct a procedure or review suggested edits.' },
+  { id: 'bot-chats', since: '5.3.0', newsOnly: true, area: 'sidebar', target: '.bots-group', title: 'Run reports from your bots',
+    body: 'Each bot sends its reports directly to you. Select the bot to read the latest report or ask a follow-up question.' },
   { id: 'web-browser', since: '5.2.0', newsOnly: true, title: 'More from the web',
-    body: 'Wingman now saves PDF, Word, Excel and PowerPoint files it finds online and reads them, and it never fetches addresses on your private network. In the browser it can also scroll, upload files and wait for a page to be ready.' },
+    body: 'Orion now saves PDF, Word, Excel and PowerPoint files it finds online and reads them, and it never fetches addresses on your private network. In the browser it can also scroll, upload files and wait for a page to be ready.' },
   { id: 'task-notes', since: '5.2.0', newsOnly: true, title: 'Notes for long tasks',
-    body: 'During long research Wingman keeps notes of what it found and where, so the findings stay with the chat even after older steps are shortened. /new clears them.' },
+    body: 'During long research, Orion keeps notes on what it found and where. The notes stay with the work even when Orion shortens older results. Use /new to clear the current context.' },
   { id: 'signed', since: '6.1.0', newsOnly: true, title: 'Signed for Windows',
-    body: 'Wingman\'s desktop runtime and its PowerShell scripts are now signed, so Windows protections such as Smart App Control are less likely to block them. This release also fixes many smaller problems and asks before more kinds of Microsoft 365 changes that reach other people.' },
+    body: 'Orion\'s desktop runtime and its PowerShell scripts are now signed, so Windows protections such as Smart App Control are less likely to block them. This release also fixes many smaller problems and asks before more kinds of Microsoft 365 changes that reach other people.' },
   { id: 'updates', since: '5.2.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Smoother updates',
-    body: 'Updates now download in the background, and only the files that changed. Restart to update opens the new version right away, while chats that are still working finish in the old one. Choose Stable or Beta in Settings, Updates. Files that older updates left behind are removed.' },
-  { id: 'tour', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'A tour of Wingman',
+    body: 'Orion downloads updates in the background. Restart after your bots finish. Choose Stable or Beta under Updates in Settings.' },
+  { id: 'tour', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'A tour of Orion',
     body: 'New users are offered a short tour on first launch, and updates show what changed, like this. Take the tour any time from Settings, Updates.' },
-  { id: 'help-guides', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#nav-help', title: 'Guides in Help',
-    body: 'Help now opens on short guides for common tasks: research, using a website, a morning inbox check, teaching Wingman a procedure, undoing something, and what Wingman can and cannot see. The full manual is still there, under Reference.' },
 ];
 
 // Compares release versions numerically ("5.10.0" is after "5.9.2"). A
@@ -107,11 +101,6 @@ export function compareVersions(a, b) {
 // (versionLine); "6.4" for 6.4.0.
 const majorMinor = version => versionLine(version) ?? String(version).split(/[-+]/)[0].split('.').slice(0, 2).join('.');
 
-function newsIntro(version, steps) {
-  return { id: 'news', title: `What's new in Wingman ${majorMinor(version)}`, list: steps.map(step => step.title),
-    body: 'A quick look at what changed in this update.' };
-}
-
 // The tour, for the welcome screen's offer or "Take the tour".
 export function fullTour() {
   return { kind: 'tour', steps: TOUR_STEPS.filter(step => !step.newsOnly) };
@@ -123,8 +112,10 @@ export function newsSince(seenVersion, version, steps = TOUR_STEPS) {
     compareVersions(step.since, seenVersion) > 0 && compareVersions(step.since, version) <= 0);
 }
 
-function newsTour(version, steps) {
-  return steps.length ? { kind: 'news', version, steps: [newsIntro(version, steps), ...steps] } : null;
+function newsTour(version, steps, title = `What's new in Orion ${majorMinor(version)}`) {
+  if (!steps.length) return null;
+  const intro = { id: 'news', title, list: steps.map(step => step.title), body: 'Pick a topic or explore them in order.' };
+  return { kind: 'news', version, steps: [intro, ...steps] };
 }
 
 // The "What's new" tour of the steps added after seenVersion, up to the
@@ -143,12 +134,12 @@ export function startupTour({ version, seenVersion } = {}) {
   return newsTour(version, newsSince(seenVersion, version));
 }
 
-// "What's new" on demand: the newest release (up to the installed one) that
-// added steps.
+// The guide can predate the installed release. Only the release notes
+// and the startup tour announce a version.
 export function latestNews(version, steps = TOUR_STEPS) {
   const releases = [...new Set(steps.map(step => step.since))]
     .filter(since => since !== BASELINE && compareVersions(since, version) <= 0)
     .sort(compareVersions);
   const newest = releases.at(-1);
-  return newest ? newsTour(newest, steps.filter(step => step.since === newest)) : null;
+  return newest ? newsTour(newest, steps.filter(step => step.since === newest), 'Feature guide') : null;
 }

@@ -10,19 +10,20 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { fixtureHome } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 const windows = process.platform === "win32";
 // HOME and the workspace are set before src/ is imported; after the tests
 // the harness runs the teardowns below, restores the environment and
 // removes the folder with retries (a child can still hold it on Windows).
 const harness = fixtureHome("elevation", { workspace: true });
-const { root: fixture, home, workspace } = harness;
+const { root: fixture, workspace } = harness;
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const elevation = await import("../src/elevation.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { callsWith, final, scripted } = await import("./helpers/model-replies.js");
 const { decideApproval, parseRules, declareCommandTools } = await import("../src/approvals.js");
 // The Windows admin pack is loaded only on Windows (src/features/windows-admin.js);
 // elsewhere run_shell_elevated is declared a local shell command here, as
@@ -115,23 +116,10 @@ function probePipe(name, send = "") {
 // --- agent harness ----------------------------------------------------------
 
 function mockUi(answer = false) {
-  const events = [];
-  const ui = { events, viewMode: "splash", approvals: [], admin: [] };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
+  const ui = recordingUi({ approvals: [], admin: [] });
   ui.adminSession = (view) => { ui.admin.push(view.active); };
   ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return answer; };
   return ui;
-}
-function callsWith(name, args) {
-  return finishReply({ role: "assistant", content: null, tool_calls: [{ id: "id-0", type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
-}
-const final = () => finishReply({ role: "assistant", content: "done" }, "stop");
-function scripted(...replies) {
-  let count = 0;
-  return async () => replies[Math.min(count++, replies.length - 1)];
 }
 async function runTool(name, args, ui = mockUi(), deps = {}, { quit = true } = {}) {
   const agent = createAgent(ui, { executeLlmCall: scripted(callsWith(name, args), final()), loadCustomTools: async () => [], ...deps });

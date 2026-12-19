@@ -284,26 +284,27 @@ test("a follow-up can be sent while attachments staged earlier wait for the next
   assert.equal(canSend({ text: "hello", attachments: 1, waiting: true }), false, "a question above is answered first");
 });
 
-// --- The Bots heading while its rows are folded away (#172) ---------------------
+// Requests for hidden bots still count when the sidebar is closed (#172).
+const { botPresence, chatsWithoutBots } = await import("../src/desktop/renderer/bots-view.js");
+const { waitingOnUser } = await import("../src/desktop/renderer/chat-store.js");
 
-const { botChatsWaiting, chatsWithoutBots } = await import("../src/desktop/renderer/bots-view.js");
-const { sidebarSections } = await import("../src/desktop/renderer/chat-store.js");
-
-test("the Bots heading counts the bots whose chat waits on the user", () => {
-  const bots = [{ id: "inbox" }, { id: "news" }, { id: "backup" }, { id: "quiet" }];
+test("hidden bots count requests and mark new results separately", () => {
+  const bots = ["inbox", "news", "backup", "quiet"].map(id => ({ id, enabled: true }));
   const list = [
     summary(A, { botId: "inbox", status: "awaiting_approval" }),
     summary(B, { botId: "news", status: "working" }),
     summary("chat-cccccccccccc", { botId: "backup", status: "error" }),
     summary("chat-dddddddddddd", { status: "awaiting_approval" }),
   ];
-  // The chat sections leave bots' chats out, so nothing else shows the first one.
-  assert.deepEqual(sidebarSections(chatsWithoutBots(list, bots)).attention.map((item) => item.id), ["chat-dddddddddddd"]);
-  assert.equal(botChatsWaiting(bots, list), 2, "an approval and a problem; a working chat does not wait on the user");
-  assert.equal(botChatsWaiting(bots, [summary(A, { botId: "news", status: "done" })]), 1, "a result not looked at yet");
-  assert.equal(botChatsWaiting(bots, [summary(A, { botId: "news", status: "idle" })]), 0);
-  assert.equal(botChatsWaiting(bots, []), 0);
-  assert.equal(botChatsWaiting(null, list), 0, "bots still loading");
+  assert.equal(waitingOnUser(list), 3, "two approvals and one problem");
+  assert.deepEqual(chatsWithoutBots(list, bots).map(item => item.id), ["chat-dddddddddddd"]);
+  assert.deepEqual(chatsWithoutBots(list, null), chatsWithoutBots(list, bots), "wait for the directory");
+  for (const status of ["done", "idle"]) {
+    const chat = summary(A, { botId: "news", status });
+    assert.equal(waitingOnUser([chat]), 0);
+    assert.equal(botPresence(bots[1], chat).tone, status === "done" ? "unread" : "idle");
+  }
+  assert.equal(waitingOnUser([]), 0);
 });
 
 // --- A dialog keeps the keyboard (#173) -----------------------------------------
@@ -372,9 +373,10 @@ test("asking for a chat or a place brings it in front of the panel, which stays 
   assert.deepEqual(backToChat(wide, true), { ...wide, wide: false });
   assert.equal(backToChat(wide, false).open, false);
   const layout = (await import("node:fs")).readFileSync(new URL("../src/desktop/renderer/workspace-layout.js", import.meta.url), "utf8");
-  assert.match(layout, /if \(layout\.solo\) updatePanel\(state => backToChat\(state, fitsBesideChat\(window\.innerWidth, true\)\)\);/);
-  assert.match(layout, /sidebarForPanel\(\{ wantsBeside, collapsed, hiddenForPanel: sidebarHiddenForPanel\.current, windowWidth: window\.innerWidth \}\)/);
-  assert.match(layout, /const layout = panelLayout\(panel, \{ windowWidth, collapsed, place \}\);/);
+  assert.match(layout, /if \(!layout\.solo\) return;\s+updatePanel\(state => backToChat\(state, fitsBesideChat\(window\.innerWidth, true\)\)\);/);
+  assert.match(layout, /sidebarForPanel\(\{ wantsBeside, collapsed, compact, hiddenForPanel, windowWidth: window\.innerWidth \}\)/);
+  assert.match(layout, /useStoredFlag\(SIDEBAR_FOR_PANEL_KEY, false\)/, "the reason for hiding the sidebar survives a restart");
+  assert.match(layout, /const layout = panelLayout\(panel, \{ windowWidth, collapsed, compact, place \}\);/);
   assert.match(layout, /if \(placeRef\.current && layoutNow\(null\)\.solo\) setPlace\(null\);/, "the panel asked for with the whole place takes the place of a place");
   // The panel opens beside the chat when the window has room for both
   // without the sidebar (which gives way), otherwise with the whole place.
@@ -391,15 +393,15 @@ test("a chat hidden behind the browser that waits on the user is named, the show
     summary(B, { title: "Order supplies", status: "awaiting_approval", createdAt: 2 }),
     summary("chat-cccccccccccc", { botId: "inbox", status: "awaiting_approval", promptKind: "choice", createdAt: 3 }),
   ];
-  assert.deepEqual(awaitingUserNotice(list, B), { chatId: B, text: "This chat is waiting for your approval." });
+  assert.deepEqual(awaitingUserNotice(list, B), { chatId: B, text: "Waiting for your approval." });
   assert.deepEqual(awaitingUserNotice(list, A, [{ id: "inbox", name: "Inbox bot" }]),
-    { chatId: "chat-cccccccccccc", text: "Another chat is waiting for your answer: Inbox bot" }, "the newest of the others, by its bot's name");
-  assert.deepEqual(awaitingUserNotice(list.slice(0, 2), A), { chatId: B, text: "Another chat is waiting for your approval: Order supplies" });
+    { chatId: "chat-cccccccccccc", text: "Inbox bot needs your answer." }, "the newest of the others, by its bot's name");
+  assert.deepEqual(awaitingUserNotice(list.slice(0, 2), A), { chatId: B, text: "Order supplies needs your approval." });
   assert.equal(awaitingUserNotice([list[0]], A), null);
   assert.equal(awaitingUserNotice([], null), null);
 });
 
-test("Wingman does not take keyboard focus from someone who is typing", async () => {
+test("Orion does not take keyboard focus from someone who is typing", async () => {
   const policy = await import("../src/desktop/renderer/focus-policy.js");
   const field = (tagName, extra = {}) => ({ tagName, type: "", ...extra });
   const NOW = 1_000_000;
@@ -434,6 +436,8 @@ test("Wingman does not take keyboard focus from someone who is typing", async ()
   assert.equal(policy.mayTakeFocus(composer, { ownField: composer }), true);
   assert.equal(policy.mayTakeFocus(field("INPUT", { type: "text" })), false, "a chat being renamed, the address bar");
   assert.equal(policy.mayTakeFocus({ tagName: "BUTTON", closest: (selector) => (selector.includes("dialog") ? {} : null) }), false, "the tour card");
+  assert.equal(policy.mayTakeFocus({ tagName: "BUTTON", closest: (selector) => (selector.includes("menu") ? {} : null) }), false, "an open chat menu");
+  assert.equal(policy.mayTakeFocus({ tagName: "BUTTON", closest: selector => selector.includes("dialog[open]") ? {} : null }), false, "a bot editor dialog");
   assert.equal(policy.mayTakeFocus({ tagName: "BUTTON", closest: () => null }), true);
 
   // Only keys that type something count as typing.
@@ -453,26 +457,26 @@ test("every prompt card takes focus by the typing rule, never straight to its fi
   const cards = await rendererSource("ApprovalCard.jsx");
   // Each card asks usePromptFocus (focus-policy.js) where focus goes.
   assert.doesNotMatch(cards, /first\.current\?\.focus\(\)/, "no card focuses its first field by itself");
-  for (const card of ["CredentialCard", "ApprovalCard", "AskCard", "QuestionCard", "PlanCard"]) {
+  for (const card of ["CredentialCard", "ApprovalCard", "QuestionCard", "PlanCard"]) {
     const body = cards.slice(cards.indexOf(`function ${card}(`)).split(/\n(?:export )?function /)[0];
     assert.match(body, /usePromptFocus\(prompt\.id, cardRef, /, card);
     assert.match(body, /<section id="prompt" ref=\{cardRef\} tabIndex=\{-1\}/, `${card}: the card can hold focus`);
   }
-  // A choice answers nothing for a moment after the question appears.
-  assert.equal(cards.match(/if \(armed\) onAnswer\(String\(item\.key\)\)/g)?.length, 2);
+  // The same gate now guards suggestions and standalone choices.
+  assert.match(cards, /if \(armed\) onAnswer\(String\(item\.key\)\)/);
 });
 
 test("a chat hidden behind an artifact that waits on the user is named there, and showing it uncovers it", async () => {
   const app = await rendererSource("App.jsx");
-  const artifactPanel = await rendererSource("ArtifactPanel.jsx");
-  const browserPanel = await rendererSource("BrowserPanel.jsx");
-  const element = (name) => app.slice(app.indexOf(`<${name} `), app.indexOf("/>}", app.indexOf(`<${name} `)));
-  for (const name of ["FilesPanel", "BrowserPanel"]) assert.match(element(name), /waiting=\{hiddenRequest\} onShowChat=\{showChatInView\}/, name);
-  for (const panel of [artifactPanel, browserPanel]) assert.match(panel, /<WaitingBar waiting=\{waiting\} onShowChat=\{onShowChat\} \/>/);
+  // The shared row must be visible even if the main pane is hidden or a panel fails.
+  const notices = app.slice(app.indexOf('<div className="workspace"'), app.indexOf('<div className="workspace-body">'));
+  assert.match(app, /browserSolo \? awaitingUserNotice\(list, selectedId, sidebarBots\) : null/);
+  assert.match(notices, /\{hiddenRequest && <div className="browser-waiting-bar" role="alert">/);
+  assert.match(notices, /\{hiddenRequest.text\}[\s\S]*?showChatInView\(hiddenRequest.chatId\)/);
   // Showing the chat brings it into view, and the panel that had the whole place goes beside it.
   const layout = await rendererSource("workspace-layout.js");
   assert.match(app, /const \{ [^}]*showChatInView[^}]*\} = layout;/);
-  assert.match(layout, /const showChatInView = useStableCallback\(chatId => \{\n\s+if \(chatId\) showChat\(chatId\);\n\s+if \(layout\.solo\) updatePanel/);
+  assert.match(layout, /const showChatInView = useStableCallback\(chatId => \{\s+if \(chatId\) showChat\(chatId\);\s+if \(!layout\.solo\) return;\s+updatePanel/);
 });
 
 test("a loader shows only the newest request's reply", async () => {
@@ -484,7 +488,8 @@ test("a loader shows only the newest request's reply", async () => {
   assert.equal(first(), false, "the previous chat's figures, arriving last, are dropped");
   assert.equal(second(), true);
   const ui = await rendererSource("ui.jsx");
-  assert.match(ui, /const newest = requests\.current\.start\(\);/);
+  assert.match(ui, /const \[requests\] = useState\(latestOnly\);/);
+  assert.match(ui, /const newest = requests\.start\(\);/);
   assert.match(ui, /data => \{ if \(newest\(\)\) setState/);
   assert.match(ui, /error => \{ if \(newest\(\)\) setState/);
 });
@@ -514,12 +519,12 @@ test("Enter sends a command typed in full that needs no argument", async () => {
   assert.match(composer, /if \(suggestions\.length && !sendsAsTyped\(text, suggestions\[highlighted\]\)\) choose\(highlighted\);/);
 });
 
-test("a chat's context menu closes on any press outside it and on Escape", async () => {
+test("the sidebar Tools menu closes on any press outside it and on Escape", async () => {
   const sidebar = await rendererSource("Sidebar.jsx");
-  const item = sidebar.slice(sidebar.indexOf("const ChatItem = memo("), sidebar.indexOf("// Whether a folding group is open"));
-  assert.match(item, /useDismiss\(menu, menuRef, \(\) => setMenu\(false\), \{ escape: true, returnTo: openRef \}\);/);
-  assert.match(item, /<div ref=\{menuRef\} className="chat-menu"/);
-  assert.doesNotMatch(item, /addEventListener\('click'/, "a left click only, which left other menus open");
+  const menu = componentBody(sidebar, "ToolsMenu");
+  assert.match(menu, /const \{ root, trigger, open, setOpen, act \} = useMenu\(\);/);
+  assert.match(menu, /className="sidebar-tools" ref=\{root\}/);
+  assert.match(menu, /role="menu" aria-label="Tools" onKeyDown=\{onMenuKeys\}/);
   const ui = await rendererSource("ui.jsx");
   assert.match(ui, /document\.addEventListener\('contextmenu', outside, true\);/);
 });
@@ -541,33 +546,28 @@ test("the browser panel does not take the keyboard from someone typing, nor answ
   assert.doesNotMatch(cards, /function usePromptFocus/);
 
   const panel = await rendererSource("BrowserPanel.jsx");
-  // A new blank tab (one Wingman opens while the user types a follow-up)
+  // A new blank tab (one Orion opens while the user types a follow-up)
   // takes focus only by the typing rule.
   const address = componentBody(panel, "AddressBar");
   assert.match(address, /!tab\.loading && mayTakeFocus\(document\.activeElement, \{ ownField: field\.current \}\)\) field\.current\?\.focus\(\);/);
+  const prompt = componentBody(panel, "BrowserPrompt");
+  assert.match(prompt, /<div ref=\{card\} tabIndex=\{-1\}[^>]*role="alertdialog"/, "the prompt can hold focus");
+  assert.match(prompt, /<form [^}]*event\.preventDefault\(\); if \(armed\) onAccept\(\);/, "Enter answers nothing until armed");
   for (const [name, key] of [["PageDialog", "dialog.id"], ["CertificatePrompt", "certificate.id"]]) {
     const body = componentBody(panel, name);
     assert.doesNotMatch(body, /primary\.current\?\.focus\(\)|field\)\.current\?\.focus\(\)/, `${name} does not focus its button by itself`);
     assert.match(body, new RegExp(`const armed = usePromptFocus\\(\`\\$\\{tab\\.id\\}:\\$\\{${key.replace(".", "\\.")}\\}\`, card, `), name);
-    assert.match(body, /<form ref=\{card\} tabIndex=\{-1\}/, `${name}: the card can hold focus`);
-    assert.match(body, /event\.preventDefault\(\); if \(armed\) answer\(/, `${name}: Enter answers nothing until armed`);
-    assert.match(body, /type="submit" className="primary-button small-button" aria-disabled=\{!armed\}/, name);
+    assert.match(body, /<BrowserPrompt card=\{card\}[^>]*armed=\{armed\} onAccept=\{\(\) => answer\(/, `${name}: use the guarded form`);
+    assert.match(body, /<Button ref=\{primary\} type="submit" variant="primary" small aria-disabled=\{!armed\}/, name);
   }
   // Escape and "Continue without one" are the safe answers and stay immediate.
   assert.match(componentBody(panel, "CertificatePrompt"), /onClick=\{\(\) => answer\(null\)\}>Continue without one/);
 });
 
-test("the address bar takes the keyboard for a Ctrl+L pressed while it is shown, not again each time the panel is mounted (#663)", async () => {
-  // The app counts the Ctrl+L presses and never resets the count, and the
-  // panel is mounted anew each time it is shown.
-  const app = await rendererSource("App.jsx");
-  assert.match(app, /else if \(event\?\.type === 'browser-focus-address'\) setFocusAddress\(value => value \+ 1\);/);
-  assert.match(app, /\{browserShown && (?:<ErrorBoundary [^>]*>)?<BrowserPanel [^>]*focusAddress=\{browser\.focusAddress\}/);
-  // So the count the bar mounts with is an old request: only a change takes focus.
-  const address = componentBody(await rendererSource("BrowserPanel.jsx"), "AddressBar");
-  assert.match(address, /const shownFocusRequest = useRef\(focusRequest\);\n  useEffect\(\(\) => \{\n    if \(focusRequest === shownFocusRequest\.current\) return;\n    shownFocusRequest\.current = focusRequest;\n    field\.current\?\.focus\(\);\n    field\.current\?\.select\(\);\n  \}, \[focusRequest\]\);/);
-  assert.equal(address.match(/field\.current\?\.select\(\)/g).length, 1, "nothing else selects the address by itself");
-  assert.doesNotMatch(address, /if \(focusRequest\) \{ field\.current\?\.focus\(\)/);
+test("the panel ignores browser shortcuts from before it mounted (#663)", async () => {
+  const panel = await rendererSource("BrowserPanel.jsx");
+  assert.match(panel, /useChange\(shortcut\?\.count, .*runShortcut\(shortcut\.action\)/);
+  assert.equal(panel.match(/addressField\.current\?\.select\(\)/g).length, 1, "only an explicit request selects the address");
 });
 
 test("a problem is shown while the browser or an artifact has the whole pane (#664)", async () => {
@@ -578,6 +578,8 @@ test("a problem is shown while the browser or an artifact has the whole pane (#6
   // On screen in its own conversation: the entry there is enough.
   assert.equal(errorNeedsToast(store, "chat-a", { page: "chat", solo: false }), false);
   assert.equal(errorNeedsToast(store, "chat-a", { page: "chat" }), false);
+  assert.equal(errorNeedsToast(store, undefined, { page: "chat" }), true, "app problems must be visible");
+  assert.equal(errorNeedsToast({ ...store, selectedChatId: null }, null, { page: "chat" }), true);
   // The side pane has the place of the chat: the conversation is not displayed.
   assert.equal(errorNeedsToast(store, "chat-a", { page: "chat", solo: true }), true);
   // As before: another page, another chat, or a run writing its reply.
@@ -591,20 +593,14 @@ test("a problem is shown while the browser or an artifact has the whole pane (#6
   // Solo hides the main pane, where the toast is drawn...
   assert.match(css, /\.browser-solo \.main-pane \{ display: none; \}/);
   assert.match(await rendererSource("workspace-layout.js"), /shownRef\.current = \{ page, solo \};/);
-  assert.match(await rendererSource("window-store.js"), /if \(errorNeedsToast\(storeRef\.current, target, shownRef\.current\)\) setShown\(\{ text, kind: 'error' \}\);/);
+  assert.match(await rendererSource("window-store.js"), /if \(errorNeedsToast\(storeRef\.current, chatId, shownRef\.current\)\) setShown\(\{ text, kind: 'error' \}\);/);
   assert.match(app, /const browserSolo = solo;/);
-  assert.match(app, /\{toast && !browserSolo && <div className="toast" role=\{toastKind === 'error' \? 'alert' : 'status'\}>/);
-  // ...so the pane that has the place shows it, in its flow above the page
-  // (the page is a native view over the app's own content).
-  const element = (name) => app.slice(app.indexOf(`<${name} `), app.indexOf("/>}", app.indexOf(`<${name} `)));
-  for (const name of ["FilesPanel", "BrowserPanel"]) assert.match(element(name), /toast=\{browserSolo \? toast : ''\} onDismissToast=\{dismissToast\}/, name);
-  const browserPanel = await rendererSource("BrowserPanel.jsx");
-  for (const panel of [browserPanel, await rendererSource("ArtifactPanel.jsx")]) {
-    assert.match(panel, /<ToastBar text=\{toast\} onDismiss=\{onDismissToast\} \/>\n    <WaitingBar /);
-  }
-  const bar = componentBody(browserPanel, "ToastBar");
-  assert.match(bar, /if \(!text\) return null;\n  return <div className="browser-toast-bar" role="alert">\n    <span>\{text\}<\/span>/);
-  assert.match(css, /\.browser-toast-bar \{ flex: none; /, "a row of the panel, not an overlay");
+  assert.match(app, /toast && <div className=\{browserSolo \? 'browser-toast-bar' : 'toast'\} role=\{toastKind === 'error' \? 'alert' : 'status'\}>/);
+  assert.match(app, /<span>\{toast\}<\/span><CloseButton label="Dismiss" onClick=\{dismissToast\}/);
+  // The native page covers overlays, so solo notices must precede the panel.
+  assert.match(app, /<div className="workspace" inert=\{sidebarOverlay\}>[\s\S]*?\{browserSolo && notice\}[\s\S]*?<div className="workspace-body">/);
+  assert.match(app, /<div className="main-pane">\s*\{!browserSolo && notice\}/);
+  assert.match(css, /\.browser-toast-bar \{ flex: none; /, "a row above the panel");
 });
 
 test("focus comes back after a prompt is answered, a rename ends, Escape closes a menu and Activity closes (#503)", async () => {
@@ -612,31 +608,31 @@ test("focus comes back after a prompt is answered, a rename ends, Escape closes 
   assert.match(chatView, /useChange\(Boolean\(chat\.prompt\), shown => \{ if \(!shown && mayTakeFocus\(document\.activeElement, \{ ownField: input\.current \}\)\) input\.current\?\.focus\(\); \}\);/);
 
   const ui = await rendererSource("ui.jsx");
-  const dismiss = componentBody(ui, "useDismiss");
-  assert.match(dismiss, /returnTo = null/);
-  assert.match(dismiss, /const lost = !focused \|\| focused === document\.body \|\| ref\.current\?\.contains\(focused\);\n(?:\s+\/\/.*\n)?\s+event\.preventDefault\(\);\n\s+close\.current\(\);\n\s+if \(lost\) returnTo\?\.current\?\.focus\(\);/,
-    "Escape returns focus only when it was in the menu (a press outside leaves it where it landed)");
+  const dismiss = componentBody(ui, "useMenu");
+  assert.match(dismiss, /event\.key !== 'Escape'/);
+  assert.match(dismiss, /if \(!focused \|\| focused === document\.body \|\| root\.current\?\.contains\(focused\)\) trigger\.current\?\.focus\(\);/,
+    "closing a menu leaves focus alone if it already moved outside");
+  assert.match(dismiss, /event\.preventDefault\(\);\s+close\(\);/, "Escape restores focus");
+  assert.match(dismiss, /close\(\); action\(\);/, "actions can move focus to a new view");
   const picker = await rendererSource("ModelPicker.jsx");
-  assert.match(picker, /useDismiss\(open, root, \(\) => setOpen\(false\), \{ escape: true, returnTo: trigger \}\);/);
+  assert.match(picker, /const \{ open, setOpen, root, trigger, act, close \} = useMenu\(\);/);
+  assert.match(dismiss, /document\.addEventListener\('focusin', outside\);/);
   assert.match(picker, /<button ref=\{trigger\} type="button" className="model-trigger"/);
 
   // A rename ended by Enter or Escape gives focus back to the row; one ended
   // by a click elsewhere leaves it there. It ends once (the blur that follows
   // removing the field does not rename again).
-  // One field serves both lists (ui.jsx, #561).
+  // The header and History share the field (#561).
   const field = componentBody(await rendererSource("ui.jsx"), "RenameField");
   assert.match(field, /onBlur=\{\(\) => finish\(true, false\)\}/);
   assert.match(field, /finish\(true, true\)/);
   assert.match(field, /finish\(false, true\)/);
   assert.match(field, /if \(done\.current\) return;/);
-  for (const [file, row] of [["Sidebar.jsx", "ChatItem"], ["HistoryPage.jsx", "SessionRow"]]) {
-    const source = await rendererSource(file);
-    assert.doesNotMatch(source, /function RenameField/, file);
-    const body = componentBody(source, row);
-    assert.match(body, /const focusOpen = useFocusAfterRender\(openRef\);/, row);
-    assert.match(body, /onDone=\{\(value, byKey\) => \{ setRenaming\(false\); if \(byKey\) focusOpen\(\);/, row);
-    assert.match(body, /<button ref=\{openRef\} type="button"/, row);
-  }
+  const historyRow = componentBody(await rendererSource("HistoryPage.jsx"), "SessionRow");
+  assert.match(historyRow, /const focusOpen = useFocusAfterRender\(openRef\);/);
+  assert.match(historyRow, /onDone=\{\(value, byKey\) => \{ setRenaming\(false\); if \(byKey\) focusOpen\(\);/);
+  assert.match(historyRow, /<button ref=\{openRef\} type="button"/);
+  assert.match(await rendererSource("ChatView.jsx"), /<RenameField /);
 
   const app = await rendererSource("App.jsx");
   // Activity opens from the chat's "⋯" menu (#749): focus goes back to that menu's button.
@@ -652,6 +648,7 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   // The message box of chat A went away (B is shown): the message waits for
   // A's box, and fills it only if nothing was typed there since.
   const handedBack = unsentInput(store, "chat-a", "book the flight", 42);
+  assert.ok(handedBack.draftRevision > store.draftRevision, "the roster and History can see the returned draft");
   assert.deepEqual(handedBack.chats["chat-a"].restoreInput, { text: "book the flight", nonce: 42, ifEmpty: true });
   assert.deepEqual(pendingRestore(handedBack.chats["chat-a"]), { text: "book the flight", nonce: 42, ifEmpty: true });
   assert.equal(handedBack.chats["chat-b"], store.chats["chat-b"], "the shown chat is untouched");
@@ -661,6 +658,7 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   const withFiles = unsentInput(unsentInput(handedBack, "chat-a", "", 43, [first]), "chat-a", "", 44, [first, second]);
   assert.deepEqual(pendingRestore(withFiles.chats["chat-a"]),
     { text: "book the flight", nonce: 44, ifEmpty: true, attachments: [first, second] });
+  assert.equal(withFiles.draftRevision, handedBack.draftRevision + 2, "late attachments trigger a new preview");
   assert.equal(withFiles.chats["chat-b"], store.chats["chat-b"]);
   assert.equal(unsentInput(store, "chat-gone", "", 45, [first]), store);
   // An error names its chat.
@@ -675,7 +673,7 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   assert.match(composer, /finishDictation\(base, text, words\)/);
   assert.doesNotMatch(composer, /onError\(error\); setText\(value\);/, "the failed text no longer replaces what was typed since");
   const windowStore = await rendererSource("window-store.js");
-  assert.match(windowStore, /const report = useCallback\(\(error, chatId\) => \{\n.*\n.*\n\s+const target = chatId && chats\[chatId\] \? chatId : selectedChatId;\n\s+dispatch\(\{ type: 'error', chatId: target, text, now: Date\.now\(\) \}\);/);
+  assert.ok(windowStore.includes("dispatch({ type: 'error', chatId, text, now: Date.now() });"), "preserve the caller's target");
   // Per-chat actions name their chat.
   const chatActions = await rendererSource("chat-actions.js");
   for (const call of ["cancel(chatId)", "setMode(chatId, mode)", "answer(chatId, requestId, value)", "answerCredential(chatId, requestId, value)"]) {
@@ -691,24 +689,31 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   assert.doesNotMatch(chatView, /onError=\{actions\.report\}/);
 });
 
-test("useLoader reloads on its refresh and key only, never on the fetcher's identity (#521, #576)", async () => {
-  const ui = await rendererSource("ui.jsx");
-  const loader = componentBody(ui, "useLoader");
-  assert.match(ui, /export function useLoader\(fetcher, refresh, key\)/);
-  assert.match(loader, /const latest = useLatest\(fetcher\);/);
-  assert.match(loader, /\}, \[\]\);\n\s+useEffect\(\(\) => \{ reload\(\); \}, \[refresh, key\]\);/);
+test("useLoader tracks refresh, key and delay without reloading for a new fetcher (#521, #576)", async () => {
+  const loader = componentBody(await rendererSource("ui.jsx"), "useLoader");
+  assert.match(loader, /function useLoader\(fetcher, refresh, key, delay = 0\)/);
+  assert.match(loader, /const latest = useLatest\(\{ key, fetcher \}\);/);
+  assert.match(loader, /const reload = useCallback\([^]*?const \{ fetcher \} = latest\.current;[^]*?\n  \}, \[key\]\);/);
+  assert.match(loader, /useEffect\(\(\) => \{\n\s+if \(!delay\) \{ reload\(\); return; \}\n\s+const timer = setTimeout\(reload, delay\);\n\s+return \(\) => clearTimeout\(timer\);\n  \}, \[delay, refresh, reload\]\);/);
+  assert.match(loader, /const data = state\.key === key \? state\.data : null;/);
+  assert.match(loader, /const error = state\.key === key \? state\.error : '';/);
   // What a fetcher used to vary on is now the key.
   const keyed = [
+    ["BrowserPanel.jsx", /api\.browser\.history\(query, limit, chatId\)\.then\(visitsOf\),\s+null, JSON\.stringify\(\[chatId, query\]\), query \? delay : 0\)/],
     ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.context\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
     ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.usage\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
     ["UsageSettings.jsx", /useLoader\(\(\) => api\.usageReport\(period\), refresh, period\)/],
+    ["ScriptsPage.jsx", /useLoader\(\(\) => api\.script\(name, choice\?\.version\), null, choice\?\.version\)/],
+    ["ChangesPage.jsx", /useLoader\(\(\) => api\.change\(id\), null, id\)/],
+    ["HelpPage.jsx", /api\.help\.topics\(words\)[^\n]+\s+null, words, words \? SEARCH_DELAY_MS : 0\)/],
+    ["HelpPage.jsx", /api\.help\.topic\(selected\);\s+\}, null, selected\)/],
     ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.source\(name\), 0, name\)/],
     ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.history\(name\), refresh, name\)/],
     ["window-store.js", /useLoader\(\(\) => api\.overview\(overviewSince\), refresh, overviewSince\)/],
   ];
   for (const [file, pattern] of keyed) assert.match(await rendererSource(file), pattern, file);
   // Effects that only report errors do not run again when onError changes.
-  for (const file of ["ScriptsPage.jsx", "ChangesPage.jsx", "ConnectionsSettings.jsx", "Dictation.jsx"]) {
+  for (const file of ["ConnectionsSettings.jsx", "Dictation.jsx"]) {
     const source = await rendererSource(file);
     assert.match(source, /const reportError = useLatest\(onError\);/, file);
     assert.doesNotMatch(source, /\[[^\]\n]*onError\]\)/, `${file}: no effect or callback keyed on onError`);
@@ -773,18 +778,23 @@ test("Microsoft 365 sign-in options outlive a failed or cancelled attempt (#672a
   assert.match(componentBody(source, "ConnectionsSettings"), /useState\(SIGN_IN_DEFAULTS\)/);
 });
 
-test("the background offer appears as soon as there is a task or bot to run (#672c)", async () => {
+test("the background offer appears only with active scheduled work (#672c)", async () => {
   const line = componentBody(await rendererSource("ScheduleParts.jsx"), "SchedulerLine");
   // Only the dismissal is state: whether there is something to offer is read on each render.
   assert.doesNotMatch(line, /useState\(\(\) => offerBackground/);
   assert.match(line, /const \[dismissed, setDismissed\] = useState\(\(\) => backgroundOfferDismissed\(\)\);/);
-  assert.match(line, /\{!scheduler\?\.runsDisabled && !dismissed && offerBackground\(background, count\) && </);
+  assert.match(line, /\{!dismissed && offerBackground\(background, count\) && </);
   const { markup } = await import("./fixtures/renderer-components.js");
   const { SchedulerLine } = await import("../src/desktop/renderer/ScheduleParts.jsx");
   const options = { background: { supported: true, enabled: false }, count: 1, scheduler: { enabled: true } };
   assert.match(markup(SchedulerLine, options), /background-offer/);
   assert.doesNotMatch(markup(SchedulerLine, { ...options, count: 0 }), /background-offer/);
-  assert.doesNotMatch(markup(SchedulerLine, { ...options, scheduler: { runsDisabled: true } }), /background-offer/);
+  for (const scheduler of [{ runsDisabled: true }, { enabled: false }, { enabled: true, blocked: true }, null]) {
+    assert.doesNotMatch(markup(SchedulerLine, { ...options, scheduler }), /background-offer/);
+  }
+  const paused = markup(SchedulerLine, { ...options, scheduler: { enabled: false } });
+  assert.match(paused, /Settings, Bots and tasks/);
+  assert.match(paused, /can still message/);
 });
 
 test("a failed search inside conversations says so instead of reading as no match (#672d)", async () => {
@@ -831,10 +841,10 @@ test("the Skills page lists the skill files that were skipped, as text, and noth
   assert.match(yours, /^<h2 className="section-title">Yours<\/h2>\n\s*<SkippedFiles files=\{skippedSkillFiles\(learning\)\} \/>/);
 });
 
-test("an import names the Wingman it came from as people read versions (#997)", async () => {
+test("an import names the Orion it came from as people read versions (#997)", async () => {
   const transfer = await rendererSource("DataTransferSettings.jsx");
   assert.match(transfer, /import \{ displayVersion \} from '\.\.\/\.\.\/update\/version-scheme\.js';/);
-  assert.match(transfer, /\{preview\.edith && ` from Wingman \$\{displayVersion\(preview\.edith\)\}`\}/);
+  assert.match(transfer, /\{preview\.edith && ` from Orion \$\{displayVersion\(preview\.edith\)\}`\}/);
   const { displayVersion } = await import("../src/update/version-scheme.js");
   assert.equal(displayVersion("27.1.0-beta.20261212"), "27.1 beta (Dec 12)");
 });

@@ -6,10 +6,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, memoryRevision, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
+import { ownerOf, isBotId } from '../bot-tasks.js';
 import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
 import { JOB_APPROVAL_MODES } from '../approval-wording.js';
-import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
-import { recentRuns, botFromScheduledTaskAsync } from '../bots.js';
+import { listRunStems, listRuns, runStartedOf } from '../run-records.js';
+import { readRunSummary, botFromScheduledTaskAsync } from '../bots.js';
 import { schedulerStatus, removeScheduledJobAsync } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView, customToolDefinitions } from '../extensions.js';
 import { skillDisplay } from '../skill-display.js';
@@ -62,7 +63,7 @@ export function memoriesView(sessions = listSessions()) {
   })).sort((a, b) => b.updated.localeCompare(a.updated));
 }
 
-// Undo on a "Wingman saved a memory" notice: version is the notice's.
+// Undo on a "Orion saved a memory" notice: version is the notice's.
 export async function undoLearnedMemoryFromDesktop(name, version) {
   if (!shortText(name, 64) || !Number.isSafeInteger(version)) throw new Error('Invalid memory.');
   const result = await undoLearnedMemoryAsync(name, version);
@@ -99,11 +100,6 @@ export async function deleteMemoryFromDesktop(name, sessions, revision) {
   return memoriesView(sessions);
 }
 
-// The report of the newest run of a job.
-function lastReport(id) {
-  return (lastRun(id)?.report ?? '').slice(0, 1_500);
-}
-
 // --- New results of scheduled tasks ------------------------------------------
 // <runs>/<id>/.seen holds the start time of the newest run the user has looked
 // at (expanding the task's row); later runs are new. A task never looked at
@@ -112,19 +108,14 @@ function lastReport(id) {
 const STARTED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const seenPath = id => join(SCHEDULE_RUNS_DIR, id, '.seen');
 
-// The start times of a job's runs, oldest first (src/run-records.js).
-function runStarts(id) {
-  return listRunStems(id).map(runStartedOf).filter(Boolean).reverse();
-}
-
 function seenThrough(id) {
   try { const value = readFileSync(seenPath(id), 'utf8').trim(); return STARTED.test(value) ? value : null; }
   catch { return null; }
 }
 
 // How many runs of the task the user has not looked at yet.
-export function newResultCount(id) {
-  const starts = runStarts(id);
+export function newResultCount(id, names = listRunStems(id)) {
+  const starts = names.map(runStartedOf).filter(Boolean);
   const through = seenThrough(id);
   if (!through) return starts.length ? 1 : 0;
   return starts.filter(started => started > through).length;
@@ -132,14 +123,10 @@ export function newResultCount(id) {
 
 // The user looked at the task's runs: every run so far is seen.
 function markResultsSeen(id) {
-  const newest = runStarts(id).at(-1);
+  const newest = listRunStems(id).map(runStartedOf).find(Boolean);
   if (!newest) return;
   const path = seenPath(id);
   writeWholeFile(path, `${newest}\n`);
-}
-
-function taskRuns(id) {
-  try { return recentRuns(id, 8).map(({ notebookVersion: _none, ...run }) => run); } catch { return []; }
 }
 
 // The approval mode a job's unattended runs work in, for the Bots page
@@ -169,11 +156,16 @@ export function jobTimingView(job, policy = machinePolicy()) {
 }
 
 function jobView(job) {
+  // One listing per task covers its latest report, history and unread count.
+  const names = listRunStems(job.id);
+  const runs = names.slice(0, 8).map(stem => readRunSummary(job.id, stem));
   return {
     id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
+    ...(job.ownerBotId ? { botId: job.ownerBotId } : {}),
     ...jobTimingView(job),
-    lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
-    recentRuns: taskRuns(job.id), newResults: newResultCount(job.id), createdAt: job.created_at ?? null,
+    lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0,
+    lastReport: (runs[0]?.report ?? '').slice(0, 1_500), recentRuns: runs.filter(Boolean),
+    newResults: job.ownerBotId ? 0 : newResultCount(job.id, names), createdAt: job.created_at ?? null,
     ...jobModeView(job), ...(job.kind ? directJobView(job) : {}),
   };
 }
@@ -220,11 +212,18 @@ export function scheduleView() {
   return { scheduler: schedulerView(), ...jobs };
 }
 
-export async function createJobFromDesktop(fields, workspace) {
+export function desktopTask(fields) {
   if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.schedule, 200) || !shortText(fields.prompt, 8_000)) {
     throw new Error('Invalid scheduled task.');
   }
-  await addJobAsync({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
+  const { name, schedule, prompt } = fields;
+  return { name, schedule, prompt, approvalMode: editorApprovalMode(fields.approvalMode) };
+}
+
+export async function createJobFromDesktop(fields, workspace) {
+  const task = desktopTask(fields);
+  if (fields.botId != null && !isBotId(fields.botId)) throw new Error('Invalid bot for this task.');
+  await addJobAsync({ ...task, botId: fields.botId, workspace });
   return scheduleView();
 }
 
@@ -234,9 +233,10 @@ export async function createJobFromDesktop(fields, workspace) {
 // schedule only) | make-bot (the
 // task becomes a bot with the same id; the view's `bot` is its id).
 export async function jobActionFromDesktop(id, action, payload = null) {
-  if (!shortText(id, 40) || !findJob(id) || isBotJob(findJob(id))) throw new Error('That scheduled task no longer exists.');
+  const job = shortText(id, 40) && findJob(id);
+  if (!job || isBotJob(job)) throw new Error('That scheduled task no longer exists.');
   if (action === 'edit') {
-    const direct = Boolean(findJob(id).kind);
+    const direct = Boolean(job.kind);
     if (!record(payload) || !shortText(payload.name, 200) || !shortText(payload.schedule, 200) ||
         (!direct && !shortText(payload.prompt, 8_000))) {
       throw new Error('Invalid scheduled task.');
@@ -250,7 +250,10 @@ export async function jobActionFromDesktop(id, action, payload = null) {
   if (action === 'pause') await setJobEnabledAsync(id, false);
   else if (action === 'resume') await setJobEnabledAsync(id, true);
   // A run in progress is stopped with the task.
-  else if (action === 'remove') await removeScheduledJobAsync(id);
+  else if (action === 'remove') await removeScheduledJobAsync(id, (_, current) => {
+    // A task may have been promoted to a bot while waiting for the lock.
+    if (isBotJob(current)) throw new Error('That scheduled task is now a bot. Open Manage bots to review it.');
+  });
   // A paused task runs once and stays paused.
   else if (action === 'run') await queueJobRunAsync(id);
   else throw new Error('Unknown scheduled task action.');
@@ -364,7 +367,7 @@ function runsSince(jobs, since) {
   for (const job of jobs) {
     for (const run of listRuns(job.id, RUNS_SINCE_SHOWN)) {
       if (!run.started || !STARTED.test(run.started) || run.started <= since) continue;
-      runs.push({ jobId: job.id, name: job.name, bot: isBotJob(job), outcome: run.outcome, started: run.started, session: run.session });
+      runs.push({ jobId: ownerOf(job) ?? job.id, name: job.name, bot: Boolean(ownerOf(job)), outcome: run.outcome, started: run.started, session: run.session });
     }
   }
   return runs.sort((a, b) => b.started.localeCompare(a.started)).slice(0, RUNS_SINCE_SHOWN);
@@ -382,9 +385,9 @@ export function overviewView(since = null, now = Date.now(), policy = machinePol
   const upcoming = policy.disableScheduledRuns ? [] : stored.filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
   const after = typeof since === 'string' && STARTED.test(since) ? since : new Date(now - 86_400_000).toISOString();
   return {
-    next: upcoming[0] ? { name: upcoming[0].name, at: upcoming[0].next_run_at, bot: isBotJob(upcoming[0]), id: upcoming[0].id } : null,
+    next: upcoming[0] ? { name: upcoming[0].name, at: upcoming[0].next_run_at, bot: Boolean(ownerOf(upcoming[0])), id: ownerOf(upcoming[0]) ?? upcoming[0].id } : null,
     recentRuns: runsSince(stored, after),
-    newResults: stored.filter(job => !isBotJob(job)).reduce((count, job) => count + (newResultCount(job.id) > 0 ? 1 : 0), 0),
+    newResults: stored.filter(job => !ownerOf(job)).reduce((count, job) => count + (newResultCount(job.id) > 0 ? 1 : 0), 0),
     memories: listMemories().length,
     // The user's own skills, which the welcome brief counts (#753).
     personalSkills: readUserSkills().length,

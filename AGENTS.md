@@ -1,27 +1,26 @@
-# Wingman Development Guidelines
+# Orion Development Guidelines
 
-Wingman was called EDITH before 5.5. Names that installed copies or saved
-data depend on keep the old name, and src/legacy-names.js lists each of them
-and why: what stays for good, what is read under both names, and what is
-still written under the old one for 6.4. A new EDITH name goes there first
-(test/legacy-names.test.js counts them). Everything people read, and
-everything the model reads, says Wingman.
+Orion was called Wingman and, before 5.5, EDITH. Names that installed
+copies or saved data depend on keep the old name. src/legacy-names.js
+documents permanent compatibility names, accepted aliases and names
+still written for 6.4. List new uses there first. The tests in
+test/legacy-names.test.js count them. User interfaces, help and model
+instructions use Orion.
 
 Stored formats and exchanged names: a reader that accepts a new name lands
 before anything writes it, and every release must run on data the next
 release wrote. Until 27.1.0 ships, whatever new code writes must stay
 readable by 6.4 or be kept where 6.4 does not look (#826).
-The data folder is `~/.wingman`. 27.1 moves an existing `~/.edith` there
-at a host's start and leaves a junction (a symlink on macOS and Linux) at
-`~/.edith`, which keeps 6.4 and every absolute path saved under the old name
-working (#765, src/data-folder-move.js); a copy that cannot move yet keeps
-`~/.edith`. Only that module renames the folder or touches the link; code
-that removes the folder takes each link out first and never goes through
-one (src/update/uninstall.js, src/core/remove-tree.js). The
-data folder comes only from src/data-dir.js (CONFIG_DIR in src/constants.js):
-code never builds `~/.wingman` or `~/.edith` itself, and text that names the
-folder uses DATA_DIR_LABEL (test/wingman-names.test.js checks). Checks that
-protect the folder by name match every name it has had or will have.
+New installations use `~/.orion`. Existing marked `~/.wingman` folders
+stay in place. At host startup src/data-folder-move.js moves a standalone
+`~/.edith` to the new folder if possible and leaves a junction (a symlink
+on macOS and Linux) for 6.4 and saved absolute paths (#765). Only that
+module moves the data or changes the link. On removal, take links out
+first and never follow one (src/update/uninstall.js, src/core/remove-tree.js).
+The data folder comes only from src/data-dir.js (CONFIG_DIR in
+src/constants.js). Never construct any of its names elsewhere. Show
+DATA_DIR_LABEL in text and protect all names in safety checks
+(test/product-names.test.js). Paths below use the new default for brevity.
 
 ## Code
 - Prefer small functions with one responsibility.
@@ -50,28 +49,28 @@ protect the folder by name match every name it has had or will have.
   in the Node/Electron main process. Preserve cancellation and validation of
   complete tool replies; do not add a second HTTP/SSE client or retry budget.
   The Codex and Claude Code providers run the user's own install, found where
-  its installers put it (src/model-runtimes/claude-code.js, #811): Wingman
+  its installers put it (src/model-runtimes/claude-code.js, #811): Orion
   never bundles or downloads Claude Code, and the Claude Agent SDK is an
   optional dependency whose bundled Claude Code binaries are removed after
   npm ci (src/update/unused-modules.js).
-- Wingman does not control desktop apps: no graphical driver, no clicks or
+- Orion does not control desktop apps: no graphical driver, no clicks or
   keystrokes in other programs' windows, and no screenshots of the screen. Web
   work goes to its own browser. The clipboard tools use Electron's clipboard
   in the desktop app's main process (src/clipboard.js); a process without it
   (the terminal, a scheduled run) leaves them out of its toolset. Validate
   operations before dispatch and report uncertain outcomes honestly.
-- Wingman's own browser is embedded in the desktop app (src/desktop/browser-view.js,
+- Orion's own browser is embedded in the desktop app (src/desktop/browser-view.js,
   driven by src/desktop/browser-driver.js; the `browser` tool is the feature
   module src/features/browser.js, validated by src/browser/operations.js). Web
   work goes there, never to the user's own browser. The user watches and
   takes over in the Browser panel. Keep its pages locked down: sandboxed, no
-  preload or IPC bridge, web URLs only, its own profile in ~/.wingman/browser.
+  preload or IPC bridge, web URLs only, its own profile in ~/.orion/browser.
   Never read cookies or stored site data, never return a password field's
   value, and never let a page open a native window (dialogs are held by
   src/browser/page-dialogs.js). Input goes through the tab's DevTools
   connection so it never takes the keyboard from the user; every operation is
   validated before dispatch and its result says where the page ended up.
-  Bookmarks (src/browser/bookmarks.js, ~/.wingman/bookmarks.json) are one list
+  Bookmarks (src/browser/bookmarks.js, ~/.orion/bookmarks.json) are one list
   for the user's star in the panel and the browser tool: addresses without
   credentials, titles and notes, never page content, kept apart from the
   profile. Show a bookmark's host beside its title.
@@ -80,10 +79,10 @@ protect the folder by name match every name it has had or will have.
   waits for the user to choose it in the Browser panel. Never choose one for
   them or let the browser tool answer, never send one without asking, and
   never give the model a certificate's details. The card's PIN is asked by
-  the operating system in its own window and never passes through Wingman.
-- Artifacts are documents Wingman creates as real files and shows beside the
+  the operating system in its own window and never passes through Orion.
+- Artifacts are documents Orion creates as real files and shows beside the
   chat. The `artifacts` feature (src/features/artifacts.js) writes HTML pages,
-  PDFs and PowerPoint files with the modules in src/artifacts/, in any Wingman
+  PDFs and PowerPoint files with the modules in src/artifacts/, in any Orion
   process; check a request completely before writing, and never replace a
   file without `overwrite`. Word and Excel files stay write_document's
   (src/features/documents.js): do not add a second writer for them; a
@@ -91,7 +90,7 @@ protect the folder by name match every name it has had or will have.
   src/artifacts/store.js). The desktop shows an artifact in the Files
   panel (src/desktop/artifact-view.js): a native view in the offline session
   of src/desktop/artifact-session.js. Keep that session locked down: in
-  memory, pages only from the `wingman-artifact:` scheme, every other request
+  memory, pages only from the `orion-artifact:` scheme, every other request
   cancelled, sandboxed, no preload or IPC bridge, no navigation, popups,
   downloads or permissions. An HTML artifact is model output: it is shown
   only there, never in the renderer. Presentations and workbooks are shown as
@@ -117,9 +116,9 @@ protect the folder by name match every name it has had or will have.
   from folders only an administrator can change (Program Files\PowerShell\7,
   System32); never a pwsh from PATH, the Microsoft Store alias or the user's
   own folders. A Windows PowerShell 5.1 child gets PSModulePath without
-  PowerShell 7's module folders (powerShellChildEnv). Wingman's .ps1
+  PowerShell 7's module folders (powerShellChildEnv). Orion's .ps1
   installers run in both 5.1 and 7 (test/site.test.js checks for 7-only
-  syntax); Wingman never installs PowerShell 7.
+  syntax); Orion never installs PowerShell 7.
 - `npm run eval` (eval/, see eval/README.md) runs the real engine on tasks
   against a saved provider, each run in its own temporary home and
   workspace, never the user's data folder. Its results (eval/results/, not
@@ -143,7 +142,7 @@ protect the folder by name match every name it has had or will have.
   the native modules (sherpa-onnx,
   napi-windows-process-start-time) the same way
   until whitelisting is known not to cover them. Its Chromium ages, so pages
-  go without features Wingman does not use (src/desktop/page-hardening.js).
+  go without features Orion does not use (src/desktop/page-hardening.js).
 - The React renderer is built with Vite into `src/desktop/dist` (fixed file
   names; Electron loads the built files directly); commit updated build output
   with renderer changes. `npm run build` rebuilds it and the site demo
@@ -158,7 +157,7 @@ protect the folder by name match every name it has had or will have.
   them all on `next` and gates the scheduled beta (docs/maintaining.md).
 - The website (https://agent.ascii.computer) is `site/`; `site/public` is what
   gets deployed (see site/README.md). Its live demo bundles the renderer
-  unchanged with a stand-in `window.wingman` (site/demo/backend.js) that replays
+  unchanged with a stand-in `window.orion` (site/demo/backend.js) that replays
   runs recorded from the real app. After renderer changes run
   `npm run build:site`; after protocol or tool-output changes run
   `npm run site:record` then `npm run build:site`, and commit both outputs.
@@ -178,37 +177,37 @@ protect the folder by name match every name it has had or will have.
 - Diagnostics must omit credentials, cookies, conversation/page content and tool
   arguments. Base64 is transport encoding, not encryption. Keep debug packs bounded.
   Record events through recordDiagnostic (src/diagnostics.js): it feeds the
-  ~/.wingman/logs event log and the automatic incident packs in ~/.wingman/debug.
+  ~/.orion/logs event log and the automatic incident packs in ~/.orion/debug.
 - The terminal interface is a maintenance tool for fixing the desktop app, not
   a primary interface. At a real terminal it is the Ink TUI in src/tui/: the
   controller (src/tui/controller.js) holds all state and implements the UI
   contract, the view (src/tui/view.js, React.createElement, no build step)
   only draws its snapshot and forwards keys. Piped input, dumb terminals and
-  WINGMAN_CLASSIC_CLI=1 keep the plain readline REPL in src/repl.js; both take
+  ORION_CLASSIC_CLI=1 keep the plain readline REPL in src/repl.js; both take
   the same UI contract, so a change to one usually belongs in the other.
   What both say and decide alike (approval wording and wait, tool and run
   lines, busy-time commands, ask_user answers, the external editor) lives
   once in src/terminal-ui-shared.js.
-  Wingman runs from
+  Orion runs from
   source: no packaged installer or .exe. On Windows it runs on the Node.js
   inside the pinned, signed desktop runtime and needs no Node.js (#565):
-  scripts/install-wingman.ps1 (also checks the runtime starts; for every user
+  scripts/install-orion.ps1 (also checks the runtime starts; for every user
   unless -PerUser, so it needs an administrator and puts the runtime under
   Program Files\Wingman\electron) creates
   shortcuts that run `electron.exe src\main.js desktop` (the launcher then
   runs in Electron's main process, src/desktop/electron-launcher.js) and the
-  `wingman` command (with `edith` beside it), which runs it with
+  `orion` command (with `wingman` and `edith` beside it), which runs it with
   ELECTRON_RUN_AS_NODE=1; site/public/
   install.ps1 verifies that runtime in PowerShell (its pin must match
   src/desktop/electron-runtime.json; a test checks) before any JavaScript
   runs. It downloads the runtime to the temporary folder, unpacks it under
-  Program Files\Wingman\electron and installs Wingman beside it in Program
-  Files\Wingman\app, so all of Wingman is in Program Files\Wingman and no
+  Program Files\Wingman\electron and installs Orion beside it in Program
+  Files\Wingman\app, so all of Orion is in Program Files\Wingman and no
   program is kept in the user's own folders: only those
   steps run elevated (one prompt), and what they run must stand on its own
   and be checked by hash after it is copied into Program Files\Wingman
-  (WINGMAN_PER_USER=1 keeps both per user, with no administrator). Updates
-  there are applied by the Wingman Update scheduled task (SYSTEM), which
+  (ORION_PER_USER=1 keeps both per user, with no administrator). Updates
+  there are applied by the scheduled update task (SYSTEM), which
   runs only code under Program Files\Wingman and accepts downloaded bytes
   only after checking them, in an admin-only folder, against the signed
   manifest. Settings, Updates may still run `update` elevated when the task
@@ -218,10 +217,10 @@ protect the folder by name match every name it has had or will have.
   (the folder Windows started from, never %SystemRoot%, #940). The installer,
   the elevated update and the task record the version for deployment tools
   in HKLM\SOFTWARE\Wingman (src/update/detection.js, docs/deploying.md).
-  On macOS and Linux scripts/install-wingman.sh creates shortcuts that run
+  On macOS and Linux scripts/install-orion.sh creates shortcuts that run
   `node src/main.js desktop`. Their remove option runs `src/main.js
   uninstall` (src/update/uninstall.js) in an installed copy, which keeps
-  ~/.wingman unless asked and never touches Node.js or a git checkout.
+  ~/.orion unless asked and never touches Node.js or a git checkout.
 - Branches: pull requests go to `next` (the default branch, cut nightly to
   beta). `master` holds only stable releases: `next` is merged into it, and
   stable released, only when the maintainer says so. See docs/maintaining.md.
@@ -244,10 +243,10 @@ protect the folder by name match every name it has had or will have.
   docs/releases/<X.Y>.md, and a stable without it is refused.
   Stored versions have three parts (`YY.Q.N`, stamped by the release
   scripts, scripts/release-version.js); never type or commit a release
-  version. People see "Wingman 27.1"; read, show and compare versions
+  version. People see "Orion 27.1"; read, show and compare versions
   through src/update/version-scheme.js. Inside a channel releases are
   ordered by publish time (`releasedAt`), never by version.
-- The small files Wingman keeps in ~/.wingman are stores (src/core/store.js):
+- The small files Orion keeps in ~/.orion are stores (src/core/store.js):
   define one with defineStore and change it with update(), which reads and
   writes under the file's lock (updateAsync in the desktop's main process, so
   another process's lock never holds up the window). Never read, change and
@@ -269,7 +268,7 @@ protect the folder by name match every name it has had or will have.
   both hold the lock (test/scheduler-lease.test.js). Use leases nowhere
   else yet (#825).
 - Updates install side by side under <install>/versions (src/update/versions.js);
-  never modify files a running Wingman uses. Chats still working when the window
+  never modify files a running Orion uses. Chats still working when the window
   closes finish in that process (src/desktop/background.js) and reopen in the
   next window.
 - One agent engine: src/agent/turn-loop.js runs a frame (history, toolset,
@@ -289,12 +288,12 @@ protect the folder by name match every name it has had or will have.
   src/agent/host-posts.js; src/bots.js records which runs it was given), and
   History leaves out a bot's conversation and its runs' sessions while the bot
   exists. Runs still send their notification.
-- Built-in tools live in src/; user extensions live in ~/.wingman/skills and
-  ~/.wingman/tools
-- `/learn <source>` (src/learning/from-source.js) has Wingman read a folder of
+- Built-in tools live in src/; user extensions live in ~/.orion/skills and
+  ~/.orion/tools
+- `/learn <source>` (src/learning/from-source.js) has Orion read a folder of
   SOPs, a document, a page or a described workflow and save skills from it. It
   is an ordinary turn of the one engine, not an importer: the chat shows what
-  the user typed and the standards travel in WINGMAN TURN CONTEXT, so compaction
+  the user typed and the standards travel in ORION TURN CONTEXT, so compaction
   cannot drop them. `save_skill` takes model-chosen names only while that task
   is the active one, runs every skill through the learning safety checks, and
   writes through the versioned skill store (history, undo). Its saves follow
@@ -311,7 +310,7 @@ protect the folder by name match every name it has had or will have.
   src/graph/): sign-in in the user's own browser (authorization code with PKCE
   on a loopback redirect, or device code), then Graph REST with `fetch`. No
   MSAL or Graph SDK. Tokens stay in the main process and the DPAPI store
-  (~/.wingman/graph); they never reach tool results, the renderer or
+  (~/.orion/graph); they never reach tool results, the renderer or
   diagnostics, and the access token goes only to the signed-in cloud's Graph
   host. src/graph/policy.js decides what a request does: reads run, routine
   writes to the user's own data follow the approval mode, and anything that
@@ -323,7 +322,8 @@ protect the folder by name match every name it has had or will have.
   scheduler processes) all go through it. The renderer starts and ends
   sign-ins and reads a plain view; it never chooses the client id or
   permissions and never sees a token.
-  Never read ~/.wingman/connections.json (the retired connector's tokens).
+  Never read ~/.wingman/connections.json or its counterpart in any other data
+  folder (the retired connector’s tokens).
 - Windows IT-admin features (changes, health, Windows events, scripts,
   elevation, remote hosts) form the Windows admin pack: feature modules with
   `platforms: ["win32"]`, imported only by src/features/windows-admin.js and

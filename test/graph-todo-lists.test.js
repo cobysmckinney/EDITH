@@ -3,18 +3,10 @@
 // routine To Do write is approved. No network: the lookup is a stand-in.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 // A home of its own: the feature's modules never touch the user's data folder.
-const home = mkdtempSync(join(tmpdir(), "wingman-todo-lists-"));
-const originalEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
-test.after(() => {
-  for (const [key, value] of Object.entries(originalEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-  rmSync(home, { recursive: true, force: true });
-});
+fixtureHome("todo-lists");
 const { SHARED_LIST, UNCHECKED_LIST, todoListReason, todoListsWritten } = await import("../src/graph/todo-lists.js");
 const { createGraphFeature } = await import("../src/features/msgraph.js");
 const { createGraphConnection } = await import("../src/graph/connection.js");
@@ -47,7 +39,7 @@ test("the lists a To Do write changes are read from its path and from every requ
   assert.deepEqual(todoListsWritten({ method: "PATCH", path: "/me/todo/lists/L2" }), ["L2"], "renaming a list");
   assert.deepEqual(todoListsWritten({ method: "POST", path: "/me/todo/lists('L3')/tasks" }), ["L3"]);
   assert.deepEqual(todoListsWritten({ method: "POST", path: "/me/todo/lists(L4)/tasks" }), ["L4"]);
-  assert.deepEqual(todoListsWritten({ method: "POST", path: "/me/todo/lists(id='L5')/tasks" }), [null], "a key Wingman cannot read");
+  assert.deepEqual(todoListsWritten({ method: "POST", path: "/me/todo/lists(id='L5')/tasks" }), [null], "a key Orion cannot read");
   // A new list is the user's own; reads and other areas change no list.
   assert.deepEqual(todoListsWritten({ method: "POST", path: "/me/todo/lists" }), []);
   assert.deepEqual(todoListsWritten({ method: "GET", path: "/me/todo/lists/L1/tasks" }), []);

@@ -25,6 +25,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { SCRIPTS_DIR } from "./constants.js";
+import { boundedDiff, diffHunks } from "./core/line-diff.js";
 import {
   parsePowerShell, formatParseErrors, scriptReport, scriptHost, requiredTarget, SCRIPT_REPORT_PARSE, MAX_SCRIPT_CHARS, MAX_SCRIPT_FILE_BYTES,
 } from "./script-check.js";
@@ -43,14 +44,13 @@ import { isRecord } from "./is-record.js";
 export { SCRIPTS_DIR };
 const SCRIPTS_ARCHIVE_DIR = join(SCRIPTS_DIR, ".archive");
 export const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-// A script's origin as it is stored: "edith" for one Wingman wrote, the name
+// A script's origin as it is stored: "edith" for one Orion wrote, the name
 // 6.4 reads, which this release keeps writing (#826, src/legacy-names.js).
 export const SCRIPT_ORIGINS = ["user", "edith", "learned"];
-// The same origins as the model and the window are told them: "wingman".
-export const SHOWN_SCRIPT_ORIGINS = ["user", "wingman", "learned"];
-const ORIGIN_ALIASES = Object.freeze({ wingman: "edith" });
-export const scriptOrigin = (origin) => (typeof origin === "string" && Object.hasOwn(ORIGIN_ALIASES, origin) ? ORIGIN_ALIASES[origin] : origin);
-export const shownScriptOrigin = (origin) => (scriptOrigin(origin) === "edith" ? "wingman" : origin);
+// The same origins as the model and the window are told them: "orion".
+export const SHOWN_SCRIPT_ORIGINS = ["user", "orion", "learned"];
+export const scriptOrigin = origin => origin === "orion" || origin === "wingman" ? "edith" : origin;
+export const shownScriptOrigin = (origin) => (scriptOrigin(origin) === "edith" ? "orion" : origin);
 const RESERVED_NAMES = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const MAX_TAGS = 20;
@@ -204,7 +204,7 @@ function buildHelpBlock({ name, description, parameters = [], eol = "\r\n" }) {
   }
   const exampleParameters = parameters.filter((parameter) => parameter.mandatory).slice(0, 6)
     .map((parameter) => { const value = exampleValue(parameter); return value === null ? `-${parameter.name}` : `-${parameter.name} ${value}`; });
-  out.push("", ".EXAMPLE", [`.\\${name}.ps1`, ...exampleParameters].join(" "), "", ".NOTES", "Saved in the Wingman script library.", "#>");
+  out.push("", ".EXAMPLE", [`.\\${name}.ps1`, ...exampleParameters].join(" "), "", ".NOTES", "Saved in the Orion script library.", "#>");
   return out.join(eol);
 }
 
@@ -267,19 +267,19 @@ function describeRequires(requires = {}) {
 
 // Why a script cannot run on this computer, or null when it can. A script
 // that requires Windows PowerShell 5.1 is refused where PowerShell 7 is
-// installed: Wingman never starts powershell.exe there (it is blocked by
+// installed: Orion never starts powershell.exe there (it is blocked by
 // policy on some machines), so it would only fail when it ran.
 export function hostRequirementProblem(requires = {}, host = scriptHost()) {
   const needed = requiredTarget(requires);
   if (!needed || needed === host.target) return null;
   const because = describeRequires(requires);
   if (needed === "5.1") {
-    return `it requires Windows PowerShell 5.1 (${because}), but saved scripts run in ${host.label} on this computer, and Wingman does not `
+    return `it requires Windows PowerShell 5.1 (${because}), but saved scripts run in ${host.label} on this computer, and Orion does not `
       + "start Windows PowerShell 5.1 where PowerShell 7 is installed. If the script works in PowerShell 7, remove that #Requires line and "
       + "save it again (check_script with target_version \"7\" lists what to change); it can still run on a WinRM host with host.";
   }
   return `it requires PowerShell 7 (${because}), but PowerShell 7 is not installed on this computer, so saved scripts run in ${host.label}. `
-    + "Install PowerShell 7 (for example winget install Microsoft.PowerShell) and restart Wingman, or make the script work in Windows PowerShell 5.1.";
+    + "Install PowerShell 7 (for example winget install Microsoft.PowerShell) and restart Orion, or make the script work in Windows PowerShell 5.1.";
 }
 
 // The requirements of a saved script as it is now: meta.requires (from the
@@ -325,7 +325,7 @@ function versionRecord({ version, at, hash, text, origin, helpGenerated }) {
 const ENCODING_LABELS = { "utf-8": "UTF-8", "utf-16le": "UTF-16 LE", "utf-16be": "UTF-16 BE" };
 
 // Reads a .ps1 file so it can be saved without anyone retyping it. The path
-// gets the refusals every file tool applies (Wingman's own configuration and
+// gets the refusals every file tool applies (Orion's own configuration and
 // files are not importable), the file the size limit check_script uses, and
 // the bytes must be UTF-8 or UTF-16 text that decodes without loss: a script
 // in a legacy code page is refused rather than guessed at. Returns the text
@@ -406,7 +406,7 @@ export async function restoreScriptVersion(args = {}, options = {}) {
   if (text === null) throw new Error(`Version ${version} of ${meta.name} is not stored.`);
   const record = (meta.versions ?? []).find((candidate) => candidate.version === version);
   if (record?.sha256 && record.sha256 !== sha256(text)) {
-    throw new Error(`Version ${version} of ${meta.name} was changed outside Wingman after it was saved, so it was not restored.`);
+    throw new Error(`Version ${version} of ${meta.name} was changed outside Orion after it was saved, so it was not restored.`);
   }
   const result = await saveScript({ name, text, description: meta.description, overwrite: true, origin: scriptOrigin(record?.origin ?? meta.origin ?? "edith") },
     { ...options, versionDetails: { restored_from: version } });
@@ -447,7 +447,7 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
   const hash = sha256(helped.text);
   const files = scriptFiles(name);
   // The same text as the recorded version. When script.ps1 no longer holds
-  // that text (it was edited outside Wingman), saving puts it back; the
+  // that text (it was edited outside Orion), saving puts it back; the
   // version stays, since nothing about the recorded script changed.
   const sameText = Boolean(existing && existing.sha256 === hash);
   const restored = sameText && fileHash(files.script) !== hash;
@@ -491,7 +491,7 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
     ...(hostProblem ? { host_note: `script_run will not run it on this computer: ${hostProblem}` } : {}),
     parameters: meta.parameters, risks: meta.risks, admin: report.admin, compatibility: meta.compatibility,
     summary: `${unchanged ? `Unchanged; ${name} stays at version ${version}`
-      : restored ? `Restored ${name} version ${version}: script.ps1 had been changed outside Wingman and holds the saved text again`
+      : restored ? `Restored ${name} version ${version}: script.ps1 had been changed outside Orion and holds the saved text again`
       : `Saved ${name} version ${version}`}. ${report.summary}`,
   };
 }
@@ -561,7 +561,7 @@ export function showScript({ name, version, diff = false } = {}) {
     help: meta.help ?? {}, runs: meta.runs ?? 0, failures: meta.failures ?? 0, last_run: meta.last_run ?? null,
     versions: (meta.versions ?? []).slice(-50).map((record) => (record?.origin ? { ...record, origin: shownScriptOrigin(record.origin) } : record)),
     tests: { exists: existsSync(files.tests), path: files.tests },
-    modified_outside_wingman: shown === meta.version && sha256(text) !== meta.sha256,
+    modified_outside_orion: shown === meta.version && sha256(text) !== meta.sha256,
     text,
   };
   if (diff === true) {
@@ -578,56 +578,16 @@ export function showScript({ name, version, diff = false } = {}) {
 
 const splitLines = (text) => (text === "" ? [] : text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n"));
 
-function diffOperations(before, after) {
-  let start = 0;
-  while (start < before.length && start < after.length && before[start] === after[start]) start++;
-  let endBefore = before.length, endAfter = after.length;
-  while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) { endBefore--; endAfter--; }
-  const x = before.slice(start, endBefore), y = after.slice(start, endAfter);
-  const width = y.length + 1;
-  if ((x.length + 1) * width > MAX_DIFF_CELLS) return null;
-  const table = new Uint32Array((x.length + 1) * width);
-  for (let i = x.length - 1; i >= 0; i--) {
-    for (let j = y.length - 1; j >= 0; j--) {
-      table[i * width + j] = x[i] === y[j] ? table[(i + 1) * width + j + 1] + 1 : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
-    }
-  }
-  const ops = before.slice(0, start).map((line) => [" ", line]);
-  let i = 0, j = 0;
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) { ops.push([" ", x[i]]); i++; j++; }
-    else if (i < x.length && (j === y.length || table[(i + 1) * width + j] >= table[i * width + j + 1])) { ops.push(["-", x[i]]); i++; }
-    else { ops.push(["+", y[j]]); j++; }
-  }
-  for (const line of before.slice(endBefore)) ops.push([" ", line]);
-  return ops;
-}
-
 export function diffLines(beforeText, afterText, { context = 3, labels = ["before", "after"] } = {}) {
-  const ops = diffOperations(splitLines(beforeText), splitLines(afterText));
-  if (ops === null) return { text: "", added: null, removed: null, note: "The versions are too large to compare line by line." };
-  const changed = ops.map((op, index) => (op[0] !== " " ? index : -1)).filter((index) => index >= 0);
-  const added = ops.filter((op) => op[0] === "+").length;
-  const removed = ops.filter((op) => op[0] === "-").length;
-  if (!changed.length) return { text: "", added: 0, removed: 0, note: "No differences." };
-  // Positions (1-based) of each op in the old and new text.
-  const oldAt = [], newAt = [];
-  let oldLine = 1, newLine = 1;
-  for (const [kind] of ops) { oldAt.push(oldLine); newAt.push(newLine); if (kind !== "+") oldLine++; if (kind !== "-") newLine++; }
-  const hunks = [];
-  for (const index of changed) {
-    const from = Math.max(0, index - context), to = Math.min(ops.length - 1, index + context);
-    const last = hunks.at(-1);
-    if (last && from <= last.to + 1) last.to = Math.max(last.to, to);
-    else hunks.push({ from, to });
-  }
+  const ops = boundedDiff(splitLines(beforeText), splitLines(afterText), MAX_DIFF_CELLS);
+  if (!ops) return { text: "", added: null, removed: null, note: "The versions are too large to compare line by line." };
+  const { hunks, added, removed } = diffHunks(ops, context);
+  if (!hunks.length) return { text: "", added, removed, note: "No differences." };
   const out = [`--- ${labels[0]}`, `+++ ${labels[1]}`];
-  for (const { from, to } of hunks) {
-    const slice = ops.slice(from, to + 1);
-    const oldCount = slice.filter((op) => op[0] !== "+").length;
-    const newCount = slice.filter((op) => op[0] !== "-").length;
-    out.push(`@@ -${oldAt[from]},${oldCount} +${newAt[from]},${newCount} @@`);
-    for (const [kind, line] of slice) out.push(`${kind}${line}`);
+  for (const { start, end, oldLine, newLine, added, removed } of hunks) {
+    const size = end - start;
+    out.push(`@@ -${oldLine},${size - added} +${newLine},${size - removed} @@`);
+    for (let i = start; i < end; i++) out.push(ops[i].join(""));
   }
   return { text: out.join("\n"), added, removed };
 }
@@ -748,7 +708,7 @@ export function bindScriptParameters(declared = [], given = {}) {
 // ---------------------------------------------------------------------------
 // Running
 
-// Only paths Wingman chose are quoted (psQuote); parameter values never enter
+// Only paths Orion chose are quoted (psQuote); parameter values never enter
 // the command text.
 
 // The command that runs a saved script with parameters read from a JSON file.
@@ -770,7 +730,7 @@ export function buildRunCommand(scriptPath, paramsPath) {
 export function writeParamsFile(values) {
   const body = JSON.stringify(values);
   if (Buffer.byteLength(body) > MAX_PARAMS_JSON_BYTES) throw new Error("Parameter values are larger than 1 MB.");
-  const path = join(tmpdir(), `wingman-script-params-${randomBytes(8).toString("hex")}.json`);
+  const path = join(tmpdir(), `orion-script-params-${randomBytes(8).toString("hex")}.json`);
   writeFileSync(path, body, { mode: 0o600, flag: "wx" });
   return { path, cleanup: () => { try { unlinkSync(path); } catch { /* already gone */ } } };
 }
@@ -986,7 +946,7 @@ export function buildStarterTests({ name, parameters = [], pesterMajor = 5 }) {
   }
   body.push("  # Add behaviour tests here. Pester runs this file, so tests that call the script run it for real.", "}");
   const header = [
-    `# Starter Pester tests for the saved script ${name}, written by Wingman for Pester ${pesterMajor >= 5 ? "5" : pesterMajor === 4 ? "4" : "3"}.`,
+    `# Starter Pester tests for the saved script ${name}, written by Orion for Pester ${pesterMajor >= 5 ? "5" : pesterMajor === 4 ? "4" : "3"}.`,
     "# They inspect the script (parse, help, parameters) without running it.",
   ];
   const setup = pesterMajor >= 5

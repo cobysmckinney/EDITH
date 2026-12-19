@@ -1,34 +1,40 @@
 import React from 'react';
-import { Icon } from './Icons.jsx';
+import { BotAvatar } from './BotAvatar.jsx';
+import { Icon, IconButton, CloseButton } from './Icons.jsx';
 import { SidebarOpener } from './Sidebar.jsx';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
 
-// The top of the right panel (board M1, #754): the switch between Browser,
-// Files and (on Windows) Remote Desktop, a line that says whose they are (always
-// the chat in view), then the expand and close buttons. With the whole
-// place (solo) the panel has the sidebar button and "Chat" instead, which
-// brings the conversation back.
-// head: { kind, files, rdp, rdpActive, solo, canSplit, wide, onKind, onWide, onClose, onChat }
-// from App (one object per change, so the memoized panels keep still);
-// scope: the panel's own line ("This chat's browser · 2 tabs").
-export function PanelHead({ head, scope }) {
-  const { kind, files, solo, canSplit, wide, onKind, onWide, onClose, onChat } = head;
-  return <div className="panel-head">
+// The active bot's browser and files share a panel and the controls
+// for placing it beside the messages or across the window.
+export function PanelHead({ head, scope, profile, working, expanded, onProfile }) {
+  const { botName, botId, kind, files, solo, canSplit, wide, onKind, onWide, onClose, onChat } = head;
+  const identity = <>
+    <BotAvatar id={botId} size={28} state={working ? 'working' : 'still'} />
+    <span className="panel-name vstack">
+      <span className="panel-scope truncate">{scope}</span>
+      {profile && <span className="caption truncate">{profile}</span>}
+    </span>
+  </>;
+  return <div className="panel-head hstack">
     {solo && <><SidebarOpener />
-      <button type="button" id="panel-chat" className="text-button panel-chat" onClick={() => onChat(null)} title="Back to the chat"><Icon name="back" size={15} />Chat</button></>}
-    <div id="panel-switch" className="panel-switch" role="group" aria-label="Show in the panel">
-      <button type="button" id="panel-browser" aria-pressed={kind === 'browser'} onClick={() => onKind('browser')}><Icon name="globe" size={15} />Browser</button>
-      <button type="button" id="panel-files" aria-pressed={kind === 'files'} onClick={() => onKind('files')}
-        aria-label={files ? `Files (${files})` : 'Files'}><Icon name="doc" size={15} />Files{files > 0 && <span className="panel-count" aria-hidden="true">{files}</span>}</button>
-      {head.rdp && <button type="button" id="panel-rdp" aria-pressed={kind === 'rdp'} onClick={() => onKind('rdp')} title="Remote Desktop">
-        <Icon name="monitor" size={15} />RDP{head.rdpActive && <span className="rdp-dot" />}</button>}
+      <IconButton id="panel-chat" icon="back" onClick={() => onChat(null)} label={`Back to ${botName}`} /></>}
+    <div className="panel-owner hstack">
+      {profile
+        ? <button type="button" id="browser-profile" className="hstack" aria-expanded={expanded} aria-controls="browser-more"
+          title={`${botName} · ${profile} · Browser options`} onClick={onProfile}>{identity}<Icon name="chevron" size={14} /></button>
+        : identity}
     </div>
-    <span className="panel-scope">{scope}</span>
-    {!solo && <span className="panel-head-actions">
-      {canSplit && <button type="button" id="panel-wide" className="icon-button" onClick={onWide} aria-pressed={wide}
-        aria-label="Use the whole window" title="Use the whole window"><Icon name="expand" size={16} /></button>}
-      <button type="button" id="panel-close" className="icon-button" onClick={onClose} aria-label="Close the panel" title={withShortcut('Close the panel', 'close-tab', { mac: IS_MAC })}>×</button>
+    <div id="panel-switch" className="panel-switch" role="group" aria-label="Show in the panel">
+      <button type="button" id="panel-browser" aria-pressed={kind === 'browser'} onClick={() => onKind('browser')} aria-label="Browser" title="Browser">
+        <Icon name="globe" size={16} /><span>Browser</span>
+      </button>
+      <button type="button" id="panel-files" aria-pressed={kind === 'files'} onClick={() => onKind('files')} title="Files"
+        aria-label={files ? `Files (${files})` : 'Files'}><Icon name="doc" size={16} /><span>Files</span>{files > 0 && <span className="panel-count" aria-hidden="true">{files}</span>}</button>
+    </div>
+    {!solo && <span className="panel-head-actions hstack">
+      {canSplit && <IconButton id="panel-wide" icon="expand" label="Use the whole window" onClick={onWide} aria-pressed={wide} />}
+      <CloseButton id="panel-close" label="Close the panel" title={withShortcut('Close the panel', 'close-tab', { mac: IS_MAC })} onClick={onClose} />
     </span>}
   </div>;
 }

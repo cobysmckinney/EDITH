@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runShellTool, shellForPlatform, withoutPowerShell7ModulePaths, childModulePath, POWERSHELL_EXECUTABLE, POWERSHELL_HOST } from '../src/shell.js';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { powerShellPath, powerShell7, windowsPowerShell, powerShellHost, powerShellChildEnv } from '../src/windows-system.js';
 import { shellLabel, shellSyntaxNote, POWERSHELL_HOST as CONSTANTS_HOST } from '../src/constants.js';
+import { temporaryFolder } from './helpers/fixture-home.js';
 
 test('shell selection follows the host platform', () => {
   // By full path: a bare name is looked up in the child's working folder first.
@@ -63,7 +63,7 @@ test('Windows PowerShell children do not inherit PowerShell 7 module folders', (
 // 5.1 inherits its module folder under WindowsApps and loads 7's copy of
 // Microsoft.PowerShell.Utility, which fails: Get-FileHash is not recognized.
 // A stand-in for that folder, and the real one where the Store's PowerShell
-// is installed, first shows the failure, then that the child Wingman starts
+// is installed, first shows the failure, then that the child Orion starts
 // keeps Get-FileHash.
 const UTILITY_FOR_POWERSHELL_7 = [
   "@{",
@@ -90,8 +90,7 @@ test('a Windows PowerShell 5.1 child started from the Store PowerShell 7 keeps G
   const windowsPowerShellFolders = [join(programFiles, 'WindowsPowerShell', 'Modules'), join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules')];
   const hashScript = '(Get-FileHash -LiteralPath $env:ComSpec -Algorithm SHA256).Algorithm';
 
-  const root = mkdtempSync(join(tmpdir(), 'wingman-store-pwsh-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder('orion-store-pwsh-', t);
   const standIn = join(root, 'WindowsApps', 'Microsoft.PowerShell_7.9.0.0_x64__8wekyb3d8bbwe', 'Modules');
   mkdirSync(join(standIn, 'Microsoft.PowerShell.Utility'), { recursive: true });
   writeFileSync(join(standIn, 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Utility.psd1'), UTILITY_FOR_POWERSHELL_7);
@@ -149,27 +148,27 @@ test('bash cancellation ends a running command', { skip: process.platform === 'w
   assert.match(stopped.error, /termination was requested/);
 });
 
-// Wingman keeps its configuration, API key included, in process.env.
-test('commands run for the model do not inherit Wingman\'s API keys', async () => {
+// Orion keeps its configuration, API key included, in process.env.
+test('commands run for the model do not inherit Orion\'s API keys', async () => {
   const { shellEnvironment } = await import('../src/shell-environment.js');
-  const env = shellEnvironment({ WINGMAN_PS_BOOT: 'x' }, { PATH: '/bin', API_KEY: 'sk-fixture', Api_Key: 'sk-fixture', SEARCH_API_KEY: 'search-fixture', OPENAI_API_KEY: 'the-users-own', MODEL: 'm' });
+  const env = shellEnvironment({ ORION_PS_BOOT: 'x' }, { PATH: '/bin', API_KEY: 'sk-fixture', Api_Key: 'sk-fixture', SEARCH_API_KEY: 'search-fixture', OPENAI_API_KEY: 'the-users-own', MODEL: 'm' });
   // PowerShell 7 sends no telemetry and checks for no update in a child.
-  assert.deepEqual(env, { PATH: '/bin', OPENAI_API_KEY: 'the-users-own', MODEL: 'm', POWERSHELL_TELEMETRY_OPTOUT: '1', POWERSHELL_UPDATECHECK: 'Off', WINGMAN_PS_BOOT: 'x' });
+  assert.deepEqual(env, { PATH: '/bin', OPENAI_API_KEY: 'the-users-own', MODEL: 'm', POWERSHELL_TELEMETRY_OPTOUT: '1', POWERSHELL_UPDATECHECK: 'Off', ORION_PS_BOOT: 'x' });
   assert.equal(shellEnvironment({}, { POWERSHELL_TELEMETRY_OPTOUT: '0' }).POWERSHELL_TELEMETRY_OPTOUT, '1');
 
-  const saved = { key: process.env.API_KEY, search: process.env.SEARCH_API_KEY, kept: process.env.WINGMAN_TEST_FIXTURE_KEPT };
+  const saved = { key: process.env.API_KEY, search: process.env.SEARCH_API_KEY, kept: process.env.ORION_TEST_FIXTURE_KEPT };
   process.env.API_KEY = 'sk-fixture-not-a-secret';
   process.env.SEARCH_API_KEY = 'search-fixture-not-a-secret';
-  process.env.WINGMAN_TEST_FIXTURE_KEPT = 'kept';
+  process.env.ORION_TEST_FIXTURE_KEPT = 'kept';
   try {
     const command = process.platform === 'win32'
-      ? 'Write-Output "[$env:API_KEY|$env:SEARCH_API_KEY|$env:WINGMAN_TEST_FIXTURE_KEPT]"'
-      : 'printf "[%s|%s|%s]\\n" "$API_KEY" "$SEARCH_API_KEY" "$WINGMAN_TEST_FIXTURE_KEPT"';
+      ? 'Write-Output "[$env:API_KEY|$env:SEARCH_API_KEY|$env:ORION_TEST_FIXTURE_KEPT]"'
+      : 'printf "[%s|%s|%s]\\n" "$API_KEY" "$SEARCH_API_KEY" "$ORION_TEST_FIXTURE_KEPT"';
     const result = await runShellTool({ command });
     assert.equal(result.exit_code, 0, JSON.stringify(result));
     assert.equal(result.stdout.trim(), '[||kept]');
   } finally {
-    for (const [name, value] of [['API_KEY', saved.key], ['SEARCH_API_KEY', saved.search], ['WINGMAN_TEST_FIXTURE_KEPT', saved.kept]]) {
+    for (const [name, value] of [['API_KEY', saved.key], ['SEARCH_API_KEY', saved.search], ['ORION_TEST_FIXTURE_KEPT', saved.kept]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
   }

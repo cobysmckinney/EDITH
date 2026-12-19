@@ -1,1 +1,1 @@
-Filter memories by source or scope, review what Wingman inferred and correct it in place. You can see when forgetting a fact restores an older one. If a memory changes while you’re reviewing it, Wingman asks you to review the latest copy before saving or deleting it.
+Filter memories by source or scope, review what Orion inferred and correct it in place. You can see when forgetting a fact restores an older one. If a memory changes while you’re reviewing it, Orion asks you to review the latest copy before saving or deleting it.

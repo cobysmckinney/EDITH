@@ -1,21 +1,13 @@
 // Live output of running steps: the bounded tail, the per-step throttle,
 // the desktop UI event, the replay buffer, the renderer store and the shell
 // and ssh producers. The output is for the user's view only.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-step-progress-"));
-const originalHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  Object.assign(process.env, originalHome);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { home: fixture } = fixtureHome("step-progress");
 
 const { appendTail, cleanProgressText, createProgressThrottle, LIVE_TAIL_CHARS, LIVE_TAIL_LINES, PROGRESS_INTERVAL_MS } = await import("../src/desktop/step-progress.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");

@@ -50,7 +50,7 @@ test("title and summary given in the skill file win, and are kept to one bounded
   assert.ok(long.summary.length <= SKILL_DISPLAY_LIMITS.summary);
 });
 
-test("a learned skill keeps a title and summary someone added when Wingman rewrites it", () => {
+test("a learned skill keeps a title and summary someone added when Orion rewrites it", () => {
   const text = "---\norigin: learned\ndescription: Close the month.\nversion: 2\ntitle: Close the books\nsummary: Reconciles the ledger.\n---\n# Month end\n\nSteps.\n";
   const { meta, body } = parseLearnedSkill(text);
   assert.equal(meta.title, "Close the books");
@@ -58,7 +58,7 @@ test("a learned skill keeps a title and summary someone added when Wingman rewri
   const rewritten = formatLearnedSkill({ ...meta, uses: 3 }, body);
   assert.match(rewritten, /^title: Close the books$/m);
   assert.match(rewritten, /^summary: Reconciles the ledger\.$/m);
-  // Wingman writes neither field itself.
+  // Orion writes neither field itself.
   const plain = formatLearnedSkill({ origin: "learned", description: "Close the month." }, "Steps.\n");
   assert.doesNotMatch(plain, /^(title|summary):/m);
 });
@@ -83,8 +83,8 @@ test("the Skills page shows the title, the id only when the title does not say i
 });
 
 test("the welcome brief counts the user's own skills, or offers to browse them", () => {
-  assert.deepEqual(skillsBriefText(0), { title: "Browse skills", detail: "Workflows Wingman can follow" });
-  assert.deepEqual(skillsBriefText(undefined), { title: "Browse skills", detail: "Workflows Wingman can follow" });
+  assert.deepEqual(skillsBriefText(0), { title: "Browse skills", detail: "Workflows Orion can follow" });
+  assert.deepEqual(skillsBriefText(undefined), { title: "Browse skills", detail: "Workflows Orion can follow" });
   assert.deepEqual(skillsBriefText(1), { title: "1 skill of your own", detail: "Browse skills" });
   assert.deepEqual(skillsBriefText(4), { title: "4 skills of your own", detail: "Browse skills" });
 });

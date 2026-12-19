@@ -3,7 +3,7 @@ import { runtimeKind } from "./model-runtimes/common.js";
 import {
   readFileSync, existsSync, mkdirSync, statSync, lstatSync, realpathSync,
 } from "node:fs";
-import { join, dirname, relative } from "node:path";
+import { dirname, relative } from "node:path";
 import {
   CONFIG_DIR, CONFIG_PATH, SESSION_DIR,
   SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS,
@@ -125,7 +125,7 @@ const configStore = defineStore({
 });
 
 // What was done about the last config file that could not be read, until
-// Wingman saves the config again: readTunables warns about it, so a typo in a
+// Orion saves the config again: readTunables warns about it, so a typo in a
 // hand edit is still pointed out although the request goes ahead.
 let configDamage = null;
 
@@ -180,7 +180,7 @@ function configDamageWarning() {
   const { incident, problem } = configDamage;
   const using = incident.outcome === "set_aside" ? "the defaults" : "its last good copy";
   const kept = incident.kept ? ` Your file is kept as ${incident.kept} beside it: correct it there and copy it back.` : "";
-  return `${CONFIG_PATH} could not be read (${problem ?? "damaged"}), so Wingman uses ${using}.${kept}`;
+  return `${CONFIG_PATH} could not be read (${problem ?? "damaged"}), so Orion uses ${using}.${kept}`;
 }
 
 function configLines(text) {
@@ -197,7 +197,7 @@ function configLineKey(line) {
 
 // Updates keys where they already appear (every occurrence, since the last
 // one wins on read), appends new keys, and keeps comments and ordering.
-// The file is read and replaced under its lock, so two Wingman processes
+// The file is read and replaced under its lock, so two Orion processes
 // saving settings at once both keep their change; it is replaced atomically
 // (a same-directory temporary file, flushed, then renamed) and always ends up
 // owner-only (0600).
@@ -231,7 +231,7 @@ function configChange(config) {
 
   // A key the protected store took leaves the file (every line of it).
   return (text) => {
-    // A configuration Wingman creates starts new chats in Asks first (#751).
+    // A configuration Orion creates starts new chats in Asks first (#751).
     // One that exists keeps its mode: without the key it stays Works on its
     // own, the default every earlier release used (6.4 reads both the same).
     if (fresh && !text.trim() && !Object.hasOwn(config, "CONFIRM_TOOLS")) config = { CONFIRM_TOOLS: "1", ...config };
@@ -278,7 +278,7 @@ export function normalizeGuidance(text) {
 
 // The workspace AGENTS.md on its own, which is what the editor loads and
 // saves: the file of the folder the chat works in. Parent-scope files are
-// read-only from within Wingman. An edit names its file once (path), so loading
+// read-only from within Orion. An edit names its file once (path), so loading
 // and saving cannot end up in different folders.
 export function readWorkspaceGuidance(path = workspaceAgentsPath()) {
   try {
@@ -320,7 +320,7 @@ export { isOpenAiEndpoint };
 // Reads and validates every key in one place so the agent loop has a single,
 // already-clamped settings object to use for a request. warnings lists every
 // problem in the file (invalid values, unknown keys with the nearest known
-// key), whichever part of Wingman reads that key.
+// key), whichever part of Orion reads that key.
 export function readTunables(config = readSavedConfig()) {
   const { values, warnings } = readSettings(config, process.env);
   const damage = configDamageWarning();
@@ -363,12 +363,12 @@ export function readTunables(config = readSavedConfig()) {
     },
     schedulerEnabled: values.SCHEDULER_ENABLED,
     // Keeps the PC from idle sleep while the desktop app has a chat working or
-    // a scheduled task running. The WINGMAN_KEEP_AWAKE (or EDITH_KEEP_AWAKE)
+    // a scheduled task running. The ORION_KEEP_AWAKE (or EDITH_KEEP_AWAKE)
     // environment variable
     // overrides the saved KEEP_AWAKE value. The display may still turn off/lock.
     keepAwake: values.KEEP_AWAKE,
     // The desktop flashes the taskbar and notifies when a chat finishes or
-    // needs an answer while Wingman is not in front (src/desktop/attention.js).
+    // needs an answer while Orion is not in front (src/desktop/attention.js).
     notifyChats: values.NOTIFY_CHATS,
   };
   // A saved MAX_CONTEXT_CHARS that parsed is the user's own budget and wins
@@ -392,7 +392,7 @@ export function freshConfigWarnings(shown, warnings) {
 }
 
 // ---------------------------------------------------------------------------
-// Hierarchical project guidance. Wingman reads AGENTS.md from the workspace root
+// Hierarchical project guidance. Orion reads AGENTS.md from the workspace root
 // down to the current directory so a nested package with its own AGENTS.md is
 // honored, with the closest file applied last.
 // ---------------------------------------------------------------------------
@@ -458,7 +458,7 @@ export function readAgentsContext(startDirectory = workspaceDirectory()) {
 }
 
 // AGENTS.md is the project's file, usually checked in and readable by
-// others, and often a link to a shared file; it is not one of Wingman's
+// others, and often a link to a shared file; it is not one of Orion's
 // private files in ~/.edith. An existing one is checked like any file a tool
 // replaces (src/file-destination.js): nothing protects it from its own editor.
 const AGENTS_DESTINATION = {

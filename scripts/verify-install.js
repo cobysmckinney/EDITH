@@ -1,4 +1,4 @@
-// Checks a copy of Wingman that site/public/install.mjs just installed. The
+// Checks a copy of Orion that site/public/install.mjs just installed. The
 // release workflow (.github/workflows/release.yml) runs it on the candidate
 // served from the runner, so a release that cannot be installed or started
 // fails the run before it is published, and again on the live release.
@@ -19,6 +19,7 @@ import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { argument, isMain } from "./cli.js";
 import { displayVersion } from "../src/update/version-scheme.js";
 
 const COMMIT = /^[0-9a-f]{7,40}$/;
@@ -52,15 +53,16 @@ export function checkInstalledCommit(release, expected) {
 }
 
 // Imports the installed copy's main modules in a separate Node.js process
-// with an empty home folder, so nothing of this machine's Wingman is read.
-export function loadInstalledCopy(directory, { run = spawnSync, node = process.execPath } = {}) {
-  const home = mkdtempSync(join(tmpdir(), "wingman-verify-home-"));
+// with an empty home folder, so nothing of this machine's Orion is read.
+export function loadInstalledCopy(directory, { run = spawnSync, node = process.execPath, env = process.env } = {}) {
+  const home = mkdtempSync(join(tmpdir(), "orion-verify-home-"));
+  const clean = Object.fromEntries(Object.entries(env).filter(([name]) => !/^(?:ORION|WINGMAN|EDITH)_/i.test(name)));
   const urls = LOAD_CHECK_MODULES.map((file) => pathToFileURL(join(directory, file)).href);
   const script = `for (const url of ${JSON.stringify(urls)}) await import(url); console.log("loaded");`;
   try {
     const result = run(node, ["--input-type=module", "-e", script], {
       cwd: directory, encoding: "utf8", timeout: 120_000, windowsHide: true,
-      env: { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") },
+      env: { ...clean, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") },
     });
     if (result.error) throw new Error(`The installed copy could not be started (${result.error.code ?? result.error.message}).`);
     if (result.status !== 0 || !/^loaded$/m.test(String(result.stdout ?? ""))) {
@@ -108,11 +110,6 @@ function repositoryRoot() {
   return fileURLToPath(new URL("../", import.meta.url));
 }
 
-function argument(argv, name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] ?? "" : null;
-}
-
 // GitHub Actions shows ::warning:: lines on the run's summary page.
 const warn = (message) => console.log(process.env.GITHUB_ACTIONS ? `::warning::${message}` : `Warning: ${message}`);
 
@@ -124,7 +121,7 @@ export async function main(argv = process.argv.slice(2), steps = {}) {
   checkInstalledCommit(release, commit);
   const shown = displayVersion(release.version);
   const version = shown === release.version ? shown : `${shown} (${release.version})`;
-  console.log(`Installed from the live server on ${process.platform}-${process.arch}: Wingman ${version}, commit ${release.commit}, channel ${release.channel ?? "unknown"}.`);
+  console.log(`Installed from the live server on ${process.platform}-${process.arch}: Orion ${version}, commit ${release.commit}, channel ${release.channel ?? "unknown"}.`);
   (steps.loadInstalledCopy ?? loadInstalledCopy)(target);
   console.log("The installed copy loads: " + LOAD_CHECK_MODULES.join(", ") + ".");
   if (argv.includes("--desktop")) console.log((steps.checkDesktopRuntime ?? checkDesktopRuntime)(target));
@@ -136,7 +133,7 @@ export async function main(argv = process.argv.slice(2), steps = {}) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main().catch((error) => {
     console.error(process.env.GITHUB_ACTIONS ? `::error::${error.message.split("\n")[0]}` : `Verification failed: ${error.message}`);
     if (process.env.GITHUB_ACTIONS) console.error(error.message);

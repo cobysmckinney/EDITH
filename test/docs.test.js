@@ -35,8 +35,8 @@ test("a new command or config key makes the generated reference stale", () => {
   assert.match(withZebra, /### ZEBRA_MODE\n\nZebras\.\n\n\*Default: 0 · Values: 1 or 0\*/);
   // The registry's facts: an older name, an environment override, the Settings tab.
   const reference = configurationReference();
-  assert.match(reference, /### AGENTS_ENABLED\n[\s\S]*?Old name, still read: NOTES_ENABLED[\s\S]*?Changed in: Settings, General/);
-  assert.match(reference, /### KEEP_AWAKE\n[\s\S]*?Overridden by the environment variable WINGMAN_KEEP_AWAKE/);
+  assert.match(reference, /### AGENTS_ENABLED\n[\s\S]*?Old name, still read: NOTES_ENABLED[\s\S]*?Changed in: Settings, Bots and tasks/);
+  assert.match(reference, /### KEEP_AWAKE\n[\s\S]*?Overridden by the environment variable ORION_KEEP_AWAKE/);
   assert.throws(() => settingDocs([{ key: "ZEBRA_MODE", type: "boolean", default: () => true, group: "Learning", docs: "Zebras." }]), /needs docsDefault/);
   // The text around the markers is kept; losing a marker is an error.
   const page = `# Configuration\n\nIntro.\n\n${BEGIN_MARK}\nold\n${END_MARK}\n\nAfter.\n`;
@@ -157,7 +157,7 @@ test("the manual and the guides name Settings' tabs and rows where they are", ()
     }
   }
   assert.deepEqual(wrong, []);
-  assert.deepEqual(rowTab.get("New chats start in"), "Asking and safety", "the registry names rows");
+  assert.deepEqual(rowTab.get("Default approval mode"), "Asking and safety", "the registry names rows");
 });
 
 test("no paragraph of the manual or the guide is over 1,200 characters", () => {

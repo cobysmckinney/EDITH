@@ -3,8 +3,8 @@
 The desktop runs several chats at once in the main process (`src/desktop/chats.js`).
 Each chat owns one agent: its own conversation, recovery record, cancellation,
 usage, approvals and staged attachments. The renderer talks to it only through
-`window.wingman` (`src/desktop/preload.cjs`); every call is an `ipcRenderer.invoke`
-on `wingman:<channel>` and the main process rejects requests from any other frame.
+`window.orion` (`src/desktop/preload.cjs`); every call is an `ipcRenderer.invoke`
+on `orion:<channel>` and the main process rejects requests from any other frame.
 
 ## Ids and validation
 
@@ -19,39 +19,39 @@ on `wingman:<channel>` and the main process rejects requests from any other fram
 
 ## Startup
 
-1. Subscribe: `wingman.chats.onEvent(cb)` (all events of all chats).
-2. `wingman.ready()` -> `{ activeChatId }`. Restores the open-chat list saved in
-   `~/.wingman/desktop-chats.json` (or creates one chat) and starts the active chat
+1. Subscribe: `orion.chats.onEvent(cb)` (all events of all chats).
+2. `orion.ready()` -> `{ activeChatId }`. Restores the open-chat list saved in
+   `~/.orion/desktop-chats.json` (or creates one chat) and starts the active chat
    only (first-run setup prompts appear in that chat). Every other chat shows its
    saved title with `ready: false` and starts when it is first activated, sent to
    (`submit` and the other chat methods wait for it), opened as a bot's chat or
    handed a task another process finished. A chat reopens its conversation with
    `/resume <sessionId>` when it starts. Calling `ready` again (renderer reload,
    setup finished) is safe and re-sends `chats:status`.
-3. For each chat you show, `wingman.chats.snapshot(chatId)` (or `activate`) gives
+3. For each chat you show, `orion.chats.snapshot(chatId)` (or `activate`) gives
    its buffered events to rebuild the view (see Replay).
 
-## Methods (`window.wingman.chats`)
+## Methods (`window.orion.chats`)
 
 <!-- BEGIN GENERATED ipc chats: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `list()` | `ChatsView` | Same payload as `chats:status`. |
-| `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once Wingman is configured. At most 24 open chats. |
+| `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once Orion is configured. Up to 24 general sessions can be open, plus one for each specialist. |
 | `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
-| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Done: marks the chat's work complete (its conversation saved to History; the sidebar leaves it out of Chats) or, with `false`, brings it back (Undo). Done on the active chat shows a new chat: an empty one already in Chats, else a new one. Rejects for a bot's chat, while the chat works or when it has no conversation. Sending a message in a Done chat brings it back. A Done chat stays in the open-chat list until room is needed: at the 24-chat limit the one made Done longest ago (idle, not shown) closes. |
-| `inView(showing)` | `showing` | Whether the window shows the chat (`true`) or a page over it, such as Settings or History (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Wingman mark it Done (see Done by Wingman). |
+| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the work Done in History or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Orion. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Orion needs room for more work, the oldest finished session closes if it is idle and off screen. |
+| `inView(showing)` | `showing` | Whether the window shows the chat (`true`) or a page over it, such as Settings or History (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Orion mark it Done (see Done by Orion). |
 | `delete(chatId)` | `{ deleted, activeChatId }` | Delete in the chat's menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation (as History's Delete does). The active chat is replaced by a new chat first. Rejects for a bot's chat or while the chat works; rejects after closing when a record could not be deleted. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. Asked again while that chat is still opening, it resolves (or rejects) with the first call. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
-| `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command and resolves on acceptance. Watch events for completion. Plain messages including queued browser notes allow 50,000 characters. Send attachment ids only with messages, `/continue`, `/learn`, `/skills run` or `/author-skill`. A refusal leaves files staged. Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working. |
+| `submit(chatId, text, attachmentIds = [], invitees?)` | `undefined` | Starts a turn or slash command and resolves on acceptance. Watch events for completion. Optional invitees must match the @mentions in a plain message in order. They get the message text and the board for that request only. Plain messages including queued browser notes allow 50,000 characters. Send attachment ids only with messages, `/continue`, `/learn`, `/skills run` or `/author-skill`. A refusal leaves files staged. Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
 | `setReasoning(chatId, visible)` | `visible` | "Show reasoning in replies": a boolean (validated in the preload and main). The main process owns the flag, which `/thinking` also toggles; the chat's `reasoning-visible` event reports it. |
 | `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
 | `pickDirectory(chatId)` | path or `null` | Shows a folder dialog in the main process and makes the chosen folder the chat's working folder: its relative paths, `run_shell`, approvals' workspace, the model's `Workspace` and AGENTS.md guidance use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat's shell (and Administrator) session. |
-| `clearDirectory(chatId)` | `null` | Back to the default workspace (the directory Wingman was started from). Same rules as `pickDirectory`. |
+| `clearDirectory(chatId)` | `string | null` | Back to the bot’s working folder, or the default workspace if it uses Orion’s folder. Same rules as `pickDirectory`. |
 | `openDirectory(chatId)` | `true` | Opens the chat's folder (`meta.directory`), or the default workspace without one, in the file manager. The folder is the chat's own; the renderer sends none. Rejects when it no longer exists. |
 | `revealFile(chatId, fileId)` | `true` | "Show in folder" for a file a reply wrote: selects it in the file manager (`shell.showItemInFolder`), never opens it. `fileId` is an id from that chat's `turn-files` events; main looks the path up in the chat's own record. Rejects any id the chat did not record (`That file is not one this chat recorded.`) and a file that is gone. |
 | `closeAdmin(chatId)` | `boolean` | Ends that chat's elevated (Administrator) PowerShell session (`true` if one was running). The header's "Admin session ×" button. |
@@ -64,7 +64,7 @@ on `wingman:<channel>` and the main process rejects requests from any other fram
 | `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. Files attached in one call are staged together or not at all: when one cannot be attached (too large, a folder) or they do not all fit, the call rejects and stages nothing. |
 | `removeAttachment(chatId, id)` | `boolean` | |
 | `keep(chatId, kept)` | `ChatSummary` | Pin (in the chat's menu): `true` exempts the chat's conversation from History's budget, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task's next checkpoint carries it. Rejects for a chat with no conversation. |
-| `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead. |
+| `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into the supplied general session. Specialists retain their own messages. If the saved work belongs to a bot or is already open, activates its owner and returns that id. |
 | `deleteSession(chatId, sessionId)` | `true` | Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted. |
 | `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
 | `onEvent(cb)` | unsubscribe fn | Every event (chat events and global events). |
@@ -72,8 +72,46 @@ on `wingman:<channel>` and the main process rejects requests from any other fram
 
 ### Bot chats
 
-Each bot has one chat: the conversation the user has with that bot.
-`wingman.bots.chat(botId)` resolves its `ChatSummary` (with `botId` set) and makes
+A bot has its own profile and zero or more scheduled tasks.
+Each specialist has a separate slot in the open session list. The first
+24 entries stay in `chats`, with the active one and general work first
+when the list overflows. `moreChats` holds up to 40 additional entries.
+When an older desktop has reopened the same bot or session, the record
+in `chats` wins.
+`createScheduledTask(fields)` accepts an optional `botId` checked against
+the schedule under its lock. A missing or null owner means Orion. A task
+in `schedule().jobs` has its own id, timing, approval mode and history. A
+specialist's task has a `botId`, and its reports and notifications lead to
+that bot. A `bots.action` of `profile` changes name, instructions and default
+run mode. A `timing` action changes only the original mission's schedule
+(text, or null to stop scheduling it). Removing a profile stops and removes
+its own tasks, leaving saved conversations in History. The desktop sends
+`remove` with `{ tasks, taskIds, clearBrowser }` after review. The count
+and list include the bot’s id for a scheduled mission. Main compares the
+list before closing, before clearing and under the schedule lock. A change
+aborts deletion and the window refreshes the review. Older callers can
+omit `taskIds` and get a count check followed by the same checks under lock.
+`hasPrivateBrowser: true` means a dedicated profile exists, including one
+left after switching to shared. Only an explicit `clearBrowser: true` also
+clears that dedicated profile. Its key stays in main.
+
+A profile has a `workspace` and `computer: { ownFolder, ownBrowser }`.
+`folderUnavailable: true` means its managed folder cannot be used.
+The user can restore the folder or reapply the settings to create an
+empty one. A link in the path is never replaced.
+`bots.create` can supply those two switches. An on-demand profile can also
+supply `firstTask` with a name, prompt, schedule and approval mode. The host
+assigns its owner and folder and stores both records in one change. The
+`computer` action accepts
+the same switches when the bot and its tasks are idle. The main process
+chooses the paths and browser session. `bots.openFolder(botId)` opens the
+saved working folder, with null for Orion's workspace. Changing the
+settings closes this bot's tabs and stops its browser downloads. Each
+scheduled run has fresh tabs in its bot's browser profile. Sign-ins and
+visit history stay with the profile. Bookmarks are shared.
+
+Each bot has one chat, the conversation the user has with that bot.
+`orion.bots.chat(botId)` resolves its `ChatSummary` (with `botId` set) and makes
 it the active chat: the chat already open for the bot, else a new chat that
 restores the bot's last conversation. It rejects for an unknown bot. The chat's
 agent is bound to the bot (it answers as the bot, from its mission, notebook
@@ -105,24 +143,30 @@ memory for a chat that is open then.
 sessions of its runs while the bot exists; `openSession`/`resume` still open
 them by id (the Bots page's recent runs do).
 
-History (`window.wingman`, all on History's rows, so never a bot's):
+History (`window.orion`, all on History's rows, so never a bot's):
 
 <!-- BEGIN GENERATED ipc history: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `sessions()` | rows | One per conversation, newest first: `{ id, ids, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }`. `id` is its newest record, `ids` all of them. Every conversation stays until deleted, within History's budget (`historyStorage`): past it the oldest that are not kept are removed. |
 | `searchSessions(query)` | `{ results: [{ id, snippet }], pending }` | Conversations whose saved text holds every word of `query` (1 to 500 characters; a word of 4+ letters also matches as a prefix), best first, at most 20. `id` is a row's id; `snippet` is plain, redacted text: render it as text. Each call indexes a bounded number of changed sessions; `pending > 0` means older ones are not indexed yet and searching again includes more. |
-| `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another Wingman process holds it. |
-| `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another Wingman process holds it. |
+| `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another Orion process holds it. |
+| `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another Orion process holds it. |
 | `historyStorage()` | `{ conversations, kept, bytes, limits: { conversations, bytes } }` | What History holds and its budget (Settings, Tools and folders). A scheduled run's session takes space but is not a conversation. |
-| `preferences()` | `{ autoDoneDays, showUsage, modelDone, theme }` | The window's own preferences, from `~/.wingman/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. `theme`: `system`, `light` or `dark` (Settings, General, Appearance), applied by main through `nativeTheme.themeSource` before the window opens, so every page that follows `prefers-color-scheme` (the splash too) has it. |
+| `preferences()` | `{ autoDoneDays, showUsage, modelDone, theme }` | The window's own preferences, from `~/.orion/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. `theme`: `system`, `light` or `dark` (Settings, General, Appearance), applied by main through `nativeTheme.themeSource` before the window opens, so every page that follows `prefers-color-scheme` (the splash too) has it. |
 | `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage?, modelDone?, theme? }` after checking every value; a shorter `autoDoneDays` and a new `theme` apply at once. |
 <!-- END GENERATED ipc -->
 
-Also on `wingman.bots`: `view()` (bots with mission, notebook, recent runs and
+Also on `orion.bots`: `view()` (bots with mission, notebook, recent runs and
 `unreadReports`), `create(fields)`, `action(id, action, payload)`,
 `notebookHistory(id)`. Loading the view gives every open, idle bot chat the
 reports it is still owed.
+
+An editor keeps the bot’s `notebookRevision` from `view()`. It sends
+`{ text, revision }` with `notebook`, `{ version, revision }` with
+`restore-notebook-version`, and the revision alone with `restore-notebook`
+(Undo). The host rechecks it under the notebook lock. A stale editor
+keeps its draft and reviews the newer notes before retrying.
 
 A bot's notebook keeps its last 30 versions. `notebookHistory(id)` resolves
 them newest first: `{ version, at, by, run, from, chars, diff, text }`, where
@@ -132,7 +176,7 @@ them newest first: `{ version, at, by, run, from, chars, diff, text }`, where
 ("  ", "- ", "+ " lines) from the version before it, or null. A bot's
 `recentRuns` are newest first, each `{ started, finished, outcome,
 session, report, errors, notebookVersion }`: `report` is the run's reply
-('' when it gave none), `errors` the list Wingman recorded for the run
+('' when it gave none), `errors` the list Orion recorded for the run
 (src/run-records.js), and `notebookVersion` the version that run wrote, or
 null. The tag colour of an `outcome` comes from src/outcomes.js.
 `action(id, 'restore-notebook-version', n)` makes version n current again
@@ -150,7 +194,7 @@ id, runs and saved runs, which then leave `sessions()`; the view has `bot`:
 its id). Health checks cannot become bots. The `schedule()` and bots views
 also have `background`: `{ supported, enabled, running, current?,
 switchedOffElsewhere?, reason? }`, whether scheduled tasks and bots run
-while Wingman is closed (the sign-in entry; `autostart.status()` reads it
+while Orion is closed (the sign-in entry; `autostart.status()` reads it
 again, `autostart.set(enabled)` takes a boolean, creates or removes the entry
 and resolves the new status). `scheduler.role` says which kind of process
 runs the scheduler: `desktop`, `terminal` or `background`.
@@ -169,7 +213,7 @@ sessionId }`: the renderer opens that bot's chat (`botId`), else that
 task's run (`sessionId`), else that task on the Bots page (`jobId`), else the
 Bots page's Upcoming view.
 
-Global (not per chat) on `window.wingman`: `sessions()`, `getSettings()`,
+Global (not per chat) on `window.orion`: `sessions()`, `getSettings()`,
 `saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,
 `enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
 `providerModels(id)`, `checkProvider(fields)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
@@ -192,24 +236,24 @@ Electron's "Error invoking remote method ..." prefix. `debugPack` takes a pack's
 summary `node src/main.js debug --read` prints) or `file` (the pack file's
 text, for Copy); both are plain text, never HTML. `customTools()` returns
 `{ tools: [{ name, file, effect, error }], folder }` for the files in
-~/.wingman/tools (`name` and `effect` empty when `error` says why the file did not
+~/.orion/tools (`name` and `effect` empty when `error` says why the file did not
 load); `openFolder('tools')` opens that folder. The renderer never writes it.
 `dataExport(includeKeys)` shows a folder dialog in main and exports into a new
-`Wingman export <date>` folder there: `{ folder, keysIncluded, removedKeys,
+`Orion export <date>` folder there: `{ folder, keysIncluded, removedKeys,
 categories: [{ label, files }], notMoved }`, or `null` when cancelled.
 `dataImportPreview()` shows a folder dialog and returns `{ folder, createdAt,
 edith, keysIncluded, categories: [{ label, conflict }], command, terminal,
 notMoved, dataFolder }` (`edith`: the release that wrote the export;
-`dataFolder`: Wingman's data folder as people read it, such as `~/.wingman`,
-also in `diagnostics()`): import itself refuses while Wingman runs, so the page shows
+`dataFolder`: Orion's data folder as people read it, such as `~/.orion`,
+also in `diagnostics()`): import itself refuses while Orion runs, so the page shows
 `command` to run in `terminal` ("PowerShell" on Windows, where the command
-runs the desktop runtime as Node; "a terminal" elsewhere) after closing Wingman. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
+runs the desktop runtime as Node; "a terminal" elsewhere) after closing Orion. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
-the process-wide default. `wingman.chats.routing(chatId)` and
-`wingman.chats.context(chatId)` return the providers a chat's requests use and
+the process-wide default. `orion.chats.routing(chatId)` and
+`orion.chats.context(chatId)` return the providers a chat's requests use and
 its context-window numbers.
 
-`openFolder(name)` opens one of Wingman's own folders by name: `skills`,
+`openFolder(name)` opens one of Orion's own folders by name: `skills`,
 `memory`, `debug`, `logs`, `attachments`, `runs`, `scripts`, `subagents`,
 `tools`, `changes` (only with the Windows admin pack), `downloads` (documents
 `web_fetch` saved) and `outputs` (full outputs of long commands).
@@ -230,7 +274,7 @@ steps of half a zoom level between -2 and 3. Resolves `{ level, percent, size }`
 `textSize()` resolves the same view, and `setTextSize(size)` sets one of the four
 steps Settings, General, Appearance offers: `small` (91 %), `default`, `large`
 (120 %) or `larger` (144 %); `size` is that id, or null for a level between steps.
-The level is kept in `~/.wingman/desktop-zoom.json` (the format 6.4 reads), is the
+The level is kept in `~/.orion/desktop-zoom.json` (the format 6.4 reads), is the
 window's first zoom factor and is applied again whenever the page loads; the browser panel's area (`browser.setBounds`, in page pixels) is
 scaled by it in main, so the page still lines up with the panel.
 
@@ -262,7 +306,7 @@ here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
 `memories()`, `saveMemory` and `deleteMemory` return every memory, newest first:
 `{ name, description, type, updated, content, provenance, project, application,
 observedAt, status, replaces, replacedBy, learnedFrom }`. `provenance` is
-`user-explicit` (the user said or typed it), `inferred` (Wingman's guess) or
+`user-explicit` (the user said or typed it), `inferred` (Orion's guess) or
 `legacy` (not recorded); `saveMemory` always stores `user-explicit`, and with
 `create: true` (the Add form) refuses a name that is taken instead of replacing
 that memory. `status` is
@@ -275,78 +319,68 @@ it is no longer saved, otherwise `chats.resume`/`openSession` open it.
 the memory had replaced another, that one is current again. Memory text is
 model-influenced: render it as plain text.
 
-### Remote Desktop (`window.wingman.rdp`)
+### Browser (`window.orion.browser`)
 
-Windows only. The `rdp-state` event carries `chatId` and a `view` with
-`id, address, port, phase, reason`. Switching chats ends the connection.
-The control draws directly into a native child of the app window.
-
-<!-- BEGIN GENERATED ipc rdp: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
-| Method | Resolves to | Notes |
-| --- | --- | --- |
-| `hosts(chatId)` | host list | Windows inventory names, addresses, command transports and protection flags for the chat in view. |
-| `connect(chatId, address, port)` | void | Requests native confirmation before starting the Windows client. Only Windows handles sign-in. |
-| `setBounds(chatId, session, bounds)` | boolean | Positions the native child inside the content area. Null hides it. Stale sessions return false. |
-| `disconnect(chatId, session)` | void | Ends this connection without signing the user out of Windows. |
-<!-- END GENERATED ipc -->
-
-### Browser (`window.wingman.browser`)
-
-Wingman's own browser (`src/desktop/browser-view.js`). Its tabs are native views
+Orion's own browser (`src/desktop/browser-view.js`). Its tabs are native views
 owned by the main process; the renderer draws the panel around the shown tab
 and tells main where the page area is. A page in the browser has no preload
-and cannot call any of this.
+and cannot call any of this. Operations that do not name a tab take the
+panel's `chatId` when they open a page, read history or clear browsing
+data. Main rejects a stale id after a bot switch. An id can never select
+a different bot's browser.
 
 <!-- BEGIN GENERATED ipc browser: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `state()` | `BrowserView` | Same payload as the `browser-state` event. |
-| `open(address = '')` | tab id | A new tab, shown. Empty: a blank tab. `address` is a web address or text to search for (at most 4,096 characters). It belongs to the chat in view. The user's tabs have no per-chat limit (Wingman's 8 per chat do not count them). |
+| `open(address = '', chatId?)` | tab id | A new tab, shown. Empty: a blank tab. `address` is a web address or text to search for (at most 4,096 characters). It belongs to the chat in view. The user's tabs have no per-chat limit (Orion's 8 per chat do not count them). |
 | `navigate(tabId, address)` | the URL opened | Only `http`, `https` and `about:blank` are ever loaded; anything else becomes a search. |
 | `back(tabId)` / `forward(tabId)` / `reload(tabId)` / `stop(tabId)` / `close(tabId)` / `activate(tabId)` | `true` | `activate` makes the tab the shown one. `reload` of a tab whose page did not load (`failed`) tries that address again. |
 | `reloadFresh(tabId)` | `true` | Reloads without the browser's cache (Shift with Reload, Ctrl+Shift+R or Shift+F5 in a page). |
-| `zoom(tabId, direction)` | percent | Zooms the page `'in'`, `'out'` or `'reset'` (to 100 %), in the steps other browsers use (25 % to 500 %). Chromium keeps the level per site in the browser's profile while Wingman runs, so every tab of that site follows; it is not kept after Wingman quits. Ctrl+= / Ctrl+- / Ctrl+0 (and Ctrl with the mouse wheel) in a page zoom the page, not Wingman's text. |
+| `zoom(tabId, direction)` | percent | Zooms the page `'in'`, `'out'` or `'reset'` (to 100 %), in the steps other browsers use (25 % to 500 %). Chromium keeps the level per site in the browser's profile while Orion runs, so every tab of that site follows; it is not kept after Orion quits. Ctrl+= / Ctrl+- / Ctrl+0 (and Ctrl with the mouse wheel) in a page zoom the page, not Orion's text. |
 | `historyMenu(tabId, direction)` | number | Opens a native menu of the tab's pages before (`'back'`) or after (`'forward'`) the shown one, nearest first, at most 15; choosing one goes there. Resolves how many it lists (`0`: no menu opened). |
-| `tabMenu()` | number | Opens a native menu of every tab of the chat in view (title, host, `· Wingman` for Wingman's, "(reloads when opened)" for an unloaded one), the shown one checked; choosing one shows it. The panel opens it on a right-click of "+n" (a click opens the Library). |
-| `reopen()` | tab id or `null` | Opens the tab closed last again (the last 10 closed are remembered while Wingman runs). `null` when none is left. |
+| `tabMenu(chatId?)` | number | Opens a native menu of every tab of the chat in view (title, host, `· Orion` for Orion's, "(reloads when opened)" for an unloaded one), the shown one checked; choosing one shows it. The panel opens it on a right-click of "+n" (a click opens the Library). |
+| `reopen(chatId?)` | tab id or `null` | Opens the tab closed last again (the last 10 closed are remembered while Orion runs). `null` when none is left. |
 | `find(tabId, text, forward = true, next = false)` | `true` | Find in page (at most 200 characters, case ignored). `next` moves to the next (`forward`) or previous match of the same text; otherwise a new search starts. Matches arrive as `browser-find` events. |
 | `stopFind(tabId)` | `true` | Ends find in page, keeping the match selected. |
 | `setBounds(bounds)` | `true` | `{ x, y, width, height }` (whole pixels inside the window's content, at least 50 x 50): where the shown tab's page is drawn. `null` hides it; the tab keeps running out of sight. The page is a native layer above the app's own content, so send `null` while anything is drawn over the page area. |
 | `answerDialog(tabId, accept, text = null)` | boolean | Answers the tab's waiting page dialog: OK (`true`) or Cancel, with a prompt's text (at most 2,000 characters). `false` when none is waiting. |
 | `chooseCertificate(tabId, requestId, index = null)` | boolean | Answers a site's request for a client certificate (a smart card's, or one installed on this computer): `index` is the chosen one's place in the request's `choices`, `null` continues without a certificate. `false` when that request is no longer waiting. Only the user answers; the browser tool cannot. |
-| `handoff(tabId, done)` | boolean | Hands back a tab Wingman handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
-| `takeOver(tabId)` | boolean | Take over (#848): Wingman pauses in the tab; its next operations there (and `close_tab`, `show`) wait until `handBack`, the hand-off limit (10 minutes, then they report that nothing was done), the tab closing or Stop. Its other tabs go on. `false` when the tab is already the user's or a hand-off waits there. |
-| `handBack(tabId, note = '')` | boolean | Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Wingman: the operation that waited gets it in its result's `taken_over` (`{ by, handed_back, paused_ms, note? }`). When none waited, it is the user's message in the tab's own chat and no other (`chats.handBackNote` in main): a running task reads it before its next step (a `follow-up` event, as `updateTask`); an idle chat shows it queued (`follow-up` with `next: true`) and sends it in front of the user's next message, without starting a turn by itself. It never reaches diagnostics. `false` when the tab is not taken over. |
-| `clearData()` | `true` | Clears the browser's cookies, site data and cache, and Wingman's list of visited pages and the chats' timelines, then reloads the tabs. |
-| `history(query = '', limit = 50)` | `Visit[]` | Wingman's own list of the pages visited in its browser (#848, `src/browser/visits.js`, `~/.wingman/browser-visits.json`), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
-| `clearHistory()` | `true` | Forgets the visited pages and the chats' timelines, nothing else. |
-| `timeline()` | `TimelineEntry[]` | The chat in view's browsing, newest first (at most 60, in memory only; it goes with the chat and with `clearData`/`clearHistory`). |
+| `handoff(tabId, done)` | boolean | Hands back a tab Orion handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
+| `takeOver(tabId)` | boolean | Take over (#848): Orion pauses in the tab; its next operations there (and `close_tab`, `show`) wait until `handBack`, the hand-off limit (10 minutes, then they report that nothing was done), the tab closing or Stop. Its other tabs go on. `false` when the tab is already the user's or a hand-off waits there. |
+| `handBack(tabId, note = '')` | boolean | Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Orion: the operation that waited gets it in its result's `taken_over` (`{ by, handed_back, paused_ms, note? }`). When none waited, it is the user's message in the tab's own chat and no other (`chats.handBackNote` in main): a running task reads it before its next step (a `follow-up` event, as `updateTask`); an idle chat shows it queued (`follow-up` with `next: true`) and sends it in front of the user's next message, without starting a turn by itself. It never reaches diagnostics. `false` when the tab is not taken over. |
+| `clearData(chatId?, ownBrowser?)` | `true` | Clears the selected browser profile's site data, cache, history and timelines, then reloads its tabs. Other profiles are unaffected. |
+| `history(query = '', limit = 50, chatId?)` | `Visit[]` | Pages visited in the active browser profile (#848, `src/browser/visits.js`, `~/.orion/browser-visits.json` for the shared profile or `visits.json` beside a bot's profile), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
+| `clearHistory(chatId?, ownBrowser?)` | `true` | Forgets visited pages and timelines for the active profile, including recently closed tabs. Site sign-ins stay. |
+| `timeline(chatId?)` | `TimelineEntry[]` | The chat in view's browsing, newest first (at most 60, in memory only; it goes with the chat and with `clearData`/`clearHistory`). |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
 | `cancelDownload(downloadId)` | boolean | Stops a download of this chat's that is still in progress. `false` when it had already ended. |
-| `bookmarks()` | `Bookmark[]` | The pages saved for later (`src/browser/bookmarks.js`, `~/.wingman/bookmarks.json`), newest first, at most 500. Same payload as the `browser-bookmarks` event. |
+| `bookmarks()` | `Bookmark[]` | The pages saved for later (`src/browser/bookmarks.js`, `~/.orion/bookmarks.json`), newest first, at most 500. Same payload as the `browser-bookmarks` event. |
 | `addBookmark(tabId)` | `Bookmark` | Saves the page the tab shows (its address without any user name or password, and its title). Rejects for a blank tab. Saving a saved page again keeps its bookmark. |
 | `updateBookmark(bookmarkId, fields)` | `Bookmark` | The star's editor: `fields` is `{ title?, note?, folder? }`, plain text of at most 200, 300 and 60 characters; one left out stays as it was, an empty title becomes the site's host, an empty folder is none. |
 | `importBookmarks()` | `{ added, existing, unusable, over_limit }` or `null` | Opens main's file window for an exported bookmarks file (HTML, the format every browser exports; at most 10 MB) and adds its links: address without user name or password, web addresses only, title and folder; nothing else in the file is kept. Addresses already saved are skipped (`existing`), as are other schemes (`unusable`) and those past 500 bookmarks (`over_limit`). `null` when the user chose no file. The path never reaches the renderer. |
 | `removeBookmark(bookmarkId)` | boolean | `false` when that bookmark is no longer saved. |
-| `openBookmark(bookmarkId)` | tab id | Opens the bookmark's address, in the shown tab while that is a blank tab of the user's, else in a new tab. The address comes from the saved list, not from the renderer. |
+| `openBookmark(bookmarkId, chatId?)` | tab id | Opens the bookmark's address, in the shown tab while that is a blank tab of the user's, else in a new tab. The address comes from the saved list, not from the renderer. |
 <!-- END GENERATED ipc -->
 
 ```
-BrowserView = { tabs: Tab[], activeTabId,
-                maxAgentTabs, // how many tabs Wingman may have open in a chat (8); the user's do not count
+BrowserView = { chatId, // selected conversation, null before selection. Ignore stale views after switching bots.
+                ownBrowser?, // once bound, true for a separate profile, false for shared. Clear requests can require this value to still match.
+                tabs: Tab[], activeTabId,
+                maxAgentTabs, // how many tabs Orion may have open in a chat (8); the user's do not count
                 downloads: [{ id, name, state, received, total, // this chat's, newest first (at most 20 in all chats)
                               host,       // the site it came from, or ''
-                              byAgent }],  // Wingman's action started it
+                              byAgent }],  // Orion's action started it
                 waiting: [{ chat, kind }], // every chat whose browser waits on the user: 'certificate', 'handoff' or 'dialog'
                 paused: [chatId] }         // every chat with a tab the user took over (#848): while it works,
                                            // its status line and sidebar row say "Paused: you have the browser"
 Tab = { id, title, url, loading, canGoBack, canGoForward,
-        agent,      // Wingman acted in this tab moments ago
-        activity,   // while agent: what Wingman is doing there (#848), or null:
+        agent,      // Orion acted in this tab moments ago
+        activity,   // while agent: what Orion is doing there (#848), or null:
                     // { operation, host?, count?, key?, download?, target? }. operation is a
                     // browser tool operation; target a control's name (one line, at most 80
                     // characters, page text: render it as text). Never typed text or form values.
-        lastAction, // what Wingman did there last, or null: { operation, at } (milliseconds)
+        lastAction, // what Orion did there last, or null: { operation, at } (milliseconds)
         openedAt,   // when the tab was opened (milliseconds)
         crashed,
         failed,     // the page did not load: { error, url } (a Chromium error name such as
@@ -356,19 +390,19 @@ Tab = { id, title, url, loading, canGoBack, canGoForward,
         dialog,     // { type: 'alert'|'confirm'|'prompt', message, default_text? } waiting for an answer, or null
         certificate, // a site waiting for the user's client certificate, or null:
                     // { id, site, choices: [{ name, issuer, serial, expires, expired, uses: string[] }] }
-        byAgent,    // Wingman opened it (it counts toward Wingman's 8 in the chat)
+        byAgent,    // Orion opened it (it counts toward Orion's 8 in the chat)
         unloaded,   // its page was unloaded to save memory; it loads again when shown
-        link,       // the link under the pointer, or null: { url, agent } (agent: Wingman's own
+        link,       // the link under the pointer, or null: { url, agent } (agent: Orion's own
                     // pointer, while its action runs). A web address without credentials.
         zoom,       // the page's zoom in percent (100: none)
         loadStage,  // how far a load has come: 'start', 'response', 'dom', or null
         takenOver,  // the user took the tab over (takeOver), or null: { since, waiting }
-                    // (waiting: an operation of Wingman's waits for handBack)
-        handoff }   // Wingman handed this tab to the user, or null: { reason, waiting, since? }
-                    // (since: when Wingman started waiting, in milliseconds).
+                    // (waiting: an operation of Orion's waits for handBack)
+        handoff }   // Orion handed this tab to the user, or null: { reason, waiting, since? }
+                    // (since: when Orion started waiting, in milliseconds).
                     // reason is model text (at most 200 characters): render it as text.
-                    // waiting: Wingman holds its work (show with wait) until handoff() or
-                    // 10 minutes; otherwise it is a notice that goes when Wingman acts there.
+                    // waiting: Orion holds its work (show with wait) until handoff() or
+                    // 10 minutes; otherwise it is a notice that goes when Orion acts there.
 Visit = { url,      // a web address without user name, password or #fragment
           title,    // the page's title (one plain line, page text: render it as text), or ''
           at,       // when, an ISO time
@@ -404,7 +438,7 @@ come from web pages or certificates, and a bookmark's title and note from a
 page or the model: render them as plain text, and show a bookmark's host
 beside its title (the title alone does not say where it leads).
 
-Bookmarks are one list for the user and Wingman: the browser tool's
+Bookmarks are one list for the user and Orion: the browser tool's
 `bookmark`, `bookmarks` and `remove_bookmark` operations read and write the
 same file. They are apart from the browser's profile, so `clearData()` leaves
 them. A folder is a field of the bookmark (one level); the file stays
@@ -415,13 +449,13 @@ waits until the user picks one of `choices` (at most 50, from the operating
 system's certificate store, a smart card's among them) or continues without
 one. The renderer sees only these descriptions; the certificate and its key
 stay in the main process and the store. Chromium remembers the answer for
-that site until Wingman restarts. The request disappears when the tab loads
+that site until Orion restarts. The request disappears when the tab loads
 something else, stops or closes.
 
 Global events: `browser-state` `{ view }` whenever tabs, loading, titles,
 dialogs, certificate requests or downloads change; `browser-bookmarks`
-`{ bookmarks }` (a `Bookmark[]`) when the user or Wingman saved or removed
-one; `browser-show` `{ tab, requested }` when Wingman
+`{ bookmarks }` (a `Bookmark[]`) when the user or Orion saved or removed
+one; `browser-show` `{ tab, requested }` when Orion
 opened a page (`requested: false`; open the panel unless the user closed it)
 or asks the user to look at a tab (`requested: true`; always open it);
 `browser-focus-address` when Ctrl+L was pressed in a page; `browser-shortcut`
@@ -439,7 +473,7 @@ action as if the key had been pressed there.
 The agent's side of the browser is the `browser` tool (`src/features/browser.js`),
 whose steps arrive as ordinary `step-start`/`step-finish` events.
 
-### Artifacts (`window.wingman.artifacts`)
+### Artifacts (`window.orion.artifacts`)
 
 Documents a chat created or showed (`create_artifact`, `show_artifact`,
 `src/features/artifacts.js`; a workbook from `write_document`): an HTML
@@ -474,7 +508,7 @@ render them as plain text. A new version of a file keeps its `id` and counts
 
 The page runs in its own in-memory session with no network
 (`src/desktop/artifact-session.js`): it is served from the
-`wingman-artifact:` scheme, every other request is cancelled, and it has no
+`orion-artifact:` scheme, every other request is cancelled, and it has no
 preload. An HTML artifact is served as written, with a content security
 policy that allows only its own inline scripts and styles; a PDF is shown by
 Chromium's PDF viewer; a presentation or workbook is a preview page without
@@ -483,13 +517,13 @@ scripts that the main process builds from the file (`src/artifacts/`).
 Per-chat event `artifact` (see Events) announces one. Global events:
 `artifact-link` `{ url }` when the page tried to open a web link (an http or
 https address of at most 2,048 characters; the page stayed where it was: show
-the address and let the user open it in Wingman's browser with
+the address and let the user open it in Orion's browser with
 `browser.open`); `artifact-view` `{ state }` (an `ArtifactView`)
 when the shown page stopped working.
 
-### Subagents (`window.wingman.subagents`)
+### Subagents (`window.orion.subagents`)
 
-Settings, Subagents. Overrides live in `~/.wingman/subagents/settings.json`
+Settings, Subagents. Overrides live in `~/.orion/subagents/settings.json`
 (`src/subagents/settings.js`); the engine re-reads them every model round.
 
 <!-- BEGIN GENERATED ipc subagents: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
@@ -497,18 +531,18 @@ Settings, Subagents. Overrides live in `~/.wingman/subagents/settings.json`
 | --- | --- | --- |
 | `view()` | `{ enabled, profiles, warnings, limits }` | Every built-in and personal subagent with its effective model and budget, its defaults, and whether it is on. |
 | `save(settings)` | `view()` result | `{ enabled, profiles: { name: { enabled, model, maxRounds, maxToolCalls } } }`. Values equal to a subagent's defaults are dropped. |
-| `create(fields)` | `view()` result | `{ name, description, access: 'read-only'\|'act', tools: 'read-only'\|'all'\|'list', toolList, instructions }`; writes `~/.wingman/subagents/<name>.md`, never over an existing file. |
+| `create(fields)` | `view()` result | `{ name, description, access: 'read-only'\|'act', tools: 'read-only'\|'all'\|'list', toolList, instructions }`; writes `~/.orion/subagents/<name>.md`, never over an existing file. |
 | `remove(name)` | `view()` result | Personal subagents only; built-in ones can only be switched off. |
 <!-- END GENERATED ipc -->
 
 `openFolder('subagents')` opens the personal subagents folder.
 
-### Script library (`window.wingman`)
+### Script library (`window.orion`)
 
-Saved PowerShell scripts in `~/.wingman/scripts` (see `src/scripts.js`). Names
+Saved PowerShell scripts in `~/.orion/scripts` (see `src/scripts.js`). Names
 match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`; the preload rejects anything else
 before it reaches the main process, which validates again. The renderer never
-runs a script: "Ask Wingman to run" only prefills the composer with a
+runs a script: "Ask Orion to run" only prefills the composer with a
 `script_run` request, which then goes through the normal approval.
 
 <!-- BEGIN GENERATED ipc scripts: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
@@ -516,23 +550,23 @@ runs a script: "Ask Wingman to run" only prefills the composer with a
 | --- | --- | --- |
 | `scripts()` | `{ scripts, total, folder }` | Summaries: name, description, tags, version, parameters, admin, risks, runs, failures, last_run, has_tests. |
 | `script(name, version?)` | script detail | Text (show as plain text only), parameters, requires, risks, versions, run stats, and `diff` against the previous version. `version` is a positive integer. |
-| `deleteScript(name)` | `scripts()` result | Moves the script to `~/.wingman/scripts/.archive`. |
+| `deleteScript(name)` | `scripts()` result | Moves the script to `~/.orion/scripts/.archive`. |
 | `exportScript(name)` | `{ path, ... }` or `null` | The main process shows a save dialog and writes the current version there; `null` when cancelled. The renderer never supplies a path. |
-| `chooseScriptImport()` | import preview or `null` | The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file Wingman may not import (its own files, not UTF-8/UTF-16 text, too large) rejects. |
+| `chooseScriptImport()` | import preview or `null` | The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file Orion may not import (its own files, not UTF-8/UTF-16 text, too large) rejects. |
 | `importScript(token, { name, description, overwrite })` | `script_save` result | Saves the chosen file under that name; `token` is a 32-hex string from the preview, valid once. A taken name without `overwrite` resolves `{ exists: true }` and keeps the token. A file changed since the preview is not saved. |
 | `restoreScript(name, version)` | script detail | Saves stored version `version` (earlier than the current one) as the next version; nothing is removed. |
 <!-- END GENERATED ipc -->
 
 `openFolder('scripts')` opens the library folder.
 
-### Recorded changes (`window.wingman`)
+### Recorded changes (`window.orion`)
 
-The Changes page: Wingman's recorded system changes in `~/.wingman/changes`
+The Changes page: Orion's recorded system changes in `~/.orion/changes`
 (see `src/change-records.js`), read by `src/desktop/changes-data.js`, which the main
 process imports only where the Windows admin pack is available; elsewhere the
 page is absent and every method rejects. Ids match `^CHG-\d{8}-\d{3,}$`; the
 preload rejects anything else and the main process validates again. The page
-only reads: "Ask Wingman to roll back" and "Ask Wingman to verify" prefill the
+only reads: "Ask Orion to roll back" and "Ask Orion to verify" prefill the
 composer with a `change_rollback` / `change_verify` request, and
 `change_rollback` always asks the user before it changes anything.
 
@@ -546,7 +580,7 @@ composer with a `change_rollback` / `change_verify` request, and
 
 `openFolder('changes')` opens the folder of all records (Windows only).
 
-### Updates (`window.wingman.updates`)
+### Updates (`window.orion.updates`)
 
 Settings, Updates (`src/desktop/updates.js`). Every method resolves the same
 `UpdateView`; the `update-status` event (see Events) carries it whenever it
@@ -576,11 +610,11 @@ UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'upda
 `blocker` is a sentence when this copy cannot update itself (a git checkout,
 for example): show it instead of the controls. `needsAdmin` is
 `'install-folder'` when only administrators can change the install folder
-(Wingman under Program Files), a newer release is available and the Wingman
+(Orion under Program Files), a newer release is available and the Orion
 Update task cannot install it: nothing downloads by itself, so offer
 `install()`; `setChannel` there also runs as an administrator. `automatic`
 is that task's state there (`'on'`, `'off'` when an administrator turned it
-off, `'missing'`), and `null` where Wingman updates itself or before the
+off, `'missing'`), and `null` where Orion updates itself or before the
 first check. While it is `'on'` a newer release needs no administrator: it is
 downloaded into the task's inbox and the task installs it (`phase:
 'updating'`; `progress` is `{ phase: 'downloading', received, total }`, then
@@ -592,15 +626,15 @@ sentence for the user; `last` is the result of the previous update attempt.
 `fallback` is set while this release runs because the active one (`from`)
 did not start (src/update/boot-guard.js); `ready` is then never that
 release. `notice` is true in the first window that learns of it: show
-"Wingman <from> did not start, so you are on <current>" once, with Try again
+"Orion <from> did not start, so you are on <current>" once, with Try again
 (`retry()`).
 
-### Feature tour (`window.wingman.tour`)
+### Feature tour (`window.orion.tour`)
 
 <!-- BEGIN GENERATED ipc tour: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
-| `status()` | `{ version, seenVersion, notes }` | The installed release, the release whose tour or What's new was last finished or dismissed (`null` if none), from `~/.wingman/desktop-tour.json`, and the installed release's notes (`""` if none). |
+| `status()` | `{ version, seenVersion, notes }` | The installed release, the release whose tour or What's new was last finished or dismissed (`null` if none), from `~/.orion/desktop-tour.json`, and the installed release's notes (`""` if none). |
 | `markSeen()` | `{ version, seenVersion }` | Records the installed release as seen. Takes no arguments: the main process picks the version. |
 <!-- END GENERATED ipc -->
 
@@ -611,7 +645,7 @@ after setup, when the shown chat is ready and no question is waiting.
 Settings, Updates replays the tour or the newest release's "What's new".
 To announce a feature, add a step whose `since` is the release version.
 
-### Unclean exit (`window.wingman.uncleanExit`)
+### Unclean exit (`window.orion.uncleanExit`)
 
 When the run before this one ended without a clean quit (killed, crashed
 hard, or the computer lost power), the boot guard's launch record says so
@@ -626,11 +660,11 @@ keeps a notice for the window until it is closed.
 | `dismiss()` | `true` | Closes the notice for the rest of this run. |
 <!-- END GENERATED ipc -->
 
-Show "Wingman closed unexpectedly at <time>." (and "Your chats were
+Show "Orion closed unexpectedly at <time>." (and "Your chats were
 restored." when `restored`) once, with Details opening the pack. There is no
 report action: nothing is sent anywhere.
 
-### Connections (`window.wingman.connections`)
+### Connections (`window.orion.connections`)
 
 Settings, Connections: the Microsoft 365 sign-in (`src/desktop/connections.js`
 over `src/graph/connection.js`). The same sign-in serves the `graph_*` tools
@@ -648,7 +682,7 @@ or refresh token is ever part of it.
 <!-- END GENERATED ipc -->
 
 `microsoft`: `{ signedIn, account: { username, name, cloud, tenant, permissions, abilities, signedInAt } | null, problem, saved, phase, method, code, error, refreshedAt, refreshHours, refreshError, clouds, cloud }`.
-`abilities` says in plain words what each granted permission lets Wingman do
+`abilities` says in plain words what each granted permission lets Orion do
 (display only: the page never chooses permissions).
 `phase` is `idle`, `signing-in` (started here), `signing-in-chat` or
 `refreshing`. `code` is `{ userCode, verificationUri }` during a device-code
@@ -658,14 +692,14 @@ sign-in (the address is https or empty; the page opens it with
 sign-in lives only in memory. `refreshedAt` is when this process last
 renewed the sign-in; main renews it every `refreshHours` on its own.
 
-### Dictation (`window.wingman.dictation`)
+### Dictation (`window.orion.dictation`)
 
 The composer's microphone and Settings, General, Dictation
 (`src/desktop/dictation.js` over `src/dictation/`). Speech becomes text on
 this computer with Parakeet Unified English 0.6B (sherpa-onnx, in a utility
 process); audio and text never leave it, and diagnostics keep only lengths
 and timings. The window may use the microphone only while the model is
-installed, only from Wingman's own page and only for audio; every other
+installed, only from Orion's own page and only for audio; every other
 permission (camera, screen, notifications, ...) is refused.
 
 <!-- BEGIN GENERATED ipc dictation: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
@@ -674,7 +708,7 @@ permission (camera, screen, notifications, ...) is refused.
 | `status()` | `DictationView` | Poll it (the page uses 500 ms) while `phase` is `downloading`. |
 | `download()` | `DictationView` | Starts the one-time model download (files pinned by size and SHA-256 in `src/dictation/parakeet-model.json`, from the `model-<id>` GitHub release, or the website's `models/<id>/` where it lacks a file) and resolves at once. |
 | `cancel()` | `DictationView` | Stops a download; files already verified are kept for the next try. |
-| `remove()` | `DictationView` | Deletes the model from `~/.wingman/models`. Refused while it downloads or transcribes. |
+| `remove()` | `DictationView` | Deletes the model from `~/.orion/models`. Refused while it downloads or transcribes. |
 | `prepare()` | `boolean` | A recording started: loads the model while the user speaks. False when it is not installed. |
 | `transcribe(samples, { draft })` | `string` | `samples`: a `Float32Array` of 16 kHz mono audio, 0.2 s to 5 min, values within ±1.5; checked by the preload and again in main. The text, trimmed (empty when nothing was heard). `draft: true` marks a live preview of an utterance still being spoken: it is not recorded in diagnostics. |
 <!-- END GENERATED ipc -->
@@ -700,14 +734,14 @@ Model, provider, endpoint, key and tool mode are process-wide. `saveSettings`,
 awaiting an answer; when they succeed they apply to every chat (each chat's
 tool mode and `meta` are refreshed). The same rule holds inside chats: `/model`,
 `/models`, `/tools <mode>` and `/settings` edits in one chat are refused with
-`Another chat is working...` while another chat works. Memory, schedule, skills
+`Another task is running...` while another chat works. Memory, schedule, skills
 and permissions can change at any time.
 
 The window's own settings save at any time, also while chats work:
 `maxWorkingChats` (1-16, `MAX_WORKING_CHATS`; raising it lets a refused chat
 start at once), `keepAwake` (`KEEP_AWAKE`, read at every 5 s check, so turning
 it off releases the wake lock; `keepAwakeFromEnvironment` is `true` when
-`WINGMAN_KEEP_AWAKE` or `EDITH_KEEP_AWAKE` overrides it, and
+`ORION_KEEP_AWAKE` or `EDITH_KEEP_AWAKE` overrides it, and
 `keepAwakeVariable` names the one that does, else `''`), `notifyChats` (`NOTIFY_CHATS`, see Telling
 the user) and `onClose` (`'ask' | 'background' | 'stop'`, `ON_CLOSE`, see
 Closing the window). A request that also changes any other setting follows
@@ -721,12 +755,12 @@ batched per chat). Events without `chatId` are global.
 
 ### Global
 
-- `done-by-wingman` -> `{ id, title }`: Wingman marked that chat Done (it is
+- `done-by-orion` -> `{ id, title }`: Orion marked that chat Done (it is
   `settled` with `settledByModel` in the next `chats:status`). The window
-  shows the Done notice with Undo (`settle(id, false)`). Done by Wingman: the
+  shows the Done notice with Undo (`settle(id, false)`). Done by Orion: the
   model calls `mark_done` with its final reply (src/agent/mark-done.js; only
   desktop chats that are not a bot's are offered it, and only while
-  Settings has "Wingman may mark finished chats Done" on). The chat moves
+  Settings has "Orion may mark finished chats Done" on). The chat moves
   only after the reply was on screen (the chat shown, the window visible
   and not minimized, no page over it) and the user then left it (another
   chat or page shown, or the window closed); never while it is pinned,
@@ -738,12 +772,12 @@ batched per chat). Events without `chatId` are global.
   ```
   ChatsView = { chats: ChatSummary[], activeChatId, maxWorking, working, awaitingApproval }
   ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
-                  createdAt, lastActivity, sessionId, ready, admin,
+                  createdAt, lastActivity, sessionId, conversationId, ready, admin,
                   settled, settledAt, // Done (and when); the sidebar leaves it out of Chats
                   settledAuto,  // it became Done by itself after days idle
-                  settledByModel, // Wingman marked it Done (see Done by Wingman)
+                  settledByModel, // Orion marked it Done (see Done by Orion)
                   kept,         // pinned: first in Chats, never removed from History
-                  background,   // true while another Wingman process finishes this chat's task
+                  background,   // true while another Orion process finishes this chat's task
                   selection,    // the chat's own { providerId, model }, or null
                   botId }       // the bot this chat is with (see Bot chats), or null
   status: 'idle' | 'working' | 'awaiting_approval' | 'error' | 'done'
@@ -762,6 +796,7 @@ batched per chat). Events without `chatId` are global.
   working + awaiting chats. `sessionId` is the chat's current recovery record
   (null until it has a conversation); for a chat not started since launch
   (`ready: false`, `status: 'idle'`) it is the session it will reopen.
+  `conversationId` links loaded work to its History group even with recovery disabled.
   `createdAt` and `lastActivity` (ms since the epoch) are saved with the
   open-chat list, so the order of the chats and their ages survive a restart.
   Renaming a chat names its conversation too: History lists it under that name
@@ -786,20 +821,20 @@ batched per chat). Events without `chatId` are global.
 | `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
 | `state` | `{ phase, busy }` live status line |
 | `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
-| `message` | `{ entry: { id, role, text, retry? } }` (`YOU`, `WINGMAN`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); `retry: true` on an `ERROR` marks a chat turn that failed (not one that was stopped or paused): while the chat is idle and it is the last message, offer Try again, which submits `/continue` (the ordinary request path, with its own retries). `WINGMAN` is Wingman's reply; `EDITH`, which releases before 27.1 sent, means the same (src/ui-roles.js). Render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `WINGMAN` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
-| `follow-up` | `{ status, text }` a follow-up sent while the task runs (`updateTask`). `queued`: show `text` as waiting; a newer `queued` replaces it. `applied`: Wingman read it; remove the waiting copy (the same text follows as a `YOU` message). `cancelled`: the task stopped first; remove it and put `text` back in the message box if that is empty. A `finished` with one still waiting does the same, except for outcome `Paused` (the task continues by itself and still reads it). Replayed with the chat; a replayed `cancelled` must not refill the message box. `next: true` marks a note the user handed back with a browser tab while the chat was idle (#848): it waits for the user's next message, not a step of a task, so a `finished` leaves it, and its `applied` comes as that message is sent (the message, notes first, follows as a `YOU` message). |
+| `message` | `{ entry: { id, role, text, retry? } }` (`YOU`, `ORION`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); `retry: true` on an `ERROR` marks a chat turn that failed (not one that was stopped or paused): while the chat is idle and it is the last message, offer Try again, which submits `/continue` (the ordinary request path, with its own retries). `ORION` is Orion's reply; `EDITH`, which releases before 27.1 sent, means the same (src/ui-roles.js). Render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `ORION` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
+| `follow-up` | `{ status, text }` a follow-up sent while the task runs (`updateTask`). `queued`: show `text` as waiting; a newer `queued` replaces it. `applied`: Orion read it; remove the waiting copy (the same text follows as a `YOU` message). `cancelled`: the task stopped first; remove it and put `text` back in the message box if that is empty. A `finished` with one still waiting does the same, except for outcome `Paused` (the task continues by itself and still reads it). Replayed with the chat; a replayed `cancelled` must not refill the message box. `next: true` marks a note the user handed back with a browser tab while the chat was idle (#848): it waits for the user's next message, not a step of a task, so a `finished` leaves it, and its `applied` comes as that message is sent (the message, notes first, follows as a `YOU` message). |
 | `side` | `{ id, phase, question?, text? }` the answer to a side question (`sideQuestion`). `start` (`question`) opens the answer panel, `delta` (`text`, batched like `append`) adds to it, `done` ends it, `error` (`text`) ends it with a message. `id` is unique within the chat; ignore events whose `id` is not the question shown. Render as safe Markdown in a panel over the message box, never in the conversation. Not replayed (see Replay). |
 | `append` | `{ id, text }` streamed text for a message entry |
-| `step-start` / `step-finish` | `{ id, label, target?, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. `label` is `<action> · <target>`, where a file or folder shows by its name; `target` (at most 2,000 characters) is then the whole path or address, for the step's details. `update_plan` has no step (the plan has its own panel). A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A message outside the run (`SYSTEM`, `ERROR`, a `learned` notice) can arrive while a step is running, for example a subagent's approval saved as a rule: place it after the running steps have finished, so the reply is not cut in two between a step and the steps nested under it. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
+| `step-start` / `step-finish` | `{ id, label, target?, parent?, agent?, speaker? }` / `{ id, ok, summary, detail, duration_ms }`. `label` is `<action> · <target>`, where a file or folder shows by its name; `target` (at most 2,000 characters) is then the whole path or address, for the step's details. `update_plan` has no step (the plan has its own panel). A bot board post carries `speaker` (a bot id or `main`) for its avatar. Its detail is plain text. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A message outside the run (`SYSTEM`, `ERROR`, a `learned` notice) can arrive while a step is running, for example a subagent's approval saved as a rule: place it after the running steps have finished, so the reply is not cut in two between a step and the steps nested under it. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
-| `context-window` | `{ unknown: { providerId, provider, model, assumedTokens } }` when the chat's model does not report its context window and none is saved (Wingman assumes `assumedTokens`), or `{ unknown: null }` once it is known. Sent before each of the chat's requests; replayed with the chat. Never a message in the conversation: mark the model picker ("Set context window") and list the model in Settings, Models, where `window.wingman.setModelWindow(providerId, model, tokens)` saves it. |
+| `context-window` | `{ unknown: { providerId, provider, model, assumedTokens } }` when the chat's model does not report its context window and none is saved (Orion assumes `assumedTokens`), or `{ unknown: null }` once it is known. Sent before each of the chat's requests; replayed with the chat. Never a message in the conversation: mark the model picker ("Set context window") and list the model in Settings, Models, where `window.orion.setModelWindow(providerId, model, tokens)` saves it. |
 | `continuation` | `{ continuation: { objective, outcome } }` or `{ continuation: null }`: the unfinished task the chat's next message continues (`objective` at most 200 characters; `outcome` such as `Stopped`, `Needs attention`, `Partial`), or none when the next message starts a new task. While the chat is idle, show `Continuing: <objective>` above the message box with "Start a new task instead", which submits `/task new`. Replayed with the chat. |
 | `usage` | `{ text, sessionText }` |
 | `turn-files` | `{ files: [{ id, name, folder, kind }], more }` just before a run's `finished`, when its tools reported files they wrote. `kind`: `created`, `changed`, `moved`, `copied` or `saved` (a document `web_fetch` or Graph downloaded). At most 20 files; `more` counts the rest. List them under the finished reply as plain text with "Show in folder" (`revealFile(chatId, id)`); the paths stay in the main process. |
 | `open-help` | `{ topic, query }` `/help` or `/docs [topic]` was typed: show the Help page on `topic` (an id from `help.topics()`, or `null`) and search for `query` (`''` when a topic matched). Nothing is added to the conversation. Not replayed. |
 | `open-schedule` | `{}` `/schedule` was typed with nothing after it: show the Bots page's Upcoming view, the bots and scheduled tasks by their next run. Nothing is added to the conversation. Not replayed. |
-| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential'|'question', title, label?, items?, secret?, initial?, allowAlways?, alwaysScope?, alwaysUnavailable?, ... }`. A `question` is Wingman asking the user mid-task (`ask_user`): `label` is the question (at most 2,000 characters) and `items` up to 6 choices `{ key, label }`. Show the choices and a line for a typed answer; answer with `answer(chatId, id, text)` (a choice's `key`, or the typed text) or `null` to skip. The task goes on either way. With `allowAlways`, `alwaysScope` (at most 2,000 characters) says what the rule "Always allow" saves covers, completing "skips this prompt from now on for ...": show it next to the button before the click. Without it, `alwaysUnavailable` (at most 500 characters) may say why no rule can be saved for this call. An approval's `label` is the text to approve: first the lines that say `agent`, `targets` and `risk` in words, then a blank line, then the request itself (a command starts `$ `). A card that shows those three from their fields may drop that leading block only; every line after it is the request, which the model wrote, and must be shown even when it reads like one of them. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). An approval Wingman can describe carries `effect: { kind, title, what, where, undo, undoable, count? }`, built by Wingman's code from the call's arguments and the risk findings, never from text the model wrote (src/approval-effect.js): `kind` is one of a fixed list and `title` the fixed headline for it ("Wingman wants to delete files"); `what` (at most 300 characters) says what happens, naming only the files, folders or pages acted on; `where` (at most 400) the folder, site or account; `undo` (at most 200) whether and how it can be undone, with `undoable` `'yes'`, `'no'` or `'unknown'`; `count` the number of items when known. Every field is one line of plain text with control and direction-changing characters removed (src/approval-wording.js `effectView`, applied again in the renderer). Show What, Where and Undo first, as plain text, with `title` as the heading. With an `effect` comes `reason` (at most 400 characters): the model's own explanation, the prose of the reply that made the call. Show it last, quoted and labelled "Wingman's own explanation", never as the heading or merged into the effect. An approval without `effect` keeps `title`, `description` and `label` as before. `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run`, `health_check_run` and `health_baseline` with a host; `health_schedule` with hosts; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
+| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential'|'question', title, label?, items?, secret?, initial?, allowAlways?, alwaysScope?, alwaysUnavailable?, ... }`. A `question` is Orion asking the user mid-task (`ask_user`): `label` is the question (at most 2,000 characters) and `items` up to 6 choices `{ key, label }`. Show the choices and a line for a typed answer; answer with `answer(chatId, id, text)` (a choice's `key`, or the typed text) or `null` to skip. The task goes on either way. With `allowAlways`, `alwaysScope` (at most 2,000 characters) says what the rule "Always allow" saves covers, completing "skips this prompt from now on for ...": show it next to the button before the click. Without it, `alwaysUnavailable` (at most 500 characters) may say why no rule can be saved for this call. An approval's `label` is the text to approve: first the lines that say `agent`, `targets` and `risk` in words, then a blank line, then the request itself (a command starts `$ `). A card that shows those three from their fields may drop that leading block only; every line after it is the request, which the model wrote, and must be shown even when it reads like one of them. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). An approval Orion can describe carries `effect: { kind, title, what, where, undo, undoable, count? }`, built by Orion's code from the call's arguments and the risk findings, never from text the model wrote (src/approval-effect.js): `kind` is one of a fixed list and `title` the fixed headline for it ("Orion wants to delete files"); `what` (at most 300 characters) says what happens, naming only the files, folders or pages acted on; `where` (at most 400) the folder, site or account; `undo` (at most 200) whether and how it can be undone, with `undoable` `'yes'`, `'no'` or `'unknown'`; `count` the number of items when known. Every field is one line of plain text with control and direction-changing characters removed (src/approval-wording.js `effectView`, applied again in the renderer). Show What, Where and Undo first, as plain text, with `title` as the heading. With an `effect` comes `reason` (at most 400 characters): the model's own explanation, the prose of the reply that made the call. Show it last, quoted and labelled "Orion's own explanation", never as the heading or merged into the effect. An approval without `effect` keeps `title`, `description` and `label` as before. `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run`, `health_check_run` and `health_baseline` with a host; `health_schedule` with hosts; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
 | `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, `version` identifies the notebook the update produced, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook', version)`, which rejects once the notebook has changed again; the Bots page's own Undo last change sends no version and always undoes the last change); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). For `memory`, View opens the Memory page on `name` (a queued one is in its Suggested section), `action` is `created` or `updated`, and a `created` one carries a `version` for Undo (`undoMemory(name, version)`); a memory the loop rewrote in place has no Undo. |
 | `artifact` | `{ artifact, show, card }` a document the chat created or showed (`Artifact`, see Artifacts). Keep the chat's list of artifacts by `id` (a later event for the same `id` is its new version). `card: true`: add its card to the reply in progress, shown under the answer; one card per artifact in a reply, with its newest version. `show: true`: open the Artifacts panel on it, for a live event only (not one from a snapshot). After a `/resume`, the conversation's artifacts arrive again with `show` and `card` false. A `reset` empties the list. |
@@ -826,9 +861,9 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
 
 ## Limits and process-wide resources
 
-- Working chats: `MAX_WORKING_CHATS` in `~/.wingman/config` (default 4, 1-16;
-  Settings, General). Submitting past it is refused with a message that says
-  so and names Settings, General.
+- Working chats: `MAX_WORKING_CHATS` in `~/.orion/config` (default 4, 1-16;
+  Settings, Bots and tasks). Submitting past it is refused with a message that says
+  so and names Settings, Bots and tasks.
 - The clipboard tools use Electron's clipboard in this process
   (`src/clipboard.js`); each call reads or writes at once.
 - `/exit` in any chat closes the window as its close button does (see Closing
@@ -845,11 +880,11 @@ starts waiting for an approval, answer, browser hand-off or certificate
 choice, or its task ends. A notification carries the chat's title and the
 kind of help needed or how the task ended. It omits replies, prompt text,
 web addresses and certificate details. Clicking it brings the
-window forward on that chat (`show-chat`); with no window it opens Wingman
+window forward on that chat (`show-chat`); with no window it opens Orion
 again. Nothing fires while the window is focused; focusing it resets what was
 already told. Bots' unattended runs never reach it (the scheduler notifies
 for them). `notifyChats: false` turns all of it off. On Windows, Electron's
-notifications are used once a Start Menu shortcut carries Wingman's
+notifications are used once a Start Menu shortcut carries Orion's
 AppUserModelID (`src/desktop/app-identity.js`); until then the notification
 comes from `src/notify.js` and a click does nothing.
 
@@ -871,10 +906,10 @@ the others stop them. Otherwise closing the window does not stop work.
   (`src/desktop/main.js`, `chats.drain`). The other chats quit at once. A
   task that is waiting for an approval or an answer is stopped instead of
   left waiting. The process exits when the last task ends. It
-  publishes which chats it is finishing in `~/.wingman/background` (chat and
-  recovery ids only) and releases the single-instance lock, so Wingman can be
+  publishes which chats it is finishing in `~/.orion/background` (chat and
+  recovery ids only) and releases the single-instance lock, so Orion can be
   opened again meanwhile. Its browser stays with it: tabs only the user used
-  are closed, tabs Wingman opened or worked in stay for the tasks still
+  are closed, tabs Orion opened or worked in stay for the tasks still
   running, muted.
 
 Only one process can have the browser's profile open
@@ -892,8 +927,8 @@ A window opened while another process is finishing chats restores them with
 - `status` is `'working'` and `phase` is `'Finishing in the background'`.
   There is no live transcript: this window has no agent for the chat yet.
 - `submit`, `command`, `sideQuestion`, `setModel`, `setDirectory`, `settle`
-  and `close` reject with "This chat is finishing its task in the
-  background. It opens here when the task ends; Stop ends it now."
+  and `close` reject with "The bot is finishing its task in the
+  background. Wait for it to finish or choose Stop."
 - `cancel` (Stop) asks the other process to end the task and resolves
   `true`; the chat stays `background` until that process reports it.
 - When the task ends, `background` becomes `false`, the conversation is
@@ -911,7 +946,7 @@ A window opened while another process is finishing chats restores them with
 
 `forceQuit()`, and Ctrl+C in the launcher's console, still stop everything.
 
-## Learning loop (`window.wingman.learning`)
+## Learning loop (`window.orion.learning`)
 
 After a qualifying task (see `src/learning/digest.js`) each chat runs one background
 reflection model call and sends a `learned` event when it created, updated or
@@ -921,14 +956,14 @@ queued something. Methods (global; arguments validated in the preload and again 
 <!-- BEGIN GENERATED ipc learning: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `view()` | `{ mode, dailyLimit, suggestions, memorySuggestions, archived, skillWarnings }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.wingman/config`). `suggestions` are for the Skills page; suggested memories are in `memorySuggestions` (`{ id, kind: 'memory', createdAt, reason, name, title, preview }`), reviewed on the Memory page with `decide`. `skillWarnings`: `[{ file, reason }]`, one per file in `~/.wingman/skills` that did not load (too long, a malformed metadata block, unreadable): the file's name and the reason, never its text. The same lines go to Activity once per change; the Skills page does not show them yet. |
+| `view()` | `{ mode, dailyLimit, suggestions, memorySuggestions, archived, skillWarnings }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.orion/config`). `suggestions` are for the Skills page; suggested memories are in `memorySuggestions` (`{ id, kind: 'memory', createdAt, reason, name, title, preview }`), reviewed on the Memory page with `decide`. `skillWarnings`: `[{ file, reason }]`, one per file in `~/.orion/skills` that did not load (too long, a malformed metadata block, unreadable): the file's name and the reason, never its text. The same lines go to Activity once per change; the Skills page does not show them yet. |
 | `history(name)` | `[{ version, current, updated, text, diff }]` | Newest first; `diff` is plain text against the version it replaced. |
 | `undo(name, version?)` | `{ action, name, version }` | Restores the version that change replaced (after an earlier undo that is not always the number below), or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
 | `restore(name, version)` | `{ action, name, version }` | An earlier version's text becomes a new version. Version numbers are never reused and no history file is written over. |
-| `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.wingman/skills/.archive`; never deletes. `unarchive` takes a `name` from the view's `archived` list: the skill's name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`). |
+| `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.orion/skills/.archive`; never deletes. `unarchive` takes a `name` from the view's `archived` list: the skill's name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`). |
 | `decide(suggestionId, decision, text?)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). With `approve`, `text` is a suggested skill as the user edited it ("Edit, then approve"): it is checked like a learned skill before the suggestion leaves the queue, so a refusal leaves it pending, and it is saved instead of the suggested text. Only suggestions with `editable: true` take it. |
 | `source(name)` | `{ name, version, text }` | A personal skill's Markdown for the editor, without the learning front matter. Rejects for built-in skills. |
-| `edit(name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Wingman's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |
+| `edit(name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |
 <!-- END GENERATED ipc -->
 
 A suggestion in `view().suggestions` is `{ id, kind, createdAt, reason, name, title, preview }`, plus `mode` for a
@@ -941,11 +976,11 @@ and versioned save. Its approval text shows the changed lines; it is refused in 
 
 ## Every method
 
-Each method of `window.wingman` is declared once, in the tables in
+Each method of `window.orion` is declared once, in the tables in
 `src/desktop/ipc/` (#772): `npm run build:ipc` writes `src/desktop/preload.cjs`
 and the method tables of this document from them, and main's `handle()`
 checks every call against the same declaration before the handler runs.
-A method is invoked on `wingman:<channel>`. A call whose arguments fail a check
+A method is invoked on `orion:<channel>`. A call whose arguments fail a check
 rejects with the refusal below, in the preload and again in main; a malformed
 chat, tab or artifact id is refused as `Invalid chat.`, `Invalid tab.` or
 `Invalid artifact.`. An argument not listed is checked only by its handler
@@ -964,7 +999,7 @@ in main.
 | `chats.activate(chatId)` | `chats:activate` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.snapshot(chatId)` | `chats:snapshot` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.openSession(sessionId, here = false)` | `chats:open-session` | none | |
-| `chats.submit(chatId, text, attachmentIds = [])` | `chats:submit` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.submit(chatId, text, attachmentIds = [], invitees?)` | `chats:submit` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `invitees`: up to 4 distinct bot ids (including `main` for Orion) (optional) | |
 | `chats.cancel(chatId)` | `chats:cancel` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.setReasoning(chatId, visible)` | `chats:set-reasoning` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `visible`: a boolean | Invalid reasoning setting. |
 | `chats.setMode(chatId, mode)` | `chats:set-mode` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `mode`: `'ask'`, `'auto'` or `'plan'` | Invalid mode. |
@@ -998,7 +1033,7 @@ in main.
 | `preferences()` | `preferences:get` | none | |
 | `setPreferences(changes)` | `preferences:set` | `changes`: an object | Invalid preferences. |
 | `browser.state()` | `browser:state` | none | |
-| `browser.open(address = '')` | `browser:open` | `address`: text of at most 4096 characters (default `''`) | Invalid address. |
+| `browser.open(address = '', chatId?)` | `browser:open` | `address`: text of at most 4096 characters (default `''`); `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | Invalid address. |
 | `browser.navigate(tabId, address)` | `browser:navigate` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `address`: text of at most 4096 characters | Invalid address. |
 | `browser.back(tabId)` | `browser:back` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
 | `browser.forward(tabId)` | `browser:forward` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
@@ -1009,8 +1044,8 @@ in main.
 | `browser.reloadFresh(tabId)` | `browser:reload-fresh` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
 | `browser.zoom(tabId, direction)` | `browser:zoom` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `direction`: `'in'`, `'out'` or `'reset'` | Invalid page zoom. |
 | `browser.historyMenu(tabId, direction)` | `browser:history-menu` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `direction`: `'back'` or `'forward'` | Invalid history direction. |
-| `browser.tabMenu()` | `browser:tab-menu` | none | |
-| `browser.reopen()` | `browser:reopen` | none | |
+| `browser.tabMenu(chatId?)` | `browser:tab-menu` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
+| `browser.reopen(chatId?)` | `browser:reopen` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
 | `browser.find(tabId, text, forward = true, next = false)` | `browser:find` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `text`: text of 1 to 200 characters; `forward`: a boolean (default `true`); `next`: a boolean (default `false`) | Invalid find. |
 | `browser.stopFind(tabId)` | `browser:find-stop` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
 | `browser.setBounds(bounds)` | `browser:bounds` | `bounds`: `{ x, y, width, height }` (whole numbers from 0 to 20000) or `null` | Invalid browser bounds. |
@@ -1019,10 +1054,10 @@ in main.
 | `browser.handoff(tabId, done)` | `browser:handoff` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `done`: a boolean | Invalid hand-off answer. |
 | `browser.takeOver(tabId)` | `browser:take-over` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
 | `browser.handBack(tabId, note = '')` | `browser:hand-back` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `note`: text of at most 500 characters (default `''`) | Invalid note. |
-| `browser.clearData()` | `browser:clear-data` | none | |
-| `browser.history(query = '', limit = 50)` | `browser:history` | `query`: text of at most 200 characters (default `''`); `limit`: a safe integer, from 1 to 200 (default `50`) | Invalid history request. |
-| `browser.clearHistory()` | `browser:history-clear` | none | |
-| `browser.timeline()` | `browser:timeline` | none | |
+| `browser.clearData(chatId?, ownBrowser?)` | `browser:clear-data` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional); `ownBrowser`: a boolean (optional) | Invalid browser profile. |
+| `browser.history(query = '', limit = 50, chatId?)` | `browser:history` | `query`: text of at most 200 characters (default `''`); `limit`: a safe integer, from 1 to 200 (default `50`); `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | Invalid history request. |
+| `browser.clearHistory(chatId?, ownBrowser?)` | `browser:history-clear` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional); `ownBrowser`: a boolean (optional) | Invalid browser profile. |
+| `browser.timeline(chatId?)` | `browser:timeline` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
 | `browser.showDownload(downloadId)` | `browser:show-download` | `downloadId`: a download id (`/^d[1-9][0-9]{0,8}$/`) | Invalid download. |
 | `browser.cancelDownload(downloadId)` | `browser:cancel-download` | `downloadId`: a download id (`/^d[1-9][0-9]{0,8}$/`) | Invalid download. |
 | `browser.bookmarks()` | `browser:bookmarks` | none | |
@@ -1030,11 +1065,7 @@ in main.
 | `browser.updateBookmark(bookmarkId, fields)` | `browser:bookmark-update` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`); `fields`: `{ title?, note?, folder? }`: text of at most 200, 300, 60 characters | Invalid bookmark change. |
 | `browser.importBookmarks()` | `browser:bookmark-import` | none | |
 | `browser.removeBookmark(bookmarkId)` | `browser:bookmark-remove` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`) | Invalid bookmark. |
-| `browser.openBookmark(bookmarkId)` | `browser:bookmark-open` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`) | Invalid bookmark. |
-| `rdp.hosts(chatId)` | `rdp:hosts` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
-| `rdp.connect(chatId, address, port)` | `rdp:connect` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `address`: text of 1 to 253 characters; `port`: a safe integer, from 1 to 65535 | Invalid remote desktop target. |
-| `rdp.setBounds(chatId, session, bounds)` | `rdp:bounds` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `session`: a safe integer, at least 1; `bounds`: `{ x, y, width, height }` (whole numbers from 0 to 20000) or `null` | Invalid remote desktop bounds. |
-| `rdp.disconnect(chatId, session)` | `rdp:disconnect` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `session`: a safe integer, at least 1 | Invalid remote desktop session. |
+| `browser.openBookmark(bookmarkId, chatId?)` | `browser:bookmark-open` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`); `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | Invalid bookmark. |
 | `artifacts.show(chatId, id)` | `artifacts:show` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `id`: an artifact id (`/^a[1-9][0-9]{0,5}$/`) | |
 | `artifacts.reload()` | `artifacts:reload` | none | |
 | `artifacts.clear()` | `artifacts:clear` | none | |
@@ -1092,6 +1123,7 @@ in main.
 | `scheduleAction(id, action, payload = null)` | `schedule-action` | `id`: text; `action`: text | Invalid scheduled task action. |
 | `bots.view()` | `bots` | none | |
 | `bots.create(fields)` | `bot-create` | none | |
+| `bots.openFolder(id)` | `bot-folder` | `id`: `null` or a bot id (`/^[a-f0-9]{8}$/`) | Invalid bot. |
 | `bots.action(id, action, payload = null)` | `bot-action` | `id`: text; `action`: text | Invalid bot action. |
 | `bots.notebookHistory(id)` | `bot-notebook-history` | `id`: a bot id (`/^[a-f0-9]{8}$/`) | Invalid bot. |
 | `bots.chat(id)` | `bot-chat` | `id`: a bot id (`/^[a-f0-9]{8}$/`) | Invalid bot. |

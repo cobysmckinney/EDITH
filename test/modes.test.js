@@ -1,46 +1,27 @@
 // Approval modes: ask, auto and plan (src/agent/modes.js).
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-modes-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("modes");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 function mockUi({ approve = true } = {}) {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "beginRun", "endRun"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.setMeta = (meta) => events.push(["meta", meta]);
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async (tool, options) => { events.push(["approval", tool.name, options.plan === true]); return typeof approve === "function" ? approve(tool) : approve; };
+  const ui = recordingUi({ also: ["beginRun", "endRun"] });
+  ui.setMeta = (meta) => ui.events.push(["meta", meta]);
+  ui.confirmTool = async (tool, options) => { ui.events.push(["approval", tool.name, options.plan === true]); return typeof approve === "function" ? approve(tool) : approve; };
   return ui;
 }
 let id = 0;
 const calls = (...specs) => finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}]) => ({ id: `c${++id}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const results = (messages) => messages.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
 const approvals = (ui) => ui.events.filter((event) => event[0] === "approval");
 const toolNames = (options) => (options.tools ?? []).map((tool) => tool.function.name);
@@ -181,7 +162,7 @@ test("changing mode during a tool check also changes the saved conversation", as
 test("plan mode refuses a subagent that can make changes; a researcher may still read", async () => {
   let count = 0;
   const api = async (messages) => {
-    if (JSON.stringify(messages).includes("WINGMAN SUBAGENT")) return calls(["submit_report", { status: "complete", summary: "Read." }]);
+    if (JSON.stringify(messages).includes("ORION SUBAGENT")) return calls(["submit_report", { status: "complete", summary: "Read." }]);
     count++;
     if (count === 1) return calls(["delegate_task", { agent: "worker", task: "change things" }], ["delegate_task", { agent: "researcher", task: "read things" }]);
     return final("ok");
@@ -241,7 +222,7 @@ for (const mode of ["ask", "auto"]) {
 test("the mode is saved with the conversation and restored by /resume; /mode reports and changes it", async () => {
   const { agent, ui } = await agentWith(async () => final("hi"));
   await agent.submit("/mode plan");
-  assert.match(ui.events.filter((event) => event[0] === "message" || event[0] === "notice").map((event) => event[2]).join("\n"), /Approval mode: Plans first \(plan\)\. Wingman only reads/);
+  assert.match(ui.events.filter((event) => event[0] === "message" || event[0] === "notice").map((event) => event[2]).join("\n"), /Approval mode: Plans first \(plan\)\. Orion only reads/);
   await agent.submit("Hello");
   assert.equal(agent.sessionSnapshot().approvalMode, "plan");
   await agent.submit("/save");

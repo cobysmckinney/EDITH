@@ -2,11 +2,13 @@
 // process, the data the window loads for it, and how a problem is shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLoader } from './ui.jsx';
+import { botRoster } from './bots-view.js';
+import { scheduleLoadError } from './schedule-view.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 import { receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, snapshotTargets, markLearnedUndone, dismissSide, inputRestored, unsentInput,
   errorNeedsToast } from './chat-store.js';
 
-const api = window.wingman;
+const api = window.orion;
 const TOAST_MS = 6000;
 
 export function storeReducer(store, action) {
@@ -90,12 +92,9 @@ export function useSnapshots(store, dispatch) {
   useEffect(() => (next ? whenIdle(() => fetchSnapshot(next)) : undefined), [next]);
 }
 
-// A problem the window ran into: in the conversation of the chat it is
-// about (chatId; the shown chat by default), and also as a toast when that
-// conversation is not on screen (another tab or chat, or the browser or a
-// document has the whole place) or a run is writing its reply there (the
-// chat's Activity log keeps it; localError). shownRef: { page, solo }, what
-// the window shows (useWorkspaceLayout keeps it current).
+// Bot actions name their own work even after a switch. App errors and
+// failures for closed work go to Activity and a toast (localError), so
+// an update failure can't become a message from an unrelated bot.
 // A problem's toast stays until it is dismissed; a notice (setToast: text
 // size and the like) goes away by itself (toastTimesOut).
 export const toastTimesOut = kind => kind !== 'error';
@@ -105,10 +104,8 @@ export function useProblems(storeRef, dispatch) {
   const setToast = useCallback(text => setShown({ text: String(text ?? ''), kind: 'info' }), []);
   const report = useCallback((error, chatId) => {
     const text = error?.message || String(error);
-    const { selectedChatId, chats } = storeRef.current;
-    const target = chatId && chats[chatId] ? chatId : selectedChatId;
-    dispatch({ type: 'error', chatId: target, text, now: Date.now() });
-    if (errorNeedsToast(storeRef.current, target, shownRef.current)) setShown({ text, kind: 'error' });
+    dispatch({ type: 'error', chatId, text, now: Date.now() });
+    if (errorNeedsToast(storeRef.current, chatId, shownRef.current)) setShown({ text, kind: 'error' });
   }, []);
   const dismissToast = useCallback(() => setShown({ text: '', kind: 'info' }), []);
   useEffect(() => {
@@ -119,7 +116,7 @@ export function useProblems(storeRef, dispatch) {
   return { toast: shown.text, toastKind: shown.kind, setToast, dismissToast, report, shownRef };
 }
 
-const WELCOME_SINCE_KEY = 'wingman.welcomeSince';
+const WELCOME_SINCE_KEY = 'orion.welcomeSince';
 const readWelcomeSince = () => readStoredText(WELCOME_SINCE_KEY);
 const writeWelcomeSince = value => writeStoredText(WELCOME_SINCE_KEY, value);
 
@@ -137,25 +134,39 @@ export function useOverview(refresh) {
   return useLoader(() => api.overview(overviewSince), refresh, overviewSince).data;
 }
 
+// A locked schedule returns empty lists with an error. A failed read must
+// not turn a specialist into Orion or make its scheduled work disappear.
+function useScheduleView(fetcher, refresh) {
+  const request = useLoader(async () => {
+    const view = await fetcher();
+    const error = scheduleLoadError(view);
+    if (error) throw new Error(error);
+    return view;
+  }, refresh);
+  // A successful edit may also carry a failed follow-up read. Only retry
+  // the view in that case. The edit itself has already been committed.
+  return useMemo(() => ({ ...request,
+    setData: view => scheduleLoadError(view) ? request.reload() : request.setData(view),
+  }), [request]);
+}
+
 // Bots pinned in the sidebar, and the scheduled tasks listed with them
 // (#757); each null until loaded. A bot's row opens the chat with that bot.
 // reloadBots reads both again.
 export function useBots(refresh) {
-  const { data, reload } = useLoader(api.bots.view, refresh);
-  const { data: schedule, reload: reloadSchedule } = useLoader(api.schedule, refresh);
-  const bots = useMemo(() => (data ? (Array.isArray(data.bots) ? data.bots : []) : null), [data]);
-  const tasks = useMemo(() => (schedule ? (Array.isArray(schedule.jobs) ? schedule.jobs : []) : null), [schedule]);
-  const reloadBots = useCallback(() => Promise.all([reload(), reloadSchedule()]), []);
-  return { bots, tasks, reloadBots };
+  const directory = useScheduleView(api.bots.view, refresh);
+  const timetable = useScheduleView(api.schedule, refresh);
+  const { data, reload } = directory;
+  const { data: schedule, reload: reloadSchedule } = timetable;
+  const tasks = Array.isArray(schedule?.jobs) ? schedule.jobs : null;
+  const roster = useMemo(() => ({ ...directory, ...botRoster(data, tasks) }), [directory, tasks]);
+  const reloadBots = useCallback(() => Promise.all([reload(), reloadSchedule()]), [reload, reloadSchedule]);
+  return { bots: roster.bots, mainBot: roster.mainBot, reloadBots, directory: roster, timetable };
 }
 
-// The model providers, for the pickers and Settings. load() fetches them; the
-// shown chat's model changing (a /model command) and a finished run (which
-// may have switched a provider off at its usage limit) load them again.
+// A model change or a finished run can change the active provider.
 export function useProviders(report, model, refresh) {
-  const [providers, setProviders] = useState(null);
-  const loadProviders = useCallback(() => api.providers().then(setProviders).catch(report), []);
-  useEffect(() => { if (model) loadProviders(); }, [model]);
-  useEffect(() => { if (refresh) loadProviders(); }, [refresh]);
-  return { providers, setProviders, loadProviders };
+  const { data: providers, setData: setProviders, error } = useLoader(api.providers, `${refresh}:${model ?? ''}`);
+  useEffect(() => { if (error) report(error); }, [error, report]);
+  return { providers, setProviders };
 }

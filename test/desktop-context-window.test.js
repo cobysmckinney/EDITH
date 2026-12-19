@@ -32,7 +32,7 @@ test("the chat store keeps the unknown window the agent reported, and forgets it
 test("the model picker marks a model whose window is unknown, until one is saved", () => {
   const props = { view: view(), selection: { providerId: "p1", model: "qwen3-235b" }, busy: false, onUse: NOOP, onManage: NOOP, onError: NOOP };
   const marked = markup(ModelPicker, { ...props, unknownWindow: unknown });
-  assert.match(marked, /<span class="model-window-mark" role="img" aria-label="Context window not known" title="qwen3-235b does not report its context window, so Wingman assumes 32,000 tokens/);
+  assert.match(marked, /<span class="model-window-mark" role="img" aria-label="Context window not known" title="qwen3-235b does not report its context window, so Orion assumes 32,000 tokens/);
   assert.doesNotMatch(markup(ModelPicker, props), /model-window-mark/);
   // Another model in this chat, or a window saved since: no mark.
   assert.doesNotMatch(markup(ModelPicker, { ...props, unknownWindow: { ...unknown, model: "small" } }), /model-window-mark/);
@@ -43,7 +43,7 @@ test("Settings, AI model lists each model with an unknown window and a field to 
   const html = markup(ContextWindowSettings, { unknown: [unknown], view: view(), onChanged: NOOP, onError: NOOP });
   assert.match(html, /<section id="settings-context-window" class="settings-group"/);
   assert.match(html, /<h3 id="settings-context-window-title">Context window<\/h3>/);
-  assert.match(html, /<strong>qwen3-235b<\/strong><small>On Self-hosted\. The server does not report it; Wingman assumes 32,000 tokens\.<\/small>/);
+  assert.match(html, /<strong>qwen3-235b<\/strong><small>On Self-hosted\. The server does not report it; Orion assumes 32,000 tokens\.<\/small>/);
   assert.match(html, /<input class="short-input" inputMode="numeric" placeholder="32,000" aria-label="Context window of qwen3-235b in tokens" value=""\/>/);
   assert.match(html, /<button type="submit" class="outline-button small-button" disabled="">Set context window<\/button>/);
   assert.equal(markup(ContextWindowSettings, { unknown: [], view: view(), onChanged: NOOP }), "", "nothing to set: no group");

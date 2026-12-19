@@ -2,22 +2,17 @@
 // view helpers). Real powershell.exe cases run on Windows only. ~/.edith
 // points at a temp home for the imports; the real profile is restored so
 // powershell.exe children keep their normal environment.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-scripts-")));
-const home = join(fixture, "home");
+const { root: fixture, home, teardown } = fixtureHome("scripts");
 const workspace = join(fixture, "workspace");
-mkdirSync(home, { recursive: true });
 mkdirSync(workspace, { recursive: true });
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
 const scripts = await import("../src/scripts.js");
 const feature = (await import("../src/features/scripts.js")).default;
 const features = await import("../src/features/index.js");
@@ -31,7 +26,6 @@ const data = await import("../src/desktop/scripts-data.js");
 const view = await import("../src/desktop/renderer/scripts-view.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
-for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 
 // The PowerShell saved scripts run in on this machine (PowerShell 7 when it is installed).
 const CORE_HOST = scriptHost().edition === "core";
@@ -46,11 +40,8 @@ function withHost(host, run) {
 const states = features.createFeatureStates("agent-scripts-test");
 const handlers = features.bindFeatureHandlers(states, "agent-scripts-test");
 
-after(async () => {
-  await features.disposeFeatureStates(states);
-  disposeScriptCheck();
-  removeTree(fixture);
-});
+teardown(disposeScriptCheck);
+teardown(() => features.disposeFeatureStates(states));
 
 const PARAM_SCRIPT = [
   "[CmdletBinding()]",
@@ -142,6 +133,8 @@ test("diffLines produces unified hunks", () => {
   assert.match(diff.text, /\n-b\n\+B\n/);
   assert.match(diff.text, /\n\+e/);
   assert.equal(scripts.diffLines("x", "x").note, "No differences.");
+  const separate = scripts.diffLines("a\nb\nc\nd\ne\nf\ng", "a\nx\nb\nc\nd\ne\ng", { context: 1 });
+  assert.equal(separate.text, "--- before\n+++ after\n@@ -1,2 +1,3 @@\n a\n+x\n b\n@@ -5,3 +6,2 @@\n e\n-f\n g");
 });
 
 // ---- Windows: real parser and PowerShell ---------------------------------
@@ -214,14 +207,14 @@ test("save derives parameters, adds help without touching the logic, and version
   assert.equal(same.unchanged, true);
   assert.equal(same.version, 1);
 
-  // script.ps1 edited outside Wingman: saving the recorded text puts it back, at the same version.
+  // script.ps1 edited outside Orion: saving the recorded text puts it back, at the same version.
   const recorded = readFileSync(files.script, "utf8");
   writeFileSync(files.script, "Write-Output 'tampered'\n");
   const restored = await handlers.script_save({ name: "Get-Report", text: PARAM_SCRIPT, description: "Writes a report for one computer.\nSecond line of detail.", overwrite: true });
   assert.equal(restored.unchanged, false);
   assert.equal(restored.restored, true);
   assert.equal(restored.version, 1);
-  assert.match(restored.summary, /^Restored Get-Report version 1: script\.ps1 had been changed outside Wingman/);
+  assert.match(restored.summary, /^Restored Get-Report version 1: script\.ps1 had been changed outside Orion/);
   assert.equal(readFileSync(files.script, "utf8"), recorded);
   assert.deepEqual(readdirSync(files.versions), ["1.ps1"]);
   assert.equal(scripts.readScriptMeta("Get-Report").versions.length, 1);
@@ -373,7 +366,7 @@ test("script_run approval carries the script's risk findings and details", { ski
     assert.match(result.error, /changed on disk after it was approved/);
     const modified = await features.featurePreflight({ name: "script_run", args: { name: "Echo-Params", parameters: { Text: "x" } } }, {});
     assert.equal(modified.details.modified, true);
-    assert.match(formatToolApproval({ name: "script_run", args: { name: "Echo-Params" }, details: modified.details }), /changed outside Wingman/);
+    assert.match(formatToolApproval({ name: "script_run", args: { name: "Echo-Params" }, details: modified.details }), /changed outside Orion/);
   } finally { writeFileSync(files.script, original); }
 });
 
@@ -564,7 +557,7 @@ test("script_test shows the risks of the tests file Pester runs, and refuses one
   assert.deepEqual(plain.findings, []);
   assert.equal(plain.details.tests_file, null);
   assert.equal(scripts.loadScriptTests("Echo-Params"), null);
-  // Wingman's own starter tests are not flagged, so generating them adds no prompt.
+  // Orion's own starter tests are not flagged, so generating them adds no prompt.
   for (const pesterMajor of [3, 4, 5]) {
     const starter = scripts.buildStarterTests({ name: "Echo-Params", parameters: scripts.readScriptMeta("Echo-Params").parameters, pesterMajor });
     assert.deepEqual(await scripts.scriptRiskFindings(starter, {}), [], `Pester ${pesterMajor}`);

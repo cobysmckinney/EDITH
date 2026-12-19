@@ -2,28 +2,20 @@
 // replaced at once even when its PID now belongs to a live program, and a
 // 6.4 scheduler (test/fixtures/scheduler-lock-6.4.js, its lock code copied
 // unchanged) and this release's never both hold the lock.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-scheduler-lease-"));
-const home = join(fixture, "home");
-mkdirSync(home);
-const originalEnv = { ...process.env };
-process.env.HOME = home; process.env.USERPROFILE = home;
+const { root: fixture, home } = fixtureHome("scheduler-lease");
 const scheduler = await import("../src/scheduler.js");
 const older = await import("./fixtures/scheduler-lock-6.4.js");
 const moduleUrl = (path) => pathToFileURL(fileURLToPath(new URL(path, import.meta.url))).href;
 const MODULES = { current: moduleUrl("../src/scheduler.js"), "6.4": moduleUrl("./fixtures/scheduler-lock-6.4.js") };
 const childEnv = { ...process.env, HOME: home, USERPROFILE: home };
-after(() => {
-  process.env = originalEnv;
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
-});
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const BEAT_MS = 30_000;

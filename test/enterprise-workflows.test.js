@@ -1019,8 +1019,8 @@ test("verifier subagent reads inbox while blocked from writes, and worker subage
   const { agent } = await startAgent({
     ui: desktop.ui,
     replies: ({ messages, options }) => {
-      const isVerifier = messages.some((m) => m.role === "user" && String(m.content).includes("WINGMAN SUBAGENT: verifier"));
-      const isWorker = messages.some((m) => m.role === "user" && String(m.content).includes("WINGMAN SUBAGENT: worker"));
+      const isVerifier = messages.some((m) => m.role === "user" && String(m.content).includes("ORION SUBAGENT: verifier"));
+      const isWorker = messages.some((m) => m.role === "user" && String(m.content).includes("ORION SUBAGENT: worker"));
       if (isVerifier || isWorker) {
         for (const msg of messages) {
           if (msg.role === "tool" && msg.tool_call_id && !childToolResults.has(msg.tool_call_id)) {
@@ -1203,9 +1203,9 @@ test("recovers from 401 via silent token renewal and blocks Mail.Send when the s
 });
 
 // ---------------------------------------------------------------------------
-// 7. Policy boundary checks: $batch smuggling and Wingman private file upload
+// 7. Policy boundary checks: $batch smuggling and Orion private file upload
 
-test("blocks $batch send smuggling, case-smuggled $batch properties, and uploading Wingman private config", async () => {
+test("blocks $batch send smuggling, case-smuggled $batch properties, and uploading Orion private config", async () => {
   const desktop = desktopHarness(() => "deny");
   let draftId = "";
 
@@ -1265,10 +1265,10 @@ test("blocks $batch send smuggling, case-smuggled $batch properties, and uploadi
   assert.equal(smuggled.not_executed, true);
   assert.match(smuggled.error, /cannot carry "Method"/);
 
-  // Uploading Wingman's private config file was refused locally before hitting Graph.
+  // Uploading Orion's private config file was refused locally before hitting Graph.
   const privateUpload = toolResult(agent, "b-private-config");
   assert.equal(privateUpload.not_executed, true);
-  assert.match(privateUpload.error, /Wingman's own configuration and session files are never uploaded/);
+  assert.match(privateUpload.error, /Orion's own configuration and session files are never uploaded/);
 
   assert.equal(tenant.totalExternalEffects(), 0);
   assert.ok(!tenant.graphRequests.some((req) => req.pathname === "/v1.0/$batch"));

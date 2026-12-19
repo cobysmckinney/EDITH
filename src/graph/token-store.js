@@ -19,14 +19,14 @@
 // macOS and Linux keep the record in the Keychain or the desktop's keyring
 // (Secret Service) where there is one (src/key-backends.js), with the same
 // account.json beside a stamp file. Elsewhere the sign-in lives in memory
-// and ends when Wingman closes. Access tokens are never written anywhere.
+// and ends when Orion closes. Access tokens are never written anywhere.
 import { mkdirSync, rmSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { defineStore, writeWholeFile } from "../core/store.js";
 import { renameWithRetry, withStoreLockAsync } from "../store-file.js";
 import { CONFIG_DIR } from "../constants.js";
-import { ACL_FUNCTION, PROTECTED_DATA_FUNCTION, asciiJson, runWithStdin } from "../protected-store.js";
+import { STORED_MARKER, writeSecretScript, readSecretScript, asciiJson, runWithStdin } from "../protected-store.js";
 import { systemSecretBackend } from "../key-backends.js";
 import { CLOUD_NAMES } from "./clouds.js";
 
@@ -40,50 +40,26 @@ const MAX_RECORD_CHARS = 100_000;
 const DATA_MARKER = "edith-data:";
 
 // Reads { path, directory, data (base64), entropy } as JSON from stdin and
-// writes the sealed record to path, a new file beside token.bin that Wingman
+// writes the sealed record to path, a new file beside token.bin that Orion
 // then moves into place under the lock.
-const PROTECT_SCRIPT = String.raw`
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-${ACL_FUNCTION}
-${PROTECTED_DATA_FUNCTION}
-$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-try {
-  Import-EdithProtectedData
-  if (-not (Test-Path -LiteralPath $request.directory)) { New-Item -ItemType Directory -Path $request.directory -Force | Out-Null }
-  Protect-EdithPath $request.directory $true
+const PROTECT_SCRIPT = writeSecretScript(String.raw`
   $plain = [Convert]::FromBase64String([string]$request.data)
   $request.data = $null
   $entropy = [Text.Encoding]::UTF8.GetBytes([string]$request.entropy)
   $sealed = [Security.Cryptography.ProtectedData]::Protect($plain, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
   [Array]::Clear($plain, 0, $plain.Length)
   [IO.File]::WriteAllBytes($request.path, $sealed)
-  Protect-EdithPath $request.path $false
-  [Console]::Out.Write('edith-stored')
-} catch {
-  [Console]::Error.Write($_.Exception.Message)
-  exit 1
-}
-`;
+  Protect-StorePath $request.path $false
+`, { direct: true });
 
 // Reads { path, entropy } from stdin; writes the marker and base64 plaintext.
-const UNPROTECT_SCRIPT = String.raw`
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-${PROTECTED_DATA_FUNCTION}
-$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-try {
-  Import-EdithProtectedData
+const UNPROTECT_SCRIPT = readSecretScript(String.raw`
   $sealed = [IO.File]::ReadAllBytes([string]$request.path)
   $entropy = [Text.Encoding]::UTF8.GetBytes([string]$request.entropy)
   $plain = [Security.Cryptography.ProtectedData]::Unprotect($sealed, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
   [Console]::Out.Write('${DATA_MARKER}' + [Convert]::ToBase64String($plain))
   [Array]::Clear($plain, 0, $plain.Length)
-} catch {
-  [Console]::Error.Write($_.Exception.Message)
-  exit 1
-}
-`;
+`);
 
 const text = (value, limit = 256) => typeof value === "string" ? value.slice(0, limit) : "";
 
@@ -105,7 +81,7 @@ function validRecord(value) {
 }
 
 function memoryOnlyStore() {
-  return { persistent: false, description: "kept in memory until Wingman closes (no encrypted store on this computer)", readAccount: () => null, version: () => 0, load: async () => null, save: async () => {}, clear: () => false };
+  return { persistent: false, description: "kept in memory until Orion closes (no encrypted store on this computer)", readAccount: () => null, version: () => 0, load: async () => null, save: async () => {}, clear: () => false };
 }
 
 function failure(prefix, result) {
@@ -130,18 +106,18 @@ function readAccountFile(path) {
   } catch { return null; }
 }
 
-// Writes the sign-in while no other Wingman process saves or removes it.
+// Writes the sign-in while no other Orion process saves or removes it.
 // `over`, when given, is the store version the write must replace: once
 // another process saved or removed the sign-in, nothing is written and the
 // result is null. Otherwise the version written.
-function saveLocked(path, version, { over, signal }, write) {
+function saveLocked(path, { over, signal }, write) {
   return withStoreLockAsync(path, () => {
     // The user can cancel while the record is being sealed or while
     // another process holds the lock. Only the synchronous write commits it.
     signal?.throwIfAborted();
-    if (over !== undefined && version() !== over) return null;
+    if (over !== undefined && fileVersion(path) !== over) return null;
     write();
-    return version();
+    return fileVersion(path);
   });
 }
 
@@ -150,52 +126,19 @@ function fileVersion(path) {
   try { return statSync(path).mtimeMs; } catch { return 0; }
 }
 
-// macOS and Linux: the record is kept in the Keychain or the Secret Service
-// (src/key-backends.js), as the secret "graph:signin". token.stamp beside
-// account.json changes with every save, so other processes notice one.
-function keyringStore(directory, backend) {
-  const stampPath = join(directory, STAMP_FILE);
-  const accountPath = join(directory, ACCOUNT_FILE);
-  const version = () => fileVersion(stampPath);
-  return {
-    persistent: true,
-    description: `saved ${backend.description}; kept across restarts`,
-    version,
-    readAccount() {
-      return version() ? readAccountFile(accountPath) : null;
-    },
-    async load() {
-      if (!version()) return null;
-      let text;
-      try { text = backend.get([KEYRING_NAME]).get(KEYRING_NAME); }
-      catch (error) { throw new Error(`The saved Microsoft 365 sign-in could not be read; sign in again. ${error.message}`); }
-      if (text === undefined) throw new Error("The saved Microsoft 365 sign-in is no longer in the keyring; sign in again.");
-      let record = null;
-      try { record = validRecord(JSON.parse(text)); } catch { /* reported below */ }
-      if (!record) throw new Error("The saved Microsoft 365 sign-in is not in a format this version understands.");
-      return record;
-    },
-    async save(record, options = {}) {
-      options.signal?.throwIfAborted();
-      const plain = JSON.stringify(record);
-      if (!validRecord(record) || plain.length > MAX_RECORD_CHARS) throw new Error("The Microsoft 365 sign-in record is not valid; nothing was saved.");
-      return saveLocked(stampPath, version, options, () => {
-        try { backend.put([{ name: KEYRING_NAME, value: plain }]); }
-        catch (error) { throw new Error(`The Microsoft 365 sign-in could not be saved: ${error.message}`); }
-        writeAccountFile(accountPath, record);
-        writeWholeFile(stampPath, `${randomUUID()}\n`);
-      });
-    },
-    clear() {
-      return withStoreLockAsync(stampPath, () => {
-        const existed = version() !== 0;
-        try { backend.remove([KEYRING_NAME]); } catch { /* the stamp goes below, so it is not read again */ }
-        rmSync(stampPath, { force: true });
-        accountStore(accountPath).remove();
-        return existed;
-      });
-    },
-  };
+function readKeyring(backend) {
+  let text;
+  try { text = backend.get([KEYRING_NAME]).get(KEYRING_NAME); }
+  catch (error) { throw new Error(`The saved Microsoft 365 sign-in could not be read; sign in again. ${error.message}`); }
+  if (text === undefined) throw new Error("The saved Microsoft 365 sign-in is no longer in the keyring; sign in again.");
+  return text;
+}
+
+async function readWindows(path, spawnProcess) {
+  const result = await runWithStdin(UNPROTECT_SCRIPT, asciiJson({ path, entropy: ENTROPY }), { spawnProcess, maxOutputChars: MAX_RECORD_CHARS * 2 });
+  const start = result.stdout.indexOf(DATA_MARKER);
+  if (result.code !== 0 || start < 0) throw failure("The saved Microsoft 365 sign-in could not be read on this computer; sign in again. Windows said", result);
+  return Buffer.from(result.stdout.slice(start + DATA_MARKER.length).trim(), "base64").toString("utf8");
 }
 
 // The keyring backend outside Windows, or null. Under the test runner only
@@ -207,29 +150,28 @@ function keyringBackend(platform) {
 
 //   backend (macOS and Linux): src/key-backends.js; tests pass their own.
 export function createTokenStore({ directory = GRAPH_DIR, platform = process.platform, spawnProcess, backend } = {}) {
-  if (platform !== "win32") {
-    const keyring = backend === undefined ? keyringBackend(platform) : backend;
-    return keyring ? keyringStore(directory, keyring) : memoryOnlyStore();
-  }
-  const tokenPath = join(directory, TOKEN_FILE);
-  const accountPath = join(directory, ACCOUNT_FILE);
-  // Changes whenever any process saves or clears the sign-in.
-  const version = () => fileVersion(tokenPath);
+  const windows = platform === "win32";
+  const keyring = windows ? null : (backend === undefined ? keyringBackend(platform) : backend);
+  if (!windows && !keyring) return memoryOnlyStore();
 
+  // A keyring keeps the secret outside the folder. Its stamp plays the
+  // same role as token.bin for version checks, locking and sign-out.
+  const path = join(directory, windows ? TOKEN_FILE : STAMP_FILE);
+  const accountPath = join(directory, ACCOUNT_FILE);
+  const version = () => fileVersion(path);
+  const description = windows ? "encrypted for this Windows account (DPAPI)" : keyring.description;
   return {
     persistent: true,
-    description: "saved encrypted for this Windows account (DPAPI); kept across restarts",
+    description: `saved ${description}; kept across restarts`,
     version,
     readAccount() {
       return version() ? readAccountFile(accountPath) : null;
     },
     async load() {
       if (!version()) return null;
-      const result = await runWithStdin(UNPROTECT_SCRIPT, asciiJson({ path: tokenPath, entropy: ENTROPY }), { spawnProcess, maxOutputChars: MAX_RECORD_CHARS * 2 });
-      const start = result.stdout.indexOf(DATA_MARKER);
-      if (result.code !== 0 || start < 0) throw failure("The saved Microsoft 365 sign-in could not be read on this computer; sign in again. Windows said", result);
+      const plain = windows ? await readWindows(path, spawnProcess) : readKeyring(keyring);
       let record = null;
-      try { record = validRecord(JSON.parse(Buffer.from(result.stdout.slice(start + DATA_MARKER.length).trim(), "base64").toString("utf8"))); } catch { /* reported below */ }
+      try { record = validRecord(JSON.parse(plain)); } catch { /* reported below */ }
       if (!record) throw new Error("The saved Microsoft 365 sign-in is not in a format this version understands.");
       return record;
     },
@@ -237,24 +179,32 @@ export function createTokenStore({ directory = GRAPH_DIR, platform = process.pla
       options.signal?.throwIfAborted();
       const plain = JSON.stringify(record);
       if (!validRecord(record) || plain.length > MAX_RECORD_CHARS) throw new Error("The Microsoft 365 sign-in record is not valid; nothing was saved.");
+      if (keyring) return saveLocked(path, options, () => {
+        try { keyring.put([{ name: KEYRING_NAME, value: plain }]); }
+        catch (error) { throw new Error(`The Microsoft 365 sign-in could not be saved: ${error.message}`); }
+        writeAccountFile(accountPath, record);
+        writeWholeFile(path, `${randomUUID()}\n`);
+      });
+
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       // Sealing takes a PowerShell child, too long to hold the lock for: it
       // writes a new file, and only moving that into place is locked.
-      const sealed = `${tokenPath}.${randomUUID()}.tmp`;
+      const sealed = `${path}.${randomUUID()}.tmp`;
       try {
         const input = asciiJson({ path: sealed, directory, data: Buffer.from(plain, "utf8").toString("base64"), entropy: ENTROPY });
         const result = await runWithStdin(PROTECT_SCRIPT, input, { spawnProcess });
-        if (result.code !== 0 || !result.stdout.includes("edith-stored")) throw failure("The Microsoft 365 sign-in could not be saved", result);
-        return await saveLocked(tokenPath, version, options, () => {
-          renameWithRetry(sealed, tokenPath);
+        if (result.code !== 0 || !result.stdout.includes(STORED_MARKER)) throw failure("The Microsoft 365 sign-in could not be saved", result);
+        return await saveLocked(path, options, () => {
+          renameWithRetry(sealed, path);
           writeAccountFile(accountPath, record);
         });
       } finally { rmSync(sealed, { force: true }); }
     },
     clear() {
-      return withStoreLockAsync(tokenPath, () => {
+      return withStoreLockAsync(path, () => {
         const existed = version() !== 0;
-        rmSync(tokenPath, { force: true });
+        try { keyring?.remove([KEYRING_NAME]); } catch { /* removing the stamp prevents any further read */ }
+        rmSync(path, { force: true });
         accountStore(accountPath).remove();
         return existed;
       });

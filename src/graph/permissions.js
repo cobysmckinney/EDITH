@@ -1,5 +1,5 @@
 // Which delegated permission a Microsoft Graph request needs, for the areas
-// Wingman knows, so a request the sign-in cannot make is answered here with the
+// Orion knows, so a request the sign-in cannot make is answered here with the
 // permission's name instead of by a 403 the model has to interpret.
 //
 // The table follows the "Permissions" section of each API's page in
@@ -13,7 +13,7 @@
 // Microsoft's consent page in their browser.
 import { segmentName, SENDING_ACTIONS } from "./policy.js";
 
-// "Wingman can ...", in the user's words. Shown in Settings and in results.
+// "Orion can ...", in the user's words. Shown in Settings and in results.
 const DESCRIPTIONS = new Map(Object.entries({
   "User.Read": "see your name and profile",
   "User.ReadBasic.All": "look up people in your organization by name and address",
@@ -56,7 +56,7 @@ const DESCRIPTIONS = new Map(Object.entries({
   "ChannelMessage.Read.All": "read the messages in your teams' channels",
 }).map(([name, description]) => [name.toLowerCase(), description]));
 
-// What a permission lets Wingman do, in plain words, or "" for one not listed.
+// What a permission lets Orion do, in plain words, or "" for one not listed.
 export function permissionDescription(name) {
   return DESCRIPTIONS.get(String(name ?? "").toLowerCase()) ?? "";
 }

@@ -12,14 +12,14 @@ const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", 
 const MAX_COMPOSER_LINES = 8;
 
 const ROLE_STYLES = {
-  WINGMAN: { glyph: "◆", label: "Wingman", color: ACCENT, bold: true },
+  ORION: { glyph: "◆", label: "Orion", color: ACCENT, bold: true },
   THINKING: { glyph: "∴", label: "Thinking", dim: true },
   ERROR: { glyph: "✗", label: "Error", color: "red", bold: true },
   CANCELLED: { glyph: "■", label: "Cancelled", color: "red" },
   SYSTEM: { glyph: "•", label: "System", color: "yellow" },
   SETUP: { glyph: "•", label: "Setup", color: "yellow" },
   BTW: { glyph: "↳", label: "By the way", color: ACCENT },
-  "WINGMAN ASKS": { glyph: "?", label: "Wingman asks", color: ACCENT, bold: true },
+  "ORION ASKS": { glyph: "?", label: "Orion asks", color: ACCENT, bold: true },
   TOOL: { glyph: "·", label: "Tool", dim: true },
   "TOOL HISTORY": { glyph: "·", label: "Tool history", dim: true },
 };
@@ -43,7 +43,7 @@ const PLAN_MARKS = {
 function Banner({ item }) {
   const { columns } = useWindowSize();
   return h(Box, { flexDirection: "column", borderStyle: "round", borderColor: "gray", paddingX: 2, marginTop: 1, width: Math.min(columns, 76) },
-    h(Text, null, h(Text, { color: ACCENT, bold: true }, "◆ "), h(Text, { bold: true }, "W I N G M A N")),
+    h(Text, null, h(Text, { color: ACCENT, bold: true }, "◆ "), h(Text, { bold: true }, "O R I O N")),
     h(Text, { dimColor: true, wrap: "truncate-end" }, `${item.model || "Choose a model in /settings"} · ${item.toolMode} tools`),
     h(Text, { dimColor: true, wrap: "truncate-middle" }, item.workspace),
     h(Text, null, " "),
@@ -190,8 +190,7 @@ function CommandPicker({ picker }) {
 }
 
 // The draft with a block cursor; long drafts show the lines around the cursor.
-function draftLines(text, cursor, secret) {
-  const shown = secret ? "•".repeat(text.length) : text;
+function draftLines(shown, cursor) {
   const before = shown.slice(0, cursor);
   const at = shown[cursor];
   const after = shown.slice(cursor + 1);
@@ -216,7 +215,7 @@ function DraftLine({ line, active }) {
 }
 
 function Composer({ composer, busy }) {
-  const { lines, hidden } = draftLines(composer.text, composer.cursor, composer.secret);
+  const { lines, hidden } = draftLines(composer.text, composer.cursor);
   const borderColor = !composer.active ? "gray" : composer.label ? "yellow" : busy ? "gray" : ACCENT;
   const prompt = composer.label ? `${composer.label}${composer.secret ? " (hidden)" : ""} › ` : "› ";
   return h(Box, { flexDirection: "column", borderStyle: "round", borderColor, paddingX: 1, marginTop: 1 },

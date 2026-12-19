@@ -16,7 +16,7 @@ import { methodForChannel } from "../src/desktop/ipc/index.js";
 import { checkArguments } from "../src/desktop/ipc/contract.js";
 import { saveRestartRestore as saveInWindow, restoreToApply, RESTART_RESTORE_KEY } from "../src/desktop/renderer/restart-restore.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-restart-restore-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-restart-restore-"));
 after(() => removeTreeSync(fixture));
 const NOW = Date.parse("2026-12-13T10:00:00Z");
 const CHAT = "chat-00000000000a";
@@ -76,10 +76,10 @@ test("the next process takes the restore once, and not when it is stale or damag
 
 test("Restart waits for working chats and scheduled runs, including bots", () => {
   assert.equal(restartWaitsMessage(0, false), null);
-  assert.match(restartWaitsMessage(0, true), /scheduled task or bot/);
-  assert.match(restartWaitsMessage(1, true), /scheduled run/);
-  assert.equal(restartWaitsMessage(1), "A chat is still working. Restart once it finishes, or stop it first.");
-  assert.equal(restartWaitsMessage(3), "3 chats are still working. Restart once they finish, or stop them first.");
+  assert.match(restartWaitsMessage(0, true), /scheduled task is running/);
+  assert.match(restartWaitsMessage(1, true), /scheduled task and other work/);
+  assert.equal(restartWaitsMessage(1), "One task is still in progress. Finish or stop all work before restarting.");
+  assert.equal(restartWaitsMessage(3), "3 tasks are still in progress. Finish or stop all work before restarting.");
 });
 
 test("the window hands main the restore, and the next window prefers main's and clears its own", () => {
@@ -121,10 +121,9 @@ test("the next window gets the restore once, from ready(), for a chat that is op
   assert.match(app, /const \{ activeChatId, restore: handed \} = await api\.ready\(\);/);
   assert.match(app, /const restore = restoreToApply\(handed\);/);
   assert.match(app, /return saveRestartRestore\(\{ chatId, text \}\);/);
-  for (const [file, call] of [["UpdateLine.jsx", "api.updates.restart(restore)"], ["UpdatesSettings.jsx", "api.updates.restart(beforeRestart())"],
-    ["UpdatesSettings.jsx", "api.updates.retry(beforeRestart())"], ["UpdateBars.jsx", "api.updates.retry(restore)"]]) {
-    assert.ok(source(`src/desktop/renderer/${file}`).includes(call), `${file}: ${call}`);
-  }
+  assert.match(app, /beforeRestart: prepareRestart/);
+  // The sidebar, fallback and Settings use the same actions (update-line.test.js).
+  assert.equal(app.match(/(?:update=\{update\}|\{\.\.\.update\})/g)?.length, 3);
 });
 
 test("the window's storage is flushed before the new release starts", () => {

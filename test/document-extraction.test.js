@@ -7,7 +7,7 @@ import { TOOL_REGISTRY } from '../src/tools.js';
 import { TOOL_DEFINITIONS, getToolEffect } from '../src/tool-definitions.js';
 import { temporaryFolder } from './helpers/fixture-home.js';
 
-const root = temporaryFolder('wingman-doc-');
+const root = temporaryFolder('orion-doc-');
 function source(name, content) { const path = join(root, name); writeFileSync(path, content); return path; }
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 

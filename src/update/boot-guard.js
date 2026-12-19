@@ -1,4 +1,4 @@
-// The boot guard: when a release fails to start, Wingman starts the release
+// The boot guard: when a release fails to start, Orion starts the release
 // before it instead, and says so (#733).
 //
 // Every installed copy keeps the launcher it was first installed with
@@ -74,7 +74,7 @@ import { channelCommit, installRoot, isCompleteVersion, readActive, registerRunn
 
 export const UNHEALTHY_STARTS = 2;
 export const HEALTHY_AFTER_MS = 30_000;
-// The `update` options Wingman 6.4 knows. Never add to this list: it is
+// The `update` options Orion 6.4 knows. Never add to this list: it is
 // what an older release can be given, not what this one accepts.
 export const EVERY_RELEASE_UPDATE_OPTIONS = Object.freeze(["--channel", "--runtime-dir", "--keep"]);
 const ROLES = new Set(["desktop", "scheduler", "update", "uninstall", "run-job", "update-task"]);
@@ -88,7 +88,7 @@ const NEWER_ROLES = new Set(["update-task"]);
 const RECORD_ROLE = /^[a-z][a-z-]{0,30}$/;
 // Set while a release this guard handed over to runs in this process, so
 // that release's own guard (27.1 and later) does not fall back again.
-const HANDED_OVER = Symbol.for("wingman.bootGuard.handedOver");
+const HANDED_OVER = Symbol.for("orion.bootGuard.handedOver");
 
 // Where the records live: the data folder (src/data-dir.js), so they follow
 // it when #765 moves it.
@@ -136,7 +136,7 @@ const samePath = (a, b) => typeof a === "string" && typeof b === "string" && com
 const pidOf = (value) => (Number.isSafeInteger(value) && value > 0 ? value : null);
 const timeOf = (value) => (typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : null);
 
-// The version a copy of Wingman says it is, or null.
+// The version a copy of Orion says it is, or null.
 export function releaseVersion(directory) {
   const version = readJson(join(directory, "release.json"))?.version ?? readJson(join(directory, "package.json"))?.version;
   return typeof version === "string" && /^[0-9A-Za-z.+-]{1,40}$/.test(version) ? version : null;
@@ -395,11 +395,11 @@ export function updateArgumentsEveryReleaseKnows(argv) {
 
 // --- Starting -----------------------------------------------------------------------
 
-const saidVersion = (version) => `Wingman${version ? ` ${version}` : ""}`;
+const saidVersion = (version) => `Orion${version ? ` ${version}` : ""}`;
 
 // Runs the target's run(argv) in this process instead of this release.
 async function handOver(target, argv, { install, from, role, log }) {
-  if (target.source === "install_folder") log(`Wingman: no other release is installed, so the install folder's own copy runs, which may be older than your data.`);
+  if (target.source === "install_folder") log(`Orion: no other release is installed, so the install folder's own copy runs, which may be older than your data.`);
   if (target.commit) registerRunningVersion(install, target.commit);
   globalThis[HANDED_OVER] = { from, to: target.commit };
   const release = await import(pathToFileURL(target.entry).href);
@@ -470,7 +470,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
   const targetFor = () => fallbackTarget(install, commit, { avoid, preferred: avoid.length ? earlier.to.commit : null });
   const fallBack = async (target, reason, { error = null, attempts = null } = {}) => {
     const decision = decide(target, { ...context, reason, now: now() });
-    log(`Wingman: ${saidVersion(decision.from.version)} did not start, so ${saidVersion(target.version)} runs instead.`);
+    log(`Orion: ${saidVersion(decision.from.version)} did not start, so ${saidVersion(target.version)} runs instead.`);
     await reportFallback(decision, { error, attempts, source: target.source }, report);
     if (role === "desktop") await noticeForOlderTarget(decision, target, { dataDir, showNotice });
     return decision;
@@ -516,7 +516,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
     const target = targetFor();
     if (!target || NEWER_ROLES.has(role)) throw error;
     if (ELEVATED_ROLES.has(role)) {
-      log(`Wingman: ${role} could not start (${error.message}); trying ${saidVersion(target.version)}.`);
+      log(`Orion: ${role} could not start (${error.message}); trying ${saidVersion(target.version)}.`);
       return handOver(target, argv, { ...context, from: commit });
     }
     await fallBack(target, "start_failed", { error });
@@ -526,7 +526,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
   if (role === "update" && process.exitCode === 1) {
     const target = targetFor();
     if (target && hasBootGuard(target.directory)) {
-      log(`Wingman: trying the update of ${saidVersion(target.version)}, since this release's did not finish.`);
+      log(`Orion: trying the update of ${saidVersion(target.version)}, since this release's did not finish.`);
       process.exitCode = undefined;
       return handOver(target, argv, { ...context, from: commit });
     }

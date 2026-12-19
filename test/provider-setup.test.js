@@ -3,26 +3,19 @@
 // requests in words, and the context window saved per provider and model.
 // Every key here is a made-up fixture; no request leaves this process
 // (fetch is stubbed, or the model client is injected).
-import test, { after, afterEach, beforeEach } from "node:test";
+import test, { afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig, modelEnv as FIXTURE_ENV } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-provider-setup-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
+const { workspace } = agentFixture("provider-setup");
 const originalFetch = globalThis.fetch;
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-const FIXTURE_ENV = { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" };
-Object.assign(process.env, FIXTURE_ENV);
 
 const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
 const { executeLlmCall, finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { classifyRequestFailure, describeRequestFailure, statedContextLimit, redactKey, explainRequestFailure } = await import("../src/request-failure.js");
 const { sanitizeDiagnostic } = await import("../src/diagnostics.js");
 const { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl, OTHER_PRESET } = await import("../src/provider-presets.js");
@@ -35,35 +28,20 @@ const { createAgent } = await import("../src/agent.js");
 const { isWarningActivity } = await import("../src/terminal-ui-shared.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => {
   writeFileSync(CONFIG_PATH, baseConfig);
   rmSync(PROVIDERS_PATH, { force: true });
   Object.assign(process.env, FIXTURE_ENV);
 });
 afterEach(() => { globalThis.fetch = originalFetch; });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const listingCall = (id = "probe-1") => finishReply({ role: "assistant", content: null,
   tool_calls: [{ id, type: "function", function: { name: "list_files", arguments: JSON.stringify({ path: "." }) } }] }, "tool_calls");
 const httpError = (status, message) => Response.json({ error: { message } }, { status });
 const connectionFailure = (code, message = `connect ${code}`) => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(message), { code }) });
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "conversation" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return ui;
+  return approvingUi({ viewMode: "conversation" });
 }
 const messages = (ui, role) => ui.events.filter(([name, label]) => name === "message" && label === role).map(([, , text]) => text);
 // Detection stands still in these tests: windows come from providers.json.
@@ -291,7 +269,7 @@ test("a turn that failed after a tool ran still says earlier edits are not undon
   assert.match(messages(ui, "ERROR")[0], /Earlier completed edits are not undone/);
 });
 
-test("a Wingman chat on the Palantir Google proxy streams text and uses the result of a real read-only call", async () => {
+test("an Orion chat on the Palantir Google proxy streams text and uses the result of a real read-only call", async () => {
   const preset = findPreset("envision-google");
   const provider = addProvider({ name: preset.name, dialect: preset.dialect, apiUrl: preset.apiUrl, model: preset.defaultModel });
   const marker = "foundry-" + crypto.randomUUID() + ".txt";
@@ -396,7 +374,7 @@ test("the connection check sends a system message; a provider that refuses it is
   };
   const refused = await checkProvider({ kind: "api", name: "Gateway", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" }, { listModels, callModel: refusing });
   assert.deepEqual([refused.nativeTools, refused.toolMode, refused.instructionRole], ["pass", "native", "user"]);
-  assert.match(refused.message, /Gateway refuses a system message, so Wingman sends its instructions as user text./);
+  assert.match(refused.message, /Gateway refuses a system message, so Orion sends its instructions as user text./);
   assert.deepEqual(roles, ["system", "user", "user"]);
   // One that takes it says so; OpenAI's reasoning models get a developer message.
   const seen = [];
@@ -420,7 +398,7 @@ test("a gateway that drops tool calls, or refuses them, gets the text bridge", a
   const refused = await checkProvider({ kind: "api", name: "Gateway", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" },
     { listModels, callModel: async () => { throw Object.assign(new Error("Gateway refused the request (HTTP 400): tools unsupported."), { status: 400, failureKind: "bad_request", cause: new Error("400") }); } });
   assert.deepEqual([refused.nativeTools, refused.toolMode], ["fail", "bridge"]);
-  assert.match(refused.message, /refused a request with tools \(HTTP 400\), so Wingman uses the text bridge/);
+  assert.match(refused.message, /refused a request with tools \(HTTP 400\), so Orion uses the text bridge/);
   const unlisted = await checkProvider({ kind: "api", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "missing" }, { listModels, callModel: async () => final("no") });
   assert.match(unlisted.message, /missing is not in its model list/);
 });
@@ -658,7 +636,7 @@ test("a server's stated context limit is saved for its model and explained, with
   const { agent, ui } = await agentWith((messagesSent, onText, signal, options) => executeLlmCall(messagesSent, onText, signal, { ...options, retries: 2 }));
   await agent.submit("A long question");
   assert.equal(requests, 1, "an overflow is not retried");
-  assert.match(messages(ui, "ERROR")[0], /^The server reports a 16,384-token limit for fixture; Wingman now uses it\. Send the message again\./);
+  assert.match(messages(ui, "ERROR")[0], /^The server reports a 16,384-token limit for fixture; Orion now uses it\. Send the message again\./);
   assert.equal(providers.readProviders().providers.find((entry) => entry.id === p.id).windows.fixture, 16_384);
   const budgets = [];
   globalThis.fetch = originalFetch;

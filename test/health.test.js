@@ -2,27 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { temporaryFolder } from "./helpers/fixture-home.js";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-// ~/.edith resolves when constants.js loads; point it at a temp home for the
-// imports, then restore the real profile so child processes (powershell.exe)
-// keep their normal environment.
-// Removed, with retries, after the tests.
-const root = temporaryFolder("edith-health-");
-const home = join(root, "home");
-mkdirSync(home, { recursive: true });
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
+const { root, home } = fixtureHome("health");
 const health = await import("../src/health.js");
 const schedule = await import("../src/schedule.js");
 const scheduler = await import("../src/scheduler.js");
 const { CONFIG_DIR, SCHEDULE_PATH } = await import("../src/constants.js");
 const feature = (await import("../src/features/health.js")).default;
 const view = await import("../src/desktop/renderer/schedule-view.js");
-const restoreEnv = () => {
-  for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-};
-restoreEnv();
 
 const windows = process.platform === "win32";
 // Where PowerShell's parser is missing, a stand-in that finds nothing wrong:
@@ -288,7 +276,7 @@ test("a run and its baseline record the PowerShell edition, and a comparison say
   assert.equal(baseline.ps_edition, "Desktop");
   assert.match(health.editionChangeNote(baseline, run), /taken in Windows PowerShell 5\.1 and this run in PowerShell 7/);
   assert.equal(health.editionChangeNote(baseline, { ps_edition: "Desktop" }), null);
-  assert.equal(health.editionChangeNote({ checks: {} }, run), null, "a baseline from an older Wingman records no edition");
+  assert.equal(health.editionChangeNote({ checks: {} }, run), null, "a baseline from an older Orion records no edition");
 });
 
 test("custom checks refuse risky or state-changing commands", async () => {
@@ -470,11 +458,7 @@ test("a health job runs in the scheduler without any model client", { skip: !win
 test("the job child process runs a health job end to end with no model configured", { skip: !windows, timeout: 120_000 }, async () => {
   const job = schedule.addJob({ name: "Child health", schedule: "every 1h", prompt: "Health checks (uptime_reboot)", kind: "health",
     health: health.normalizeHealthJobOptions({ checks: ["uptime_reboot"], notify: "failures" }), workspace: root });
-  // The child resolves ~/.edith from its environment: point it at the temp home.
-  process.env.HOME = home; process.env.USERPROFILE = home;
-  let result;
-  try { result = await scheduler.spawnJobProcess(job, { timeoutMs: 100_000 }); }
-  finally { restoreEnv(); }
+  const result = await scheduler.spawnJobProcess(job, { timeoutMs: 100_000 });
   assert.equal(result.outcome, "Finished", JSON.stringify(result));
   assert.equal(result.sessionId, null);
   assert.ok(result.health.summary);

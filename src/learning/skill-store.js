@@ -5,7 +5,7 @@
 // Nothing here deletes a skill's content: undo and archive move files.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { defineStore, writeWholeFile } from "../core/store.js";
+import { defineStore, jsonObjectParser, writeWholeFile } from "../core/store.js";
 import { SKILLS_DIR, CONFIG_DIR } from "../constants.js";
 import { parseLearnedSkill, formatLearnedSkill, renderSkillBody, lineDiff } from "./skill-file.js";
 import { holdsControlCharacters } from "../plain-text.js";
@@ -95,7 +95,7 @@ export function readSkillFile(name) {
   return { name, path, raw, ...parseLearnedSkill(raw) };
 }
 
-// A skill the user had Wingman learn from a source (/learn) follows that
+// A skill the user had Orion learn from a source (/learn) follows that
 // source: the learning loop and the curator never merge or archive it. Read
 // from the file as it is now, since /learn may have given it a source after
 // a merge or an archive was proposed.
@@ -186,7 +186,7 @@ export function undoSkillChange(name, version) {
 
 function undoVersion(name, version, current) {
   if (!current) throw new Error(`No skill named ${name}.`);
-  if (!current.meta) throw new Error(`Wingman has not changed ${name}. There is nothing to undo.`);
+  if (!current.meta) throw new Error(`Orion has not changed ${name}. There is nothing to undo.`);
   const currentVersion = current.meta.version;
   if (Number.isInteger(version) && version !== currentVersion) throw new Error(`${name} changed since then (now version ${currentVersion}). Use its history instead.`);
   const previousVersion = replacedVersion(current.meta, currentVersion);
@@ -308,11 +308,7 @@ export function restoreArchivedSkill(id) {
 
 // Usage counts of built-in and hand-written skills, on the store layer: a
 // damaged file is set aside and its last good copy put back.
-function parseStats(text) {
-  const data = JSON.parse(text);
-  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Not a skill statistics file.");
-  return data;
-}
+const parseStats = jsonObjectParser("Not a skill statistics file.");
 const statsStore = () => defineStore({ name: "skill-stats", path: STATS_PATH, parse: parseStats, format: (value) => JSON.stringify(value), empty: () => ({}) });
 
 function readStats() {

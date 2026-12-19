@@ -1,6 +1,6 @@
 // Where web pages that need a sign-in or interaction go.
 //
-// Wingman's own browser (the `browser` feature) exists only in the desktop app
+// Orion's own browser (the `browser` feature) exists only in the desktop app
 // and the scheduled runs it starts (src/browser/run-channel.js). There,
 // websites belong to it; elsewhere (the terminal) there is no route, and such
 // pages cannot be read. Every text that tells the model which one to use asks

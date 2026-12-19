@@ -13,7 +13,7 @@ const windows = process.platform === "win32";
 // the harness runs the teardowns below, restores the environment and
 // removes the folder with retries (a child can still hold it on Windows).
 const harness = fixtureHome("shell-session", { workspace: true });
-const { root: fixture, home, workspace } = harness;
+const { root: fixture, workspace } = harness;
 
 const {
   runShellTool, buildPowerShellScript, powerShellArguments, fitsWindowsCommandLine, WINDOWS_COMMAND_LINE_CHARS, POWERSHELL_EXECUTABLE,

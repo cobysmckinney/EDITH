@@ -3,59 +3,37 @@
 // conversation's own limits as a compaction trigger, follow-ups for a task
 // that continued by itself, unattended approval refusals, and the feature
 // flag that keeps a tool out of the task record.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-task-engine-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("task-engine");
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
-const { createTaskEvidence, validTaskEvidence, taskOutcome } = await import("../src/task-evidence.js");
+const { final } = await import("./helpers/model-replies.js");
+const { createTaskEvidence, validTaskEvidence } = await import("../src/task-evidence.js");
 const { exceedsStorage, fitRequestHistory, shortenEarlierResults } = await import("../src/context.js");
 const sessions = await import("../src/sessions.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
 const { createChatManager } = await import("../src/desktop/chats.js");
 const { FEATURE_UNRECORDED_TOOLS, unrecordedTools } = await import("../src/features/index.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
 beforeEach(() => { config(); rmSync(APPROVALS_PATH, { force: true }); });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 function mockUi(extra = {}) {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "beginRun", "endRun"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return Object.assign(ui, extra);
+  return Object.assign(approvingUi({ also: ["beginRun", "endRun"] }), extra);
 }
 function custom(name, execute, effect) {
   return { name, execute, definition: { type: "function", ...(effect ? { effect } : {}), function: { name, description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } };
 }
 let callSerial = 0;
 const call = (name, args = {}) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `call-${++callSerial}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 async function until(condition, label, ms = 8_000) {
   const end = Date.now() + ms;
   while (!condition()) {
@@ -74,7 +52,7 @@ test("reading the file, or learning that it is not there, releases a cancelled e
   ledger.record("edit_file", edit, { error: "Cancelled while awaiting operation.", cancelled: true }, "mutating", first.id);
   assert.equal(ledger.unknownFor("edit_file", edit)?.id, first.id);
   ledger.record("read_file", { path: join(workspace, "other.txt") }, { content: "x", revision: "a".repeat(64) }, "read-only");
-  ledger.record("read_file", { path }, { error: "Wingman private configuration is not exposed to the model." }, "read-only");
+  ledger.record("read_file", { path }, { error: "Orion private configuration is not exposed to the model." }, "read-only");
   ledger.record("file_info", { path }, { path, exists: false, error: "EACCES: permission denied" }, "read-only");
   assert.equal(ledger.unknownFor("edit_file", edit)?.id, first.id);
   ledger.record("read_file", { path }, { content: "x", revision: "a".repeat(64) }, "read-only");
@@ -88,7 +66,7 @@ test("reading the file, or learning that it is not there, releases a cancelled e
   assert.deepEqual(ledger.actions.map((action) => action.state), ["outcome_unknown", "outcome_unknown"]);
 });
 
-test("an unknown action without a target is released by a successful look at anything, not by Wingman's own notes", () => {
+test("an unknown action without a target is released by a successful look at anything, not by Orion's own notes", () => {
   const ledger = createTaskEvidence("task-shell");
   const command = { command: "npm test" };
   const action = ledger.begin("run_shell", command);
@@ -109,7 +87,7 @@ test("a look taken while the call was still in flight does not count for its res
   ledger.record("read_file", { path: join(workspace, "a.txt") }, { content: "x" }, "read-only");
   ledger.record("submit_form", {}, { outcome_unknown: true }, "mutating", action.id);
   assert.equal(ledger.unknownFor("submit_form", {})?.id, action.id);
-  // A call that never returned (Wingman was killed): nothing is in flight after
+  // A call that never returned (Orion was killed): nothing is in flight after
   // the restart, so a look taken then does count.
   const crashed = createTaskEvidence("task-crash");
   const pending = crashed.begin("submit_form", {});
@@ -237,7 +215,7 @@ test("a resumed conversation near the session limit is compacted before its next
 // --- Follow-ups for a task that continued by itself (#160) ------------------
 
 test("a follow-up is accepted for a task that continued by itself after a usage-limit pause", async () => {
-  const entered = deferred(), release = deferred();
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
   let requests = 0;
   const manager = createChatManager({
     createAgent, send: () => {},
@@ -256,7 +234,7 @@ test("a follow-up is accepted for a task that continued by itself after a usage-
   assert.equal(chat.agent.busy, false);
   assert.throws(() => manager.updateTask(chatId, "none", "too late"), /No in-flight task update/, "an idle chat still has nothing to update");
   // The continuation is started by the agent itself, not through the manager.
-  // Its timer is unref'd (a pending resume never keeps Wingman running), so
+  // Its timer is unref'd (a pending resume never keeps Orion running), so
   // poll: awaiting the promise alone would leave the test an empty event loop.
   await until(() => requests >= 2, "automatic continuation");
   await entered.promise;
@@ -342,7 +320,7 @@ test("a call to a tool declared with evidence: false leaves no action in the tas
 test("a stopped call that has not returned yet holds back the same change, and a look taken meanwhile does not release it", async () => {
   config("RECOVERY_ENABLED=1\n");
   let executions = 0, round = 0;
-  const started = deferred(), returned = deferred();
+  const started = Promise.withResolvers(), returned = Promise.withResolvers();
   // The tool ignores the stop signal: it returns only when the test lets it.
   const post = custom("post_once", async () => {
     if (++executions === 1) { started.resolve(); await returned.promise; }

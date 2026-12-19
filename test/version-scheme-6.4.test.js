@@ -3,14 +3,14 @@
 // 27.1.0 manifest, takes it as an ordinary update, and reads what 27 writes.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentRelease as currentRelease64, isNewer as isNewer64, parseChannelManifest as parseChannelManifest64 } from "./fixtures/wingman-6.4/release.js";
 import { checkManifest as checkManifest64 } from "./fixtures/wingman-6.4/install.mjs";
 import { compareVersions as compareVersions64, startupTour as startupTour64 } from "./fixtures/wingman-6.4/tour-steps.js";
 import { acceptsSeenVersion as acceptsSeenVersion64, betaChoice as betaChoice64, betaOvertaken as betaOvertaken64 } from "./fixtures/wingman-6.4/choices.js";
 import { stampVersion } from "../scripts/release-version.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 // What the release server would publish for each kind of release.
 const STAMPED = [
@@ -50,8 +50,7 @@ test("6.4 takes 27.1.0 as an ordinary update, by commit and publish time", (t) =
   const release = parseChannelManifest64(manifest("stable", "27.1.0"), "stable");
   assert.equal(isNewer64(release, installed), true);
   // 6.x writes the manifest's version into release.json and reads it back.
-  const directory = mkdtempSync(join(tmpdir(), "wingman-64-release-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = temporaryFolder("wingman-64-release-", t);
   writeFileSync(join(directory, "package.json"), JSON.stringify({ version: "6.4.0" }));
   writeFileSync(join(directory, "release.json"), JSON.stringify({ version: "27.1.0", commit: "abcdef123456", releasedAt: release.releasedAt, channel: "stable" }));
   assert.deepEqual(currentRelease64(directory), { version: "27.1.0", commit: "abcdef123456", releasedAt: release.releasedAt, checkout: false });

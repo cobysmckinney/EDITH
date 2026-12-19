@@ -60,6 +60,7 @@ export function installRequestBuilder(ctx) {
       if (folderNote) turn.notes["Working folder changed"] = folderNote;
     }
     const notes = { ...turn.notes };
+    if (turn.boardNote) notes["Bot board"] = turn.boardNote();
     // A /learn task (and a /continue of it) carries its standards here, where
     // compaction of a long run cannot drop them.
     const learningSource = ctx.learningSource();
@@ -68,7 +69,7 @@ export function installRequestBuilder(ctx) {
       notes['Task correction (continuation note)'] = `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.`;
     }
     return [...Object.entries(notes).filter(([, text]) => text && String(text).trim()).map(([name, text]) => `\n${name.toUpperCase()}\n${text}`),
-      // What the task left unresolved, from Wingman's record (#794).
+      // What the task left unresolved, from Orion's record (#794).
       ...unresolvedStepNotes(turn.taskEvidence, { mode: turn.mode, plan: ctx.plan })];
   }
 

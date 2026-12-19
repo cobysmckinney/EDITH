@@ -1,6 +1,6 @@
 // Safe changes: what a snapshot records and what a rollback restores
 // (src/changes.js, src/changes-powershell.js). Registry tests use throwaway
-// HKCU:\Software\Wingman-Test-<random> keys. Firewall rules, services and
+// HKCU:\Software\Orion-Test-<random> keys. Firewall rules, services and
 // scheduled tasks are never created or changed: their generated programs run
 // against stand-in cmdlets, and the real system is only read.
 import test, { before } from "node:test";
@@ -15,7 +15,7 @@ import { fixtureHome } from "./helpers/fixture-home.js";
 // the harness runs the teardowns below, restores the environment and
 // removes the folder with retries (a child can still hold it on Windows).
 const harness = fixtureHome("change-snapshots", { workspace: true });
-const { root: fixture, home, workspace } = harness;
+const { root: fixture, home } = harness;
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
@@ -24,7 +24,7 @@ const records = await import("../src/change-records.js");
 const targets = await import("../src/change-targets.js");
 const runners = await import("../src/change-runners.js");
 const { readReply, REPLY_MARK } = await import("../src/powershell-reply.js");
-// The PowerShell Wingman itself starts (PowerShell 7 when installed).
+// The PowerShell Orion itself starts (PowerShell 7 when installed).
 const { powerShellPath } = await import("../src/windows-system.js");
 
 const windows = process.platform === "win32";
@@ -32,7 +32,7 @@ const skipWindows = windows ? false : "safe changes are Windows-only";
 const run = (script) => spawnSync(powerShellPath(), ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8" });
 const testKeys = [];
 function newKey() {
-  const key = `HKCU:\\Software\\Wingman-Test-${randomBytes(4).toString("hex")}`;
+  const key = `HKCU:\\Software\\Orion-Test-${randomBytes(4).toString("hex")}`;
   testKeys.push(key);
   return key;
 }
@@ -314,7 +314,7 @@ test("a firewall snapshot covers every filter of the rule, and rollback puts bac
 });
 
 test("a snapshot from before the wider coverage still rolls back and compares cleanly", { skip: skipWindows }, () => {
-  // What an older Wingman recorded for a firewall rule and for a service.
+  // What an older Orion recorded for a firewall rule and for a service.
   const oldRule = { type: "firewall_rule", exists: true, name: "Rule", display_name: "Rule", description: "", group: "", enabled: "True", direction: "Inbound",
     action: "Allow", profile: "Any", program: "Any", service: "Any", protocol: "TCP", local_port: ["443"], remote_port: ["Any"], local_address: ["Any"], remote_address: ["Any"] };
   const now = fakeRule("Rule", { Enabled: "False", EdgeTraversalPolicy: "Allow" });
@@ -389,7 +389,7 @@ test("rolling back a service puts back description, dependencies and recovery ac
   assert.deepEqual(triggers.calls, []);
   assert.match(triggers.reply.result.notes.join(" "), /triggers/);
 
-  // A snapshot from an older Wingman has none of these settings.
+  // A snapshot from an older Orion has none of these settings.
   const { description, depend_on_service, depend_on_group, failure_reset_seconds, failure_actions, failure_command, failure_reboot_message, failure_on_non_crash, triggers: none, ...oldService } = serviceBefore();
   assert.deepEqual(restoreService(oldService, serviceExtras({ description: "changed" })).calls, []);
 });
@@ -444,7 +444,7 @@ test("a task snapshot says when the task is hidden from this user instead of rec
 
 // Read-only against the real Task Scheduler.
 test("a task that does not exist is still recorded as nonexistent", { skip: skipWindows }, () => {
-  for (const path of [`\\Wingman-Test-${randomBytes(4).toString("hex")}`, `\\Wingman-Test-${randomBytes(4).toString("hex")} [x]`, `\\Wingman-Test-${randomBytes(4).toString("hex")}\\Nothing`]) {
+  for (const path of [`\\Orion-Test-${randomBytes(4).toString("hex")}`, `\\Orion-Test-${randomBytes(4).toString("hex")} [x]`, `\\Orion-Test-${randomBytes(4).toString("hex")}\\Nothing`]) {
     const snapshot = runWithStandIns(snapshotOf("scheduled_task"), { path }, "");
     assert.deepEqual(snapshot.reply, { ok: true, result: { exists: false } }, path);
   }

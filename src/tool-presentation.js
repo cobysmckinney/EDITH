@@ -96,7 +96,16 @@ function pageSummary(result, args = {}) {
   return [title, size].filter(Boolean).join(" · ");
 }
 
+const boardStep = {
+  label: "Bot board",
+  target: args => args.bot,
+  summary: result => result.message ? (result.status === "complete" ? "Posted" : "Partial reply") : "",
+  detail: (result, args) => [args.question, result.message].filter(Boolean).join("\n\n"),
+};
+
 const CORE = {
+  bot_board: boardStep,
+  ask_bot: { ...boardStep, label: "Follow-up" },
   read_file: { label: "Reading" }, list_files: { label: "Listing files" }, search_files: { label: "Searching" },
   find_files: { label: "Finding files" }, file_info: { label: "Checking file" }, edit_file: { label: "Editing" },
   run_shell: { label: "Running command" },

@@ -6,7 +6,7 @@
 import { lstatSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { isRecord } from "./is-record.js";
-import { isWingmanPrivateFile } from "./shareable-files.js";
+import { isOrionPrivateFile } from "./shareable-files.js";
 
 // One entry of a table: its accepted fields (name -> argument kind), which
 // of them must be present, and tags a module reads its own way.
@@ -98,7 +98,7 @@ export function checkLocalFiles(files, label) {
     let stats;
     try { stats = lstatSync(path); } catch { throw new Error(`${label}: file ${index + 1} does not exist or cannot be read.`); }
     if (!stats.isFile()) throw new Error(`${label}: file ${index + 1} must be a regular file, not a folder or link.`);
-    if (isWingmanPrivateFile(path)) throw new Error(`${label}: file ${index + 1} is one of Wingman's own configuration or session files, which are never uploaded.`);
+    if (isOrionPrivateFile(path)) throw new Error(`${label}: file ${index + 1} is one of Orion's own configuration or session files, which are never uploaded.`);
   });
 }
 

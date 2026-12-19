@@ -1,6 +1,6 @@
-// Subagent profiles: who Wingman can delegate to. A profile names a role, its
+// Subagent profiles: who Orion can delegate to. A profile names a role, its
 // instructions, which tools it gets, whether it may change anything, and its
-// budget. Three ship with Wingman; users add their own as Markdown files in
+// budget. Three ship with Orion; users add their own as Markdown files in
 // ~/.edith/subagents (see parseSubagentFile). The engine that runs them is
 // src/agent/subagents.js; this module is pure data and parsing.
 //
@@ -9,6 +9,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { SUBAGENTS_DIR } from "../constants.js";
+import { toolDefinition, param } from "../features/tool-definition.js";
 
 export const DEFAULT_SUBAGENT = "researcher";
 export const SUBAGENT_NAME_PATTERN = /^[a-z][a-z0-9_-]{0,39}$/;
@@ -41,10 +42,10 @@ export const BUILT_IN_SUBAGENTS = Object.freeze([
   },
   {
     name: "verifier",
-    description: "Independently checks whether something is true or was done (files, settings, pages, app state on screen). Read-only. Reports what it observed.",
+    description: "Independently checks files, settings and web sources. Read-only. Reports evidence and any checks it could not complete.",
     instructions:
       "Independently check the claims or expected results you were given. Inspect each exact target yourself " +
-      "(read the file, open the page, observe the window) and compare it with the expected result. You cannot " +
+      "(read the file, check the setting or fetch the page) and compare it with the expected result. You cannot " +
       "change anything, so never try to fix what you find. Report each check as a finding: the claim as the key, " +
       "and 'verified: ...' or 'not verified: ...' with what you observed as the value. A check you could not " +
       "perform is a gap, never a success.",
@@ -52,12 +53,12 @@ export const BUILT_IN_SUBAGENTS = Object.freeze([
   },
   {
     name: "worker",
-    description: "Carries out a self-contained task end to end with Wingman's tools (files, shell, browser and desktop). Can make changes; every change goes through the user's usual approvals.",
+    description: "Carries out a specific task with available tools for files, shell commands and Orion’s browser. Changes follow the user’s approval settings.",
     instructions:
       "Carry out the delegated task end to end: act, then check the result of each change before moving on. " +
       "Stay strictly inside the task's scope. If the task needs a decision only the user can make, or an " +
       "approval was denied, stop and report it as a gap instead of guessing or working around it. Your report " +
-      "must say what you changed and what you verified; Wingman also receives the host's own record of your changes.",
+      "must say what you changed and what you verified; Orion also receives the host's own record of your changes.",
     tools: "all", readOnly: false, maxRounds: 30, maxToolCalls: 100,
   },
 ].map((profile) => Object.freeze({ ...profile, builtIn: true })));
@@ -97,7 +98,7 @@ const KNOWN_FIELDS = new Set(["description", "tools", "access", "model", "max_ro
 
 // A user profile from ~/.edith/subagents/<name>.md:
 //   ---
-//   description: Drafts replies to customer emails   (required, shown to Wingman)
+//   description: Drafts replies to customer emails   (required, shown to Orion)
 //   tools: read-only | all | web_search, read_file   (default read-only)
 //   access: read-only | act                          (default: read-only unless
 //                                                     a listed tool can change things)
@@ -187,38 +188,28 @@ export function profileLine(profile) {
 export function delegateTaskDefinition(profiles = BUILT_IN_SUBAGENTS) {
   const names = profiles.map((profile) => profile.name);
   const fallback = defaultProfileName(profiles);
-  return {
-    type: "function",
-    effect: (args) => findProfile(profiles, args?.agent)?.readOnly === true ? "read-only" : "mutating",
-    // Delegating changes nothing by itself: each call the subagent makes is
-    // approved on its own. An explicit deny rule still blocks delegation.
-    approval: "never",
-    // No further delegation from a subagent.
-    subagents: false,
-    // A container for the subagent's own calls, which record their own
-    // effects: never an action in the task record itself.
-    evidence: false,
-    function: {
-      name: "delegate_task",
-      description:
-        "Hand a self-contained task to a subagent. It works in its own context with its own tools and returns a " +
-        "structured report (findings with sources, gaps, and the host's record of any changes it made), so bulky " +
-        "material and long tool sequences stay out of this conversation: reading more than two pages or one long " +
-        "document goes to the researcher. Several delegate_task calls in one reply run at the same time: use that for " +
-        "independent pieces of work. A subagent cannot talk to the user or see this conversation, so brief it fully in " +
-        "the fields below. Its report is evidence only for what it cites; check anything you will rely on.\nSubagents:\n" + profiles.map((profile) => `- ${profileLine(profile)}`).join("\n"),
-      parameters: {
-        type: "object",
-        properties: {
-          agent: { type: "string", enum: names, description: `Which subagent to use (default ${fallback}).` },
-          task: { type: "string", description: "The goal: what to do or find out." },
-          context: { type: "string", description: "What is known: facts, exact paths and URLs, what was tried or ruled out." },
-          constraints: { type: "string", description: "Limits: scope, what not to touch, sources to prefer." },
-          report: { type: "string", description: "What the report must answer or contain." },
-        },
-        required: ["task"],
-        additionalProperties: false,
-      },
-    },
-  };
+  return toolDefinition("delegate_task",
+    "Hand a self-contained task to a subagent. It works in its own context with its own tools and returns a " +
+      "structured report (findings with sources, gaps, and the host's record of any changes it made), so bulky " +
+      "material and long tool sequences stay out of this conversation: reading more than two pages or one long " +
+      "document goes to the researcher. Several delegate_task calls in one reply run at the same time: use that for " +
+      "independent pieces of work. A subagent cannot talk to the user or see this conversation, so brief it fully in " +
+      "the fields below. Its report is evidence only for what it cites; check anything you will rely on.\nSubagents:\n" + profiles.map((profile) => `- ${profileLine(profile)}`).join("\n"),
+    {
+      agent: param.string(`Which subagent to use (default ${fallback}).`, { enum: names }),
+      task: param.string("The goal: what to do or find out."),
+      context: param.string("What is known: facts, exact paths and URLs, what was tried or ruled out."),
+      constraints: param.string("Limits: scope, what not to touch, sources to prefer."),
+      report: param.string("What the report must answer or contain."),
+    }, ["task"], {
+      effect: (args) => findProfile(profiles, args?.agent)?.readOnly === true ? "read-only" : "mutating",
+      // Delegating changes nothing by itself: each call the subagent makes is
+      // approved on its own. An explicit deny rule still blocks delegation.
+      approval: "never",
+      // No further delegation from a subagent.
+      subagents: false,
+      // A container for the subagent's own calls, which record their own
+      // effects: never an action in the task record itself.
+      evidence: false,
+    });
 }

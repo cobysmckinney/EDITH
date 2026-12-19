@@ -5,13 +5,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { currentRelease } from "../src/update/release.js";
 import { activateVersion, checkChannel, pruneVersions, selectChannel, stageVersion } from "../src/update/updater.js";
 import { activeVersionRoot, readActive, versionPath } from "../src/update/versions.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const keys = generateReleaseKeyPair();
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -19,8 +19,7 @@ const signed = (bytes) => ({ bytes, signature: Buffer.from(signRelease(bytes, ke
 
 // An installed copy (the install folder) of the release `commit`.
 function installedCopy(t, { commit = "0123456789ab", releasedAt = "2026-11-01T00:00:00Z" } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-channels-"));
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const root = temporaryFolder("orion-update-channels-", t);
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "package.json"), JSON.stringify({ version: "5.0.0" }));
   writeFileSync(join(root, "release.json"), JSON.stringify({ version: "5.0.0", commit, releasedAt }));
@@ -81,7 +80,7 @@ test("on beta, an expired manifest of one channel leaves the other channel's rel
   // Only expiry and absence are tolerated: a manifest that is not signed by
   // the release key still stops the check.
   const forged = { ...beta, "channels/beta.json.sig": stable["channels/stable.json.sig"] };
-  await assert.rejects(latest({ ...stable, ...forged }), /not signed by the Wingman release key/);
+  await assert.rejects(latest({ ...stable, ...forged }), /not signed by the Orion release key/);
 });
 
 // A complete release on disk under versions/<commit>.

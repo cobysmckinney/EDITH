@@ -1,27 +1,28 @@
 // The tray host (#775, #776). On Windows and macOS the desktop's main process
 // is the host for work that goes on while no window is shown:
 //
-//   - Closing the window keeps Wingman in the tray (the notification area;
+//   - Closing the window keeps Orion in the tray (the notification area;
 //     the menu bar on macOS) while a scheduled task or bot will run, or a
 //     chat is working. Otherwise it quits as it always did (decision D4).
 //     The window is hidden, not destroyed, so its chats, the scheduler, the
 //     browser and notifications go on in this one process; Open shows it
 //     again as it was.
 //   - The sign-in entry starts the desktop hidden (`desktop --hidden`,
-//     src/desktop/autostart.js): Wingman starts in the tray with no window
+//     src/desktop/autostart.js): Orion starts in the tray with no window
 //     and runs the scheduler.
 //   - A hidden host with nothing working restarts into a staged update by
-//     itself, still hidden. With the window shown Wingman never restarts
+//     itself, still hidden. With the window shown Orion never restarts
 //     without a click.
 //
 // Linux keeps today's way: the window closes and the Node background
-// scheduler (src/scheduler-daemon.js) runs tasks while Wingman is closed.
+// scheduler (src/scheduler-daemon.js) runs tasks while Orion is closed.
 //
 // This module holds the decisions and the tray icon; main.js wires them to
 // the window, the chats, the scheduler and the updater.
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
-import { defineStore } from "../core/store.js";
+import { defineStore, jsonObjectParser } from "../core/store.js";
+import { workInProgress } from "./close-prompt.js";
 
 const TRAY_PLATFORMS = new Set(["win32", "darwin"]);
 export const hasTray = (platform = process.platform) => TRAY_PLATFORMS.has(platform);
@@ -36,14 +37,14 @@ export const trayPlace = (platform = process.platform) => (platform === "darwin"
 
 // Whether a scheduled task or bot will run by itself: it is on and has a
 // next run. A paused task, or a bot that only runs when asked, does not keep
-// Wingman in the tray.
+// Orion in the tray.
 export function hasScheduledWork(jobs) {
   return Array.isArray(jobs) && jobs.some((job) => job?.enabled === true && typeof job.next_run_at === "string" && job.next_run_at !== "");
 }
 
 // What closing the window does:
-//   "tray"        hide the window; Wingman goes on in the tray
-//   "background"  chats with a task finish without a window, then Wingman
+//   "tray"        hide the window; Orion goes on in the tray
+//   "background"  chats with a task finish without a window, then Orion
 //                 exits (src/desktop/background.js; also Restart to update)
 //   "quit"        stop and quit
 // tray: this platform has one and the close is not part of a quit the user
@@ -103,7 +104,7 @@ export function createHostCheck({ hidden, chatsWorking, runInFlight, updateReady
   };
 }
 
-// The background scheduler's place while Wingman is in the tray. hold() is
+// The background scheduler's place while Orion is in the tray. hold() is
 // holdDaemon (src/scheduler-daemon.js): it takes the claim's lease first
 // (#779) and resolves its release function, or null when another process
 // holds the place. take() starts one claim; release() gives it up, also a
@@ -130,7 +131,7 @@ export function createResidentClaim(hold) {
 
 // The tray icon's menu (decision D2): Open, Pause scheduling, Quit.
 // paused: scheduled tasks and bots are turned off (SCHEDULER_ENABLED, the
-// same switch as Settings, General).
+// same switch as Settings, Bots and tasks).
 export function trayMenuTemplate({ paused = false, runsDisabled = false, open, togglePause, quit }) {
   return [
     { label: "Open", click: () => open() },
@@ -145,9 +146,9 @@ export function trayMenuTemplate({ paused = false, runsDisabled = false, open, t
 // how many. Chat titles are not shown here; the window lists them.
 export function quitPromptOptions(count) {
   return {
-    type: "question", title: "Wingman",
-    message: count === 1 ? "A chat is still working." : `${count} chats are still working.`,
-    detail: "Quitting stops them, and any scheduled task or bot that is running.",
+    type: "question", title: "Orion",
+    message: workInProgress(count),
+    detail: "Quitting stops all work in progress, including scheduled tasks.",
     buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
   };
 }
@@ -155,19 +156,15 @@ export function quitPromptOptions(count) {
 // The one-time explanation shown the first time the window closes to the tray.
 export function trayExplanation(platform = process.platform) {
   return {
-    title: "Wingman is still running",
-    content: `Wingman keeps running in ${trayPlace(platform)} while a chat works or a task or bot is scheduled. Open it from its icon there; Quit in its menu stops it.`,
+    title: "Orion is still running",
+    content: `Orion stays in ${trayPlace(platform)} while a bot works or has a scheduled task. Select the icon to reopen Orion, or choose Quit from its menu.`,
   };
 }
 
 // Whether the explanation was shown: ~/.edith/desktop-tray.json
 // { explained: <ISO time> }. A file of its own, which no older release reads.
 const trayStore = (path) => defineStore({ name: "desktop-tray", path, kind: "record", empty: () => ({}),
-  parse: (text) => {
-    const value = JSON.parse(text);
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Not a desktop-tray record.");
-    return value;
-  } });
+  parse: jsonObjectParser("Not a desktop-tray record.") });
 export const TRAY_STATE_PATH = join(CONFIG_DIR, "desktop-tray.json");
 
 // True the first time: the caller shows the explanation. Recorded before it
@@ -201,7 +198,7 @@ export function createTrayIcon({ electron, iconPath, platform = process.platform
     show() {
       if (tray && !tray.isDestroyed()) { refresh(); return; }
       tray = new electron.Tray(image());
-      tray.setToolTip("Wingman");
+      tray.setToolTip("Orion");
       if (platform === "win32") tray.on("click", () => open());
       refresh();
     },

@@ -1,7 +1,6 @@
 import { fileRevision } from "./file-writes.js";
 import { writeDocumentBytes, writeFileBytesSync } from "./file-destination.js";
 import { readFileSync, statSync, lstatSync, realpathSync } from "node:fs";
-import { join } from "node:path";
 import {
   SHELL_TOOL_NAME, DEFAULT_READ_MAX_LINES,
 } from "./constants.js";
@@ -134,7 +133,7 @@ export function readFileTool(args = {}) {
 
   try {
     if (isPrivateConfigFile(fullPath)) {
-      return { path: fullPath, error: "Wingman private configuration is not exposed to the model." };
+      return { path: fullPath, error: "Orion private configuration is not exposed to the model." };
     }
 
     const stats = statSync(fullPath);
@@ -286,7 +285,7 @@ function prepareEdit(args, plan) {
     if (!stats.isFile()) return editResult(fullPath, { error: "Path is not a regular file." });
     if (stats.nlink > 1) return editResult(fullPath, { error: "Refusing to replace a multiply hardlinked file. Manage its links explicitly outside edit_file first." });
     if (isProbablyBinaryFile(writePath)) {
-      return editResult(fullPath, { error: "File looks like binary data, so Wingman refused to rewrite it as UTF-8 text." });
+      return editResult(fullPath, { error: "File looks like binary data, so Orion refused to rewrite it as UTF-8 text." });
     }
     const originalBytes = readFileSync(writePath);
     const decoded = decodeText(originalBytes);
@@ -411,7 +410,7 @@ export function saveSkillTool(args = {}, context = {}) {
 
 // save_skill during /author-skill: a new skill only. It passes the checks
 // every learned skill passes (no credentials, no instructions to skip
-// approvals, nothing that changes Wingman's settings, the size limit) and is
+// approvals, nothing that changes Orion's settings, the size limit) and is
 // written through the versioned skill store, so History and /skills undo work.
 function saveAuthoredSkill(name, content, conversationId = "") {
   if (readBuiltInSkills().some((skill) => skill.name.toLowerCase() === name.toLowerCase())) {

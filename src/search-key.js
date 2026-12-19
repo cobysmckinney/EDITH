@@ -2,7 +2,7 @@
 // entered for, recorded in SEARCH_KEY_PROVIDER: it is never sent to another
 // provider's host (#640). A key saved before the record existed counts as
 // the key of the provider in use, and gets its record the first time the
-// provider is changed through Wingman.
+// provider is changed through Orion.
 import { readSetting } from "./settings-registry.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 

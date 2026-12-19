@@ -21,6 +21,9 @@ coverage/
 .npm/
 .DS_Store
 
+# Optional local copy of the offline design gallery
+/design/Orion.html
+
 # Stray agent scratch output in the repo root
 /.tmp_*
 /STIG*

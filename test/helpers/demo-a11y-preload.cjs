@@ -1,7 +1,5 @@
-// Preload of the accessibility check's window (test/accessibility-smoke.js),
-// which shows the built website demo. It runs in the page's own world
-// before the demo's script. It lets the check show the Windows panel without
-// a real remote desktop, and reach setup, which the demo never asks for.
+// Demo fixtures installed by test/helpers/demo-window.js in the page's
+// own world before the demo starts. This script has no Electron access.
 // window.a11yDemo.deliver(event) hands an event to the renderer as the demo
 // backend would, and a provider "saved" on the Connect screen leads on to
 // the last screen (the demo refuses to save one).
@@ -18,24 +16,22 @@ function wrap(value) {
     return () => { listeners.delete(callback); off(); };
   };
   value.saveProvider = async (fields) => ({ providers: [{ id: 'a11y-check', name: fields.name, kind: fields.kind, models: [fields.model] }] });
+  const profiles = value.bots.view;
+  value.bots.view = async () => {
+    const data = await profiles();
+    return { ...data, bots: data.bots.map(bot => ({ ...bot, hasPrivateBrowser: true })) };
+  };
   const overview = value.overview;
   value.overview = async (...args) => {
     const data = await overview(...args);
     return window.a11yDemo.windows ? { ...data, policy: window.a11yDemo.policy, featurePacks: { windowsAdmin: true } } : data;
-  };
-  value.rdp.hosts = async () => [{ name: 'lab', address: 'lab.example.invalid', transport: 'winrm', production: true, read_only: true,
-    connection: 'WinRM 5985 · current Windows identity', target: 'Remote Desktop target: lab' }];
-  value.rdp.connect = async () => { throw new Error('Disconnect the current remote desktop first.'); };
-  value.rdp.setBounds = async (chatId, id, bounds) => {
-    window.a11yDemo.surface = { chatId, id, bounds };
-    return true;
   };
   const providers = value.providers;
   value.useModel = async () => providers();
   return value;
 }
 
-Object.defineProperty(window, 'wingman', {
+Object.defineProperty(window, 'orion', {
   configurable: true,
   get: () => api,
   set: (value) => { api = wrap(value); },
@@ -43,6 +39,51 @@ Object.defineProperty(window, 'wingman', {
 
 window.a11yDemo = {
   deliver: (event) => { for (const listener of [...listeners]) listener(event); },
+  // Deliver the activation now, but hold the reply until another bot is selected.
+  holdBotOpen() {
+    const open = api.bots.chat;
+    const hold = Promise.withResolvers();
+    window.a11yDemo.releaseOpen = hold.resolve;
+    api.bots.chat = async id => {
+      api.bots.chat = open;
+      const result = await open(id);
+      await hold.promise;
+      return result;
+    };
+  },
+  holdRequests(kind) {
+    const [host, method] = {
+      bot: [api.bots, 'create'], task: [api, 'createScheduledTask'], memory: [api, 'saveMemory'], rules: [api, 'permissions'],
+      history: [api.browser, 'history'], provider: [api, 'checkProvider'], preferences: [api, 'setPreferences'], storage: [api, 'diagnostics'],
+    }[kind];
+    const original = host[method];
+    const calls = window.a11yDemo.calls = [];
+    host[method] = value => {
+      calls.last = value;
+      const { promise, resolve, reject } = Promise.withResolvers();
+      calls.push(result => result ? resolve(result) : reject(new Error('Sample refusal')));
+      return promise;
+    };
+    calls.restore = () => { host[method] = original; };
+  },
+  // Resolve one edit at a time without writing a settings file.
+  async holdSettings() {
+    const { saveSettings, getSettings } = api;
+    const values = { ...await api.getSettings() };
+    const edits = window.a11yDemo.edits = [];
+    api.saveSettings = changes => {
+      const { promise, resolve, reject } = Promise.withResolvers();
+      edits.push({ changes, save: () => { Object.assign(values, changes); resolve({ ...values }); }, reject });
+      return promise;
+    };
+    edits.holdRead = () => {
+      const before = { ...values };
+      const { promise, resolve } = Promise.withResolvers();
+      api.getSettings = () => { edits.read = true; return promise; };
+      edits.release = () => resolve(before);
+    };
+    edits.restore = () => { Object.assign(api, { saveSettings, getSettings }); };
+  },
   // The picker can finish after another chat is on screen. No real dialog,
   // file or message is used.
   enableAttachments() {
@@ -57,16 +98,17 @@ window.a11yDemo = {
   enableDictation() {
     const mic = window.a11yDemo.mic = { devices: Promise.withResolvers(), words: Promise.withResolvers(), opens: 0, stops: 0 };
     const original = { ...api.dictation };
-    api.dictation.status = async () => ({ supported: true, installed: true, phase: 'idle', maxSeconds: 300 });
+    const model = { name: 'Test speech model', license: 'Test license', size: 1024 };
+    api.dictation.status = async () => ({ supported: true, installed: true, phase: 'idle', maxSeconds: 300, model });
     api.dictation.prepare = async () => true;
     api.dictation.transcribe = async (_samples, { draft }) => draft ? 'preview' : mic.words.promise;
-    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: Object.assign(new EventTarget(), {
       enumerateDevices: () => mic.devices.promise,
       getUserMedia: async () => {
         mic.opens++;
         return { getTracks: () => [{ stop() { mic.stops++; } }] };
       },
-    } });
+    }) });
     const { AudioContext, AudioWorkletNode } = window;
     window.AudioContext = class {
       audioWorklet = { addModule: async () => {} };

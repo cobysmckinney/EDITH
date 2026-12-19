@@ -1,4 +1,5 @@
 import React from 'react';
+import { Button } from './ui.jsx';
 import { reportRendererError } from './error-report.js';
 
 // Keeps an error in one part of the window inside that part (#771). Without
@@ -27,9 +28,9 @@ export class ErrorBoundary extends React.Component {
 
   render() {
     if (this.state.failed) {
-      return <div className={`view-error${this.props.overlay ? ' view-error-overlay' : ''}`} role="alert" data-area={this.props.area}>
-        <p>This part of Wingman hit an error.</p>
-        <button type="button" className="outline-button small-button" onClick={this.reload}>Reload view</button>
+      return <div className={`view-error wrap-row${this.props.overlay ? ' view-error-overlay' : ''}`} role="alert" data-area={this.props.area}>
+        <p>This part of Orion hit an error.</p>
+        <Button small onClick={this.reload}>Reload view</Button>
       </div>;
     }
     return <React.Fragment key={this.state.attempt}>
@@ -42,6 +43,6 @@ export class ErrorBoundary extends React.Component {
 // The desktop smoke test (test/desktop-smoke.js) sets this global to an
 // area's name to make that part fail while it renders. Nothing else sets it.
 function TestFault({ area }) {
-  if (globalThis.window?.__wingmanTestFault === area) throw new Error('Test fault: the desktop smoke test made this view fail');
+  if (globalThis.window?.__orionTestFault === area) throw new Error('Test fault: the desktop smoke test made this view fail');
   return null;
 }

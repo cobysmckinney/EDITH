@@ -46,14 +46,3 @@ export function contextSegments(request) {
   return parts.map(part => ({ id: part.id, label: part.label, tokens: part.tokens,
     width: total > 0 ? (Math.max(0, part.chars) / total) * percent : 0 }));
 }
-
-export function formatCost(cost) {
-  if (!Number.isFinite(cost) || cost <= 0) return '$0.00';
-  return `$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}`;
-}
-
-// Share of the input tokens that came from the provider's cache, or null
-// when nothing was sent yet.
-export function cachedPercent(total) {
-  return total?.input > 0 ? Math.round((total.cached / total.input) * 100) : null;
-}

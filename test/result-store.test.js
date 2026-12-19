@@ -2,21 +2,17 @@
 // preview (#793, src/result-store.js): what a request carries, what the
 // file holds, and that the folder goes with the conversation and never
 // reaches a debug pack.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-result-store-"));
-const home = join(fixture, "home");
-mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home;
+fixtureHome("result-store");
 const { CONFIG_DIR, SENT_RESULT_CHARS, TOOL_RESULTS_DIR } = await import("../src/constants.js");
 const { referenceLargeResult, sweepToolResults, removeConversationResults, textOutline, UNSAVED_KEEP_MS } = await import("../src/result-store.js");
 const sessions = await import("../src/sessions.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-after(() => rmSync(fixture, { recursive: true, force: true, maxRetries: 5 }));
 
 const conversationId = sessions.makeSessionId();
 const sentSize = (value) => JSON.stringify(value).length;
@@ -65,8 +61,8 @@ test("a long page is saved whole in the conversation's folder and sent as a prev
   assert.equal(page.error, undefined);
   assert.match(page.content, /## Section 21/);
   // It is the user's chat content: never sent out of the computer.
-  const { isWingmanPrivateFile } = await import("../src/shareable-files.js");
-  assert.equal(isWingmanPrivateFile(sent.full_output_path), true);
+  const { isOrionPrivateFile } = await import("../src/shareable-files.js");
+  assert.equal(isOrionPrivateFile(sent.full_output_path), true);
 });
 
 // The owner's condition for keeping results in the data folder (#963): the

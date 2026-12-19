@@ -5,7 +5,7 @@
 // provider, gives it a long task, and kills the whole Electron process tree
 // while the task's shell command runs, as a crash or a power cut would.
 // Then it starts the app again twice:
-//   check  exactly one "Wingman closed unexpectedly" notice and one
+//   check  exactly one "Orion closed unexpectedly" notice and one
 //          previous_run_unclean pack; the command pending at the kill shows
 //          its outcome as unknown; Details opens the pack; a renderer
 //          process.crash() leaves a dump in <data>/crashes; a clean quit.
@@ -109,7 +109,7 @@ const launchRecord = dataDir => JSON.parse(readFileSync(join(dataDir, 'run', 'de
 
 async function runKillSmoke() {
   const executable = await resolveElectronExecutable({ report: createProgressReporter() });
-  const fixture = mkdtempSync(join(tmpdir(), 'wingman-kill-smoke-'));
+  const fixture = mkdtempSync(join(tmpdir(), 'orion-kill-smoke-'));
   const dataDir = join(fixture, '.edith');
   const server = createServer((request, response) => {
     let body = '';
@@ -119,8 +119,8 @@ async function runKillSmoke() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, 'config'), `API_URL=http://127.0.0.1:${server.address().port}/v1\nAPI_KEY=smoke-fixture\nMODEL=fixture\nTOOL_MODE=native\n`);
-  const env = { ...process.env, WINGMAN_KILL_FIXTURE: fixture, HOME: fixture, USERPROFILE: fixture };
-  for (const key of ['ELECTRON_RUN_AS_NODE', 'WINGMAN_HOME', 'API_URL', 'API_KEY', 'MODEL', 'NODE_TEST_CONTEXT', 'EDITH_LOG']) delete env[key];
+  const env = { ...process.env, ORION_KILL_FIXTURE: fixture, HOME: fixture, USERPROFILE: fixture };
+  for (const key of ['ELECTRON_RUN_AS_NODE', 'ORION_HOME', 'WINGMAN_HOME', 'API_URL', 'API_KEY', 'MODEL', 'NODE_TEST_CONTEXT', 'EDITH_LOG']) delete env[key];
   try {
     // A long task, killed while its command runs.
     const work = startPhase(executable, 'work', env);

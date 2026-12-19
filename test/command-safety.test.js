@@ -233,7 +233,7 @@ const RISKY = [
 ];
 
 const SAFE = [
-  // The Wingman folders the model is told to use.
+  // The Orion folders the model is told to use.
   ["Get-ChildItem $HOME\\.edith\\downloads", WIN], ["Get-Content $HOME\\.edith\\attachments\\notes.txt", WIN],
   ["ls ~/.edith/outputs/", BASH], ["Copy-Item report.html $HOME\\.edith\\artifacts\\report.html", WIN],
   ["Get-Content ~/.edith/scratch/plan.txt", WIN],

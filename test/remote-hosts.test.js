@@ -4,27 +4,22 @@
 // ssh argument construction, host facts and the ENVIRONMENT context block.
 // Real remoting against localhost runs only when Test-WSMan localhost works;
 // this suite never enables or configures WinRM.
-import test, { after, mock } from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
-const root = mkdtempSync(join(tmpdir(), "edith-remote-hosts-"));
+const { root, home, teardown } = fixtureHome("remote-hosts");
 // Folders of the host facts tests that name them under fixture, apart from
 // the other tests' facts folders.
 const fixture = join(root, "facts-records");
 mkdirSync(fixture, { recursive: true });
-const home = join(root, "home");
-mkdirSync(home, { recursive: true });
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
 const { CONFIG_DIR } = await import("../src/constants.js");
 const hosts = await import("../src/hosts.js");
 const credentials = await import("../src/credentials.js");
@@ -44,17 +39,13 @@ const { writeOutputFile } = await import("../src/output-files.js");
 const { parsePowerShell, disposeScriptCheck } = await import("../src/script-check.js");
 const events = await import("../src/windows-events.js");
 const health = await import("../src/health.js");
-// The PowerShell Wingman itself starts (PowerShell 7 when installed).
+// The PowerShell Orion itself starts (PowerShell 7 when installed).
 const { powerShellPath } = await import("../src/windows-system.js");
 const { remotePowerShellBody } = await import("../src/powershell-json.js");
-for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 
 const sessions = [];
-after(async () => {
-  await Promise.allSettled(sessions.map((session) => session.dispose()));
-  disposeScriptCheck();
-  removeTree(root);
-});
+teardown(disposeScriptCheck);
+teardown(() => Promise.allSettled(sessions.map((session) => session.dispose())));
 
 const winHost = (name, extra = {}) => hosts.normalizeHost({ name, address: `${name}.corp.example`, ...extra });
 const sshHost = (name, extra = {}) => hosts.normalizeHost({ name, address: `${name}.corp.example`, transport: "ssh", ...extra });
@@ -112,32 +103,8 @@ test("inventory add/update/remove with validation", () => {
   assert.throws(() => hosts.removeHost("lin01", path), /No host named/);
 });
 
-test("open_remote_desktop asks through the foreground chat and reports only sign-in", async t => {
-  hosts.addHost(winHost("rdplab", { port: 5986, production: true, read_only: true, notes: "private" }));
-  t.after(() => hosts.removeHost("rdplab"));
-  const open = feature.handlers.open_remote_desktop;
-  const signal = new AbortController().signal;
-  const calls = [];
-  const context = { chatId: "chat-aaaaaaaaaaaa", signal,
-    prompt: async (show, options) => { assert.equal(options.signal, signal); return show(); },
-    ui: { requestRemoteDesktop: (...args) => { calls.push(args); return "signed-in"; } } };
-  const args = { name: "rdplab" };
-  for (const extra of [{ headless: () => true }, { subagent: true }, { chatId: null }, { ui: {} }, { signal: AbortSignal.abort() }]) {
-    assert.equal((await open(args, { ...context, ...extra })).not_executed, true);
-  }
-  assert.equal((await open({ ...args, port: 0 }, context)).not_executed, true);
-  assert.equal((await open({ name: "unknown" }, context)).not_executed, true);
-  assert.equal(calls.length, 0);
-  const result = await open(args, context);
-  assert.equal(result.signed_in, true);
-  assert.equal(result.control, "user");
-  assert.deepEqual(calls, [[context.chatId, "rdplab.corp.example", 3389, signal]]);
-  assert.doesNotMatch(JSON.stringify(result), /private|corp\.example/);
-  const { target, ...view } = feature.actions.remoteDesktopHosts().find(item => item.name === "rdplab");
-  assert.match(target, /^Remote Desktop target: rdplab @ rdplab\.corp\.example · WinRM 5986 · current Windows identity · [0-9a-f]{20}$/);
-  assert.deepEqual(view, { name: "rdplab", address: "rdplab.corp.example", transport: "winrm", production: true, read_only: true,
-    connection: "WinRM 5986 · current Windows identity" });
-  assert.ok((await open(args, { ...context, ui: { requestRemoteDesktop: () => "cancelled" } })).error);
+test("the host pack no longer registers an interactive desktop tool", () => {
+  assert.equal(feature.handlers.open_remote_desktop, undefined);
 });
 
 test("tag expansion resolves names and tags without duplicates", () => {
@@ -990,7 +957,7 @@ test("host_update and host_add always ask before protection is dropped, and are 
     [{ name: "test01", address: "dc01.corp.example" }, "address"], [{ name: "test01", port: 5999 }, "port"], [{ name: "test01", use_ssl: true }, "use_ssl"],
     [{ name: "test01", auth: "credential", credential_ref: "host-dc01" }, "auth, credential_ref"], [{ name: "dc01", credential_ref: "other-admin" }, "credential_ref"],
     [{ name: "dc01", auth: "default", clear: ["credential_ref"] }, "auth, credential_ref"], [{ name: "test01", transport: "ssh", user: "root" }, "transport, use_ssl, auth, user"],
-  ]) assert.deepEqual(update(args).policy.reasons, [`changes where Wingman connects for ${args.name}, or as which account (${fields})`], JSON.stringify(args));
+  ]) assert.deepEqual(update(args).policy.reasons, [`changes where Orion connects for ${args.name}, or as which account (${fields})`], JSON.stringify(args));
 
   // Adding protection, and changes that move nothing, run as before.
   for (const args of [{ name: "test01", read_only: true }, { name: "test01", production: true, tags: ["lab"] }, { name: "dc01", notes: "PDC emulator" },
@@ -1006,7 +973,7 @@ test("host_update and host_add always ask before protection is dropped, and are 
   assert.deepEqual(add({ name: "dc01b", address: "DC01.corp.example" }).policy.reasons, ["dc01b has the address of dc01 without its read-only and production protection"]);
   assert.deepEqual(add({ name: "dc01b", address: "dc01.corp.example", read_only: true }).policy.reasons, ["dc01b has the address of dc01 without its production protection"]);
   assert.equal(add({ name: "dc01b", address: "dc01.corp.example", read_only: true, production: true }), null);
-  // An IP address may be the same machine: Wingman cannot tell, so it asks.
+  // An IP address may be the same machine: Orion cannot tell, so it asks.
   assert.deepEqual(add({ name: "new01", address: "10.0.0.5" }).policy.reasons,
     ["10.0.0.5 may be another address of a protected host (dc01, web01), and new01 would not have that protection"]);
   assert.equal(add({ name: "new01", address: "10.0.0.5", read_only: true, production: true }), null);

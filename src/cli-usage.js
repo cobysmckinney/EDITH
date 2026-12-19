@@ -6,11 +6,11 @@ import { displayVersion } from "./update/version-scheme.js";
 import { installRoot, readActive } from "./update/versions.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 
-// One line per mode. On Windows wingman.cmd (and edith.cmd) runs src\main.js
-// with the desktop runtime as Node (scripts/install-wingman.ps1); the shortcuts
+// One line per mode. On Windows orion.cmd (and edith.cmd) runs src\main.js
+// with the desktop runtime as Node (scripts/install-orion.ps1); the shortcuts
 // take the same modes.
 export const USAGE = [
-  "Usage: wingman [mode]    (or: node src/main.js [mode])",
+  "Usage: orion [mode]    (or: node src/main.js [mode])",
   "",
   "  (no mode)              the terminal interface",
   "  desktop                the desktop app",
@@ -21,7 +21,7 @@ export const USAGE = [
   "  debug                  save a debug pack: metadata only, for reporting a problem",
   "  debug --read [file]    show what a debug pack holds (debug --help lists every option)",
   "  export <folder>        copy your data (no API keys unless --with-keys) to move it to another computer",
-  "  import <folder>        bring an export into this computer's Wingman (--replace for existing data)",
+  "  import <folder>        bring an export into this computer's Orion (--replace for existing data)",
   "  data-folder            where your data is; --revert moves it back to its old name (support)",
   `  uninstall [--data]     remove this installed copy; --data also deletes ${DATA_DIR_LABEL}`,
   "  update [--channel X]   bring this installed copy up to date now (stable or beta)",
@@ -29,7 +29,7 @@ export const USAGE = [
   "  --version              the version, commit, channel and kind of copy",
   "  --help                 this text",
   "",
-  "The edith command, Wingman's name before, still works the same way.",
+  "The edith command, Orion's name before, still works the same way.",
 ].join("\n");
 
 function commitLine(release) {
@@ -50,11 +50,11 @@ function copyLines(release, packageRoot) {
   return lines;
 }
 
-// "Wingman 27.1 (27.1.0)": the name people see, then the stored version
-// (src/update/version-scheme.js); "Wingman 6.4.0" before 27.
+// "Orion 27.1 (27.1.0)": the name people see, then the stored version
+// (src/update/version-scheme.js); "Orion 6.4.0" before 27.
 function versionLine(release) {
   const shown = displayVersion(release.version, release);
-  return shown === release.version ? `Wingman ${shown}` : `Wingman ${shown} (${release.version})`;
+  return shown === release.version ? `Orion ${shown}` : `Orion ${shown} (${release.version})`;
 }
 
 // The lines `--version` prints for the copy at packageRoot (the release the

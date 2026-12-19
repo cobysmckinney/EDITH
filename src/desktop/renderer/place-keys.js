@@ -19,7 +19,10 @@ function inField(event) {
 }
 
 export function escapeGoesBack(event, doc) {
-  return freeEscape(event) && !inField(event) && !doc.querySelector(OPEN_OVER);
+  if (!freeEscape(event) || event.isComposing || event.repeat || doc.querySelector(OPEN_OVER)) return false;
+  // Ctrl+, and Ctrl+K start in search. Clear a query before leaving the
+  // page, and never treat a held key or IME cancellation as a second press.
+  return !inField(event) || (event.target.dataset?.pageSearch === 'true' && event.target.value === '');
 }
 
 // Whether Escape closes the Activity drawer (drawer: its element). From

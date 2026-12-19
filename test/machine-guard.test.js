@@ -8,11 +8,12 @@
 // guard refuses before anything happens, or on stand-ins.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { refuseElevationUnderTests } from "../src/test-elevation-guard.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const windowsOnly = { skip: process.platform !== "win32" && "Program Files is Windows'" };
@@ -79,7 +80,7 @@ test("the administrator session refuses to start without a test's own launcher",
   assert.match(start, /refuseElevationUnderTests\(/, "startProcessElevated refuses first");
 });
 
-test("the guard refuses changes under this computer's Program Files\\Wingman and ProgramData\\Wingman", windowsOnly, async () => {
+test("the guard refuses changes under this computer's Program Files\\Wingman and ProgramData\\Wingman", windowsOnly, async t => {
   assert.ok(globalThis[guard.GUARD], "the guard is installed");
   const programFiles = guard.GUARDED_FOLDERS.find((folder) => folder.endsWith("program files\\wingman"));
   assert.ok(programFiles, guard.GUARDED_FOLDERS.join(", "));
@@ -89,12 +90,15 @@ test("the guard refuses changes under this computer's Program Files\\Wingman and
   // Every call below is checked to be the guard's before it is made, and
   // names a path that does not exist: even without the guard nothing
   // existing could change.
-  for (const fn of [fs.rmSync, fs.writeFileSync, fs.mkdirSync, fs.renameSync, fs.symlinkSync, fs.openSync, fsPromises.rm, fsPromises.writeFile]) {
-    assert.equal(fn[guard.GUARD], true, `${fn.name} is guarded`);
+  for (const [api, names] of [
+    [fs, ["rmSync", "writeFileSync", "mkdirSync", "renameSync", "symlinkSync", "openSync", "copyFileSync"]],
+    [fsPromises, ["rm", "writeFile"]],
+  ]) {
+    for (const name of names) assert.equal(api[name][guard.GUARD], true, `${name} is guarded`);
   }
   const absent = join(programFiles, "electron", `guard-check-${process.pid}-${Date.now()}`);
   const refused = { code: "EWINGMANGUARD" };
-  assert.throws(() => fs.rmSync(absent, { recursive: true, force: true }), refused);
+  assert.throws(() => fs.rmSync(absent, { force: true }), refused);
   assert.throws(() => fs.writeFileSync(join(absent, "x.txt"), "x"), refused);
   assert.throws(() => fs.mkdirSync(join(absent, "versions"), { recursive: true }), refused);
   assert.throws(() => fs.renameSync(join(tmpdir(), "guard-check-absent"), absent), refused, "a destination counts");
@@ -104,19 +108,17 @@ test("the guard refuses changes under this computer's Program Files\\Wingman and
   // Electron's Node does with process.execPath) is not a change to it.
   assert.throws(() => fs.copyFileSync(absent, join(tmpdir(), `guard-check-copy-${process.pid}-${Date.now()}`)), (error) => error.code === "ENOENT");
   assert.throws(() => fs.openSync(absent, "w"), refused);
-  await assert.rejects(async () => fsPromises.rm(absent, { recursive: true, force: true }), refused);
+  await assert.rejects(async () => fsPromises.rm(absent, { force: true }), refused);
   await assert.rejects(async () => fsPromises.writeFile(absent, "x"), refused);
-  assert.throws(() => fs.rmSync(absent.toUpperCase(), { recursive: true, force: true }), refused, "whatever the case");
-  assert.throws(() => fs.rmSync(join(absent, "..", "..", "absent-app"), { recursive: true, force: true }), refused, "after .. is resolved");
+  assert.throws(() => fs.rmSync(absent.toUpperCase(), { force: true }), refused, "whatever the case");
+  assert.throws(() => fs.rmSync(join(absent, "..", "..", "absent-app"), { force: true }), refused, "after .. is resolved");
   const runtime = join(programFiles, "electron", "win32-x64-v44.4.5-8ea7670d94e5");
   // Reading stays allowed (the pin test resolves the real runtime's path).
   assert.doesNotThrow(() => { try { statSync(runtime); } catch (error) { if (error.code === "EWINGMANGUARD") throw error; } });
   // A stand-in folder is not guarded.
-  const standIn = mkdtempSync(join(tmpdir(), "wingman guard "));
-  try {
-    fs.mkdirSync(join(standIn, "Program Files", "Wingman", "electron"), { recursive: true });
-    fs.writeFileSync(join(standIn, "Program Files", "Wingman", "electron", "x"), "x");
-  } finally { rmSync(standIn, { recursive: true, force: true }); }
+  const standIn = temporaryFolder("orion guard ", t);
+  fs.mkdirSync(join(standIn, "Program Files", "Wingman", "electron"), { recursive: true });
+  fs.writeFileSync(join(standIn, "Program Files", "Wingman", "electron", "x"), "x");
 });
 
 test("the guard refuses a command that asks Windows for an administrator", async () => {

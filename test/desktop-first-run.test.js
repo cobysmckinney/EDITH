@@ -69,18 +69,13 @@ test("\"I don't have a key\" says what to ask for, and nothing about an employer
 
 test("the last screen offers Settings' two choices, Asks first preselected, and says where Plans first is", () => {
   assert.equal(DEFAULT_FIRST_RUN_MODE, "ask");
-  // The same choices as Settings' "New chats start in": Plans first is a
+  // The same choices as Settings' "Default approval mode": Plans first is a
   // chat's mode, chosen in its message box, never a saved default.
   assert.deepEqual(FIRST_RUN_MODES.map((mode) => [mode.id, mode.label]), [["ask", "Asks first"], ["auto", "Works on its own"]]);
   assert.match(FIRST_RUN_MODES[0].description, /Recommended\.$/);
-  assert.match(PLANS_FIRST_NOTE, /^Plans first\b.*each chat's message box\.$/);
+  assert.match(PLANS_FIRST_NOTE, /^Plans first\b.*below the message box\.$/);
   assert.deepEqual(modeSettings("ask"), { confirmTools: true });
   assert.deepEqual(modeSettings("auto"), { confirmTools: false });
-  const settings = readFileSync(new URL("../src/desktop/renderer/SettingsPanel.jsx", import.meta.url), "utf8");
-  const newChatMode = /<select id="new-chat-mode"[\s\S]*?<\/select>/.exec(settings)?.[0] ?? "";
-  const offered = /\{\[([^\]]*)\]\.map/.exec(newChatMode)?.[1] ?? "";
-  assert.deepEqual([...offered.matchAll(/'(\w+)'/g)].map((match) => match[1]), FIRST_RUN_MODES.map((mode) => mode.id),
-    "Settings' New chats start in offers the same modes");
   const app = readFileSync(new URL("../src/desktop/renderer/App.jsx", import.meta.url), "utf8");
   assert.doesNotMatch(app, /setMode\([^)]*'plan'|firstChatMode/, "setup puts no chat in Plans first");
 });

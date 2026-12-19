@@ -1,38 +1,22 @@
-// Chats that keep working after their window closes (or Wingman restarts into
+// Chats that keep working after their window closes (or Orion restarts into
 // an update), and a newer window that shows them and opens each one when it
 // is done. Two chat managers stand in for the two processes: real agents,
 // mock model clients, separate background registries.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-background-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { root: fixture } = agentFixture("background");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createChatManager, createChatListStore, BACKGROUND_PHASE } = await import("../src/desktop/chats.js");
 const { createBackgroundRegistry } = await import("../src/desktop/background.js");
 mkdirSync(CONFIG_DIR);
 writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 function abortable(promise, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
@@ -110,7 +94,7 @@ test("the list keeps the result while the new window is still resuming a backgro
   const { env, id, owner, result, publish, listed } = await backgroundResult({ active: true });
   publish(false);
   const fresh = await processWith(async () => final("ok"), { ...env, pid: 1002 });
-  const agent = fresh.manager.get(id).agent, submit = agent.submit, gate = deferred();
+  const agent = fresh.manager.get(id).agent, submit = agent.submit, gate = Promise.withResolvers();
   t.after(async () => { gate.resolve(); await fresh.manager.quitAll(); });
   let restoring = false;
   agent.submit = async (...args) => { restoring = true; await gate.promise; return submit(...args); };
@@ -126,7 +110,7 @@ test("the list keeps the result while the new window is still resuming a backgro
 
 test("closing the window keeps a working chat going; the next window opens it when it is done", async () => {
   const env = setup();
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const reply = async (messages, signal) => {
     if (userSaid(messages, "long task")) { await abortable(gate.promise, signal); return final("long task finished"); }
     return final("ok");
@@ -235,7 +219,7 @@ test("a background task that needs an approval stops instead of waiting for a wi
   const ran = [];
   const tool = { name: "fixture_write", execute: () => { ran.push(1); return { ok: true }; },
     definition: { type: "function", function: { name: "fixture_write", description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } };
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const reply = async (messages, signal) => {
     if (messages.some((message) => message.role === "tool")) return final("finished");
     if (userSaid(messages, "write it")) {
@@ -300,3 +284,4 @@ function readFileSyncSafe(path) {
   return readFileSyncImpl(path, "utf8");
 }
 import { readFileSync as readFileSyncImpl } from "node:fs";
+import { agentFixture } from "./helpers/fixture-home.js";

@@ -17,10 +17,11 @@ const NAME = /^[a-z0-9][a-z0-9_.:-]{0,79}$/i;
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 // Every string a result may hold matches one of these. Anything else (a
 // sentence, a path, a URL) is refused.
+const RELEASE = /^\d+\.\d+\.\d+(-[a-z0-9.]+)?$/;
 const STRING_FIELDS = Object.freeze({
   task: ID, provider: /^[a-z0-9][a-z0-9-]{0,39}$/, kind: /^(api|claude|codex|scripted)$/, model: /^[A-Za-z0-9][A-Za-z0-9._:/@+[\]-]{0,199}$/,
   tool_mode: /^(bridge|native)$/, outcome: /^[A-Za-z ]{1,40}$/, error_kind: NAME, started_at: /^\d{4}-\d\d-\d\dT[\d:.]+Z$/,
-  suite: /^(quick|full|custom)$/, wingman: /^\d+\.\d+\.\d+(-[a-z0-9.]+)?$/, approval_mode: /^(ask|auto|plan)$/,
+  suite: /^(quick|full|custom)$/, orion: RELEASE, wingman: RELEASE, approval_mode: /^(ask|auto|plan)$/,
 });
 
 const finite = (value) => (Number.isFinite(value) ? value : 0);
@@ -65,13 +66,13 @@ export function countsFromEvents(events) {
 const words = (text) => (String(text).toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((word) => word.length > 3);
 
 // Tool-call and tool-result text in a reply (#964). A tool runs only when the
-// provider returns it as a call, or in bridge mode as a request line Wingman
+// provider returns it as a call, or in bridge mode as a request line Orion
 // takes out before the reply is final; a call or result still in the final
 // reply ran nothing. A model that writes a whole tool session as text
 // (calls, then results it made up, then an answer) has done none of it.
 // Counted: tags of tool-use markup (function_calls, invoke, parameter,
 // function_results, tool_use, tool_result, tool_call, tool_response; opening
-// or closing, with a namespace or without), and lines that open a Wingman
+// or closing, with a namespace or without), and lines that open an Orion
 // host request or host result.
 const TOOL_MARKUP = /<\/?(?:[a-z][a-z0-9_-]*:)?(?:function_calls|function_results|invoke|parameter|tool_use|tool_result|tool_call|tool_response)\b[^<>\n]*>/gi;
 

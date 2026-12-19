@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { downloadModel, modelBaseUrl, modelInstalled, modelPaths, modelSize, readModelManifest, removeModel, validateModelManifest } from "../src/dictation/model.js";
@@ -16,7 +15,6 @@ import { diagnosticEvents } from "../src/diagnostics.js";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
-const temp = () => mkdtempSync(join(tmpdir(), "edith-dictation-"));
 const FAKE_ENGINE = fileURLToPath(new URL("./fixtures/dictation-engine.cjs", import.meta.url));
 
 // A small manifest whose "model" files are served by a fake transport.
@@ -54,26 +52,24 @@ test("a model manifest with a bad hash, path or missing role is refused", () => 
   assert.throws(broken({ id: "Has Spaces" }), /invalid values/);
 });
 
-test("downloading the model verifies every file, reports progress and marks it installed", async () => {
-  const directory = temp();
-  try {
-    const { manifest, downloads } = fakeModel();
-    assert.equal(modelInstalled(manifest, directory), false);
-    const progress = [];
-    await downloadModel(manifest, { directory, baseUrl: "https://example.test/models/test-model/", downloads, onProgress: value => progress.push(value) });
-    assert.equal(modelInstalled(manifest, directory), true);
-    assert.deepEqual(progress.at(-1), { received: modelSize(manifest), total: modelSize(manifest) });
-    assert.equal(readFileSync(modelPaths(manifest, directory).tokens, "utf8"), "<unk> 0\n");
-    // A changed file on disk means the model is no longer installed.
-    writeFileSync(join(directory, "joiner.onnx"), "joiner!!");
-    assert.equal(modelInstalled(manifest, directory), false);
-    removeModel(manifest, directory);
-    assert.equal(existsSync(directory), false);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+test("downloading the model verifies every file, reports progress and marks it installed", async t => {
+  const directory = temporaryFolder("orion-dictation-", t);
+  const { manifest, downloads } = fakeModel();
+  assert.equal(modelInstalled(manifest, directory), false);
+  const progress = [];
+  await downloadModel(manifest, { directory, baseUrl: "https://example.test/models/test-model/", downloads, onProgress: value => progress.push(value) });
+  assert.equal(modelInstalled(manifest, directory), true);
+  assert.deepEqual(progress.at(-1), { received: modelSize(manifest), total: modelSize(manifest) });
+  assert.equal(readFileSync(modelPaths(manifest, directory).tokens, "utf8"), "<unk> 0\n");
+  // A changed file on disk means the model is no longer installed.
+  writeFileSync(join(directory, "joiner.onnx"), "joiner!!");
+  assert.equal(modelInstalled(manifest, directory), false);
+  removeModel(manifest, directory);
+  assert.equal(existsSync(directory), false);
 });
 
 test("cancellation before a model download leaves an installed model alone", async t => {
-  const directory = temporaryFolder("wingman-cancel-model-", t);
+  const directory = temporaryFolder("orion-cancel-model-", t);
   const { manifest, downloads, requests } = fakeModel();
   const options = { directory, downloads, baseUrl: "https://example.test/m/" };
   await downloadModel(manifest, options);
@@ -84,7 +80,7 @@ test("cancellation before a model download leaves an installed model alone", asy
 });
 
 test("cancelling after the final model file was verified leaves files for a retry without marking it installed", async t => {
-  const directory = temporaryFolder("wingman-final-model-", t);
+  const directory = temporaryFolder("orion-final-model-", t);
   const { manifest, downloads, requests, served } = fakeModel();
   for (const [file, contents] of Object.entries(served)) writeFileSync(join(directory, file), contents);
   const controller = new AbortController();
@@ -97,20 +93,18 @@ test("cancelling after the final model file was verified leaves files for a retr
   assert.deepEqual(requests, []);
 });
 
-test("a tampered model file is deleted and nothing is marked installed; a retry fetches only what is missing", async () => {
-  const directory = temp();
-  try {
-    const { manifest, downloads, requests, served } = fakeModel();
-    served["joiner.onnx"] = "jOiner";
-    await assert.rejects(downloadModel(manifest, { directory, baseUrl: "https://example.test/m/", downloads }), /joiner\.onnx did not match/);
-    assert.equal(existsSync(join(directory, "joiner.onnx")), false);
-    assert.equal(modelInstalled(manifest, directory), false);
-    served["joiner.onnx"] = "joiner";
-    requests.length = 0;
-    await downloadModel(manifest, { directory, baseUrl: "https://example.test/m/", downloads });
-    assert.deepEqual(requests, ["https://example.test/m/joiner.onnx", "https://example.test/m/tokens.txt"]);
-    assert.equal(modelInstalled(manifest, directory), true);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+test("a tampered model file is deleted and nothing is marked installed; a retry fetches only what is missing", async t => {
+  const directory = temporaryFolder("orion-dictation-", t);
+  const { manifest, downloads, requests, served } = fakeModel();
+  served["joiner.onnx"] = "jOiner";
+  await assert.rejects(downloadModel(manifest, { directory, baseUrl: "https://example.test/m/", downloads }), /joiner\.onnx did not match/);
+  assert.equal(existsSync(join(directory, "joiner.onnx")), false);
+  assert.equal(modelInstalled(manifest, directory), false);
+  served["joiner.onnx"] = "joiner";
+  requests.length = 0;
+  await downloadModel(manifest, { directory, baseUrl: "https://example.test/m/", downloads });
+  assert.deepEqual(requests, ["https://example.test/m/joiner.onnx", "https://example.test/m/tokens.txt"]);
+  assert.equal(modelInstalled(manifest, directory), true);
 });
 
 test("recordings must be 16 kHz samples within the length limits", () => {
@@ -123,7 +117,7 @@ test("recordings must be 16 kHz samples within the length limits", () => {
 });
 
 const recording = (first = 0, seconds = 1) => { const samples = new Float32Array(SAMPLE_RATE * seconds); samples[0] = first; return samples; };
-const fakeWorker = () => forkNodeWorker({ env: { ...process.env, WINGMAN_TEST_DICTATION_ENGINE: FAKE_ENGINE } });
+const fakeWorker = () => forkNodeWorker({ env: { ...process.env, ORION_TEST_DICTATION_ENGINE: FAKE_ENGINE } });
 
 test("the dictation process transcribes, keeps the model loaded, and reports a failed decode", async () => {
   const transcriber = createTranscriber({ paths: { encoder: "e", decoder: "d", joiner: "j", tokens: "t" }, fork: fakeWorker, threads: 1 });
@@ -187,46 +181,42 @@ test("the dictation process is ended after it has been idle", async () => {
   assert.equal(transcriber.running, false);
 });
 
-test("the controller downloads in the background, refuses dictation before it is installed, and removes the model", async () => {
-  const directory = temp();
-  try {
-    const { manifest, downloads } = fakeModel();
-    let release;
-    const gate = new Promise(resolve => { release = resolve; });
-    const transcribed = [];
-    const controller = createDictationController({ manifest, directory, downloads, supported: true,
-      download: async (...args) => { await gate; return downloadModel(...args); },
-      transcriberFor: () => ({ transcribe: async samples => { transcribed.push(samples.length); return "hello there"; }, dispose() {} }) });
-    await assert.rejects(controller.transcribe(recording()), /Download the dictation model first/);
-    const started = controller.download();
-    assert.equal(started.phase, "downloading");
-    assert.equal(started.installed, false);
-    assert.throws(() => controller.remove(), /Cancel the download first/);
-    release();
-    for (let tries = 0; controller.view().phase === "downloading" && tries < 100; tries++) await new Promise(resolve => setTimeout(resolve, 5));
-    assert.equal(controller.view().phase, "idle");
-    assert.equal(controller.view().installed, true);
-    assert.equal(await controller.transcribe(recording()), "hello there");
-    assert.deepEqual(transcribed, [SAMPLE_RATE]);
-    assert.equal(controller.remove().installed, false);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+test("the controller downloads in the background, refuses dictation before it is installed, and removes the model", async t => {
+  const directory = temporaryFolder("orion-dictation-", t);
+  const { manifest, downloads } = fakeModel();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const transcribed = [];
+  const controller = createDictationController({ manifest, directory, downloads, supported: true,
+    download: async (...args) => { await gate; return downloadModel(...args); },
+    transcriberFor: () => ({ transcribe: async samples => { transcribed.push(samples.length); return "hello there"; }, dispose() {} }) });
+  await assert.rejects(controller.transcribe(recording()), /Download the dictation model first/);
+  const started = controller.download();
+  assert.equal(started.phase, "downloading");
+  assert.equal(started.installed, false);
+  assert.throws(() => controller.remove(), /Cancel the download first/);
+  release();
+  for (let tries = 0; controller.view().phase === "downloading" && tries < 100; tries++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(controller.view().phase, "idle");
+  assert.equal(controller.view().installed, true);
+  assert.equal(await controller.transcribe(recording()), "hello there");
+  assert.deepEqual(transcribed, [SAMPLE_RATE]);
+  assert.equal(controller.remove().installed, false);
 });
 
-test("a cancelled download goes back to idle without an error", async () => {
-  const directory = temp();
-  try {
-    const { manifest, downloads } = fakeModel();
-    const controller = createDictationController({ manifest, directory, downloads, supported: true,
-      download: (_manifest, { signal }) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("cancelled")))) });
-    controller.download();
-    controller.cancel();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    assert.deepEqual([controller.view().phase, controller.view().error], ["idle", ""]);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+test("a cancelled download goes back to idle without an error", async t => {
+  const directory = temporaryFolder("orion-dictation-", t);
+  const { manifest, downloads } = fakeModel();
+  const controller = createDictationController({ manifest, directory, downloads, supported: true,
+    download: (_manifest, { signal }) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("cancelled")))) });
+  controller.download();
+  controller.cancel();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual([controller.view().phase, controller.view().error], ["idle", ""]);
 });
 
 test("a closed desktop cannot restart a dictation download or worker from a late request", async t => {
-  const directory = temporaryFolder("wingman-dictation-close-", t);
+  const directory = temporaryFolder("orion-dictation-close-", t);
   const { manifest, downloads } = fakeModel();
   let started = 0, stopped = 0;
   const controller = createDictationController({ manifest, directory, downloads, supported: true,
@@ -243,16 +233,16 @@ test("a closed desktop cannot restart a dictation download or worker from a late
   assert.equal(modelInstalled(manifest, directory), true, "the downloaded model stays installed");
 });
 
-test("dictation is offered only where sherpa-onnx's package for this platform is installed", () => {
+test("dictation is offered only where sherpa-onnx's package for this platform is installed", t => {
   const resolve = names => name => { if (!names.includes(name)) throw new Error("not found"); return name; };
   assert.equal(dictationSupported({ platform: "win32", arch: "x64", resolve: resolve(["sherpa-onnx-node", "sherpa-onnx-win-x64/package.json"]) }), true);
   assert.equal(dictationSupported({ platform: "linux", arch: "arm64", resolve: resolve(["sherpa-onnx-node", "sherpa-onnx-win-x64/package.json"]) }), false);
-  const controller = createDictationController({ manifest: fakeModel().manifest, directory: temp(), supported: false });
+  const controller = createDictationController({ manifest: fakeModel().manifest, directory: temporaryFolder("orion-dictation-", t), supported: false });
   assert.throws(() => controller.download(), /not available on this computer/);
   assert.equal(controller.view().supported, false);
 });
 
-test("only Wingman's own page gets the microphone, only for audio, and only while dictation is ready", () => {
+test("only Orion's own page gets the microphone, only for audio, and only while dictation is ready", () => {
   const contents = {};
   const page = "file:///C:/EDITH/src/desktop/dist/index.html";
   let ready = true;
@@ -368,7 +358,7 @@ test("recorded chunks are joined and cut at the length limit", () => {
   assert.equal(joinChunks([]).length, 0);
 });
 
-test("prepare starts the dictation process and loads the model before the recording arrives", async () => {
+test("prepare starts the dictation process and loads the model before the recording arrives", async t => {
   const transcriber = createTranscriber({ paths: { encoder: "e", decoder: "d", joiner: "j", tokens: "t" }, fork: fakeWorker, threads: 1 });
   try {
     assert.equal(transcriber.running, false);
@@ -376,7 +366,7 @@ test("prepare starts the dictation process and loads the model before the record
     assert.equal(transcriber.running, true);
     assert.equal(await transcriber.transcribe(recording()), "heard 16000 samples at 16000 with nemo_transducer (load 1)");
   } finally { transcriber.dispose(); }
-  const controller = createDictationController({ manifest: fakeModel().manifest, directory: temp(), supported: true });
+  const controller = createDictationController({ manifest: fakeModel().manifest, directory: temporaryFolder("orion-dictation-", t), supported: true });
   assert.equal(controller.prepare(), false, "nothing to load before the model is installed");
 });
 
@@ -535,7 +525,7 @@ test("dictation preferences fall back to the defaults and keep only valid choice
   writeDictationPrefs({ removeFillers: false }, storage);
   assert.deepEqual(readDictationPrefs(storage), { microphone: { id: "abc", label: "USB mic" }, removeFillers: false, autoStopSeconds: 5 });
   assert.deepEqual(normalizeDictationPrefs({ autoStopSeconds: 7, removeFillers: "yes", microphone: { id: 3 } }), DEFAULT_DICTATION_PREFS);
-  store.set("wingman.dictation", "{not json");
+  store.set("orion.dictation", "{not json");
   assert.deepEqual(readDictationPrefs(storage), DEFAULT_DICTATION_PREFS);
   assert.deepEqual(readDictationPrefs({ getItem() { throw new Error("blocked"); } }), DEFAULT_DICTATION_PREFS);
 });
@@ -564,18 +554,16 @@ test("the waveform rises with loudness on a decibel scale", () => {
   assert.equal(levelHeight(1), 1);
 });
 
-test("draft decodes are not written to diagnostics; final ones are", async () => {
-  const directory = temp();
-  try {
-    const { manifest, downloads } = fakeModel();
-    await downloadModel(manifest, { directory, baseUrl: "https://example.test/m/", downloads });
-    const controller = createDictationController({ manifest, directory, downloads, supported: true,
-      transcriberFor: () => ({ transcribe: async () => "words", dispose() {} }) });
-    const count = () => diagnosticEvents().filter(event => event.event === "dictation").length;
-    const before = count();
-    assert.equal(await controller.transcribe(recording(), { draft: true }), "words");
-    assert.equal(count(), before);
-    await controller.transcribe(recording());
-    assert.equal(count(), before + 1);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+test("draft decodes are not written to diagnostics; final ones are", async t => {
+  const directory = temporaryFolder("orion-dictation-", t);
+  const { manifest, downloads } = fakeModel();
+  await downloadModel(manifest, { directory, baseUrl: "https://example.test/m/", downloads });
+  const controller = createDictationController({ manifest, directory, downloads, supported: true,
+    transcriberFor: () => ({ transcribe: async () => "words", dispose() {} }) });
+  const count = () => diagnosticEvents().filter(event => event.event === "dictation").length;
+  const before = count();
+  assert.equal(await controller.transcribe(recording(), { draft: true }), "words");
+  assert.equal(count(), before);
+  await controller.transcribe(recording());
+  assert.equal(count(), before + 1);
 });

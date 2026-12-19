@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { argument, isMain } from "./cli.js";
 import { envelopeText, readEnvelope, releaseManifest } from "../src/update/release-envelope.js";
 import { expiresFrom, signManifest, signReleaseManifest } from "./release-manifests.js";
 
@@ -80,11 +80,6 @@ export function signReleaseFolder(directory, privateKey, options = {}) {
   return { channel, version: formatTwo.manifest.version, commit: formatTwo.manifest.commit, releasedAt: formatTwo.manifest.releasedAt };
 }
 
-function argument(argv, name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] ?? "" : null;
-}
-
 function main(argv = process.argv.slice(2)) {
   const directory = argument(argv, "--dir");
   if (!directory) throw new Error("Usage: node scripts/release-sign.js --dir <sealed release folder> [--now <ISO time>]");
@@ -95,7 +90,7 @@ function main(argv = process.argv.slice(2)) {
   console.log(`Signed ${signed.version} (${signed.commit}) for ${signed.channel}, released ${signed.releasedAt}: format 2 and the format-3 envelope.`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try { main(); }
   catch (error) { console.error(`Signing failed: ${error.message}`); process.exitCode = 1; }
 }

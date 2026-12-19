@@ -1,4 +1,4 @@
-// The request budget snapshot (#783): what Wingman's requests cost, per
+// The request budget snapshot (#783): what Orion's requests cost, per
 // surface, protocol and request, recorded in request-budget.json and
 // checked by test/request-budget.test.js.
 //

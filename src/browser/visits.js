@@ -1,10 +1,10 @@
-// Wingman's own list of pages visited in its browser (#848), for the
+// Orion's own list of pages visited in its browser (#848), for the
 // Library's History and the address bar's suggestions. It is kept in its own
 // small file beside the bookmarks, ~/.edith/browser-visits.json, built from
 // the browser's navigation events (src/desktop/browser-view.js): never read
 // from the browser profile's stored site data. It holds addresses (without
 // credentials or the part after #), titles, when, who browsed there (the user
-// or Wingman) and the chat's id, nothing of a page's content.
+// or Orion) and the chat's id, nothing of a page's content.
 //
 // Visits older than 90 days are dropped, and the file goes with "Clear
 // browsing data". The list is the user's: it is never put in diagnostics or
@@ -12,8 +12,7 @@
 // a scheduled or bot run's browsing is not recorded. 6.4 does not know the
 // file and never reads it (#826). Independent of Electron.
 import { join } from "node:path";
-import { defineStore } from "../core/store.js";
-import { isRecord } from "../is-record.js";
+import { defineStore, jsonObjectParser } from "../core/store.js";
 import { CONFIG_DIR } from "../constants.js";
 import { isWebUrl, MAX_URL_CHARS } from "./operations.js";
 
@@ -66,11 +65,7 @@ export function visitMatches(visit, query) {
   return String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean).every((word) => text.includes(word));
 }
 
-function parseVisits(text) {
-  const saved = JSON.parse(text);
-  if (!isRecord(saved)) throw new Error("Not a list of visits.");
-  return saved;
-}
+const parseVisits = jsonObjectParser("Not a list of visits.");
 
 // A record: the list can be lost without harm, so no .bak copy is kept
 // (one copy fewer of the user's browsing on disk).
@@ -99,6 +94,8 @@ export function createVisitStore({ path = VISITS_PATH, now = Date.now, writeDela
   let pending = [];
   let timer = null;
   let writing = Promise.resolve();
+  const flushing = new Set();
+  let clearing = 0;
 
   // A batch of recorded visits merged into the file's list, oldest first: a
   // page visited again moves to the top; a title learnt later only renames.
@@ -118,8 +115,10 @@ export function createVisitStore({ path = VISITS_PATH, now = Date.now, writeDela
     if (!pending.length) return writing;
     const batch = pending;
     pending = [];
+    flushing.add(batch);
     writing = writing.then(() => file.updateAsync((saved) => ({ ...saved, version: 1, visits: merged(saved, batch) })))
-      .catch(() => { /* the list is a convenience: a write that fails loses these visits */ });
+      .catch(() => { /* the list is a convenience: a write that fails loses these visits */ })
+      .finally(() => flushing.delete(batch));
     return writing;
   }
 
@@ -158,16 +157,22 @@ export function createVisitStore({ path = VISITS_PATH, now = Date.now, writeDela
     // The visits, newest first, with every word of query (when given), at
     // most limit. chat: the chat whose visits are marked `here`.
     list({ query = "", limit = MAX_LISTED_VISITS, chat = "" } = {}) {
-      const all = merged(file.read(), pending);
+      // Keep new pages visible even while an earlier write waits for its lock.
+      const batch = flushing.size ? [...flushing].flat().concat(pending) : pending;
+      const all = merged(clearing ? {} : file.read(), batch);
       const matching = query ? all.filter((visit) => visitMatches(visit, query)) : all;
       return listed(matching.slice(0, Math.max(0, Math.min(limit, MAX_LISTED_VISITS))), chat);
     },
     // Forgets every visit: the file and what waits to be written.
     async clear() {
       pending = [];
+      flushing.clear();
       clearTimeout(timer); timer = null;
-      await writing;
-      file.remove();
+      // Hide the old list immediately. A later visit queues behind this removal.
+      clearing++;
+      const removed = writing.then(() => file.remove());
+      writing = removed.catch(() => {});
+      try { await removed; } finally { clearing--; }
     },
     flush,
   };

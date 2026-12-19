@@ -2,8 +2,7 @@
 // a copy chooses between its channels' releases.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compareReleaseVersions, displayVersion, isCalendarVersion, lineOrVersion, outranksAcrossChannels, parseVersion, preferredRelease, versionLine } from "../src/update/version-scheme.js";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
@@ -13,6 +12,7 @@ import { readActive, versionPath } from "../src/update/versions.js";
 import { displayVersion as installerDisplay, latestRelease, preferredRelease as installerPreferred } from "../site/public/install.mjs";
 import { TOUR_STEPS, newsSince, startupTour } from "../src/desktop/renderer/tour-steps.js";
 import { releaseDetails, releaseName, updateStatus } from "../src/desktop/renderer/updates-view.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const at = (day) => `${day}T12:00:00Z`;
 
@@ -172,8 +172,7 @@ test("the website installer's copy chooses and shows versions as the app does", 
 });
 
 test("a beta release that stable outranks stops being beta's; one that outranks stable stays", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "wingman-version-overtaken-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-version-overtaken-", t);
   const staged = (commit, stamp) => {
     const directory = versionPath(root, commit);
     mkdirSync(join(directory, "src"), { recursive: true });
@@ -204,8 +203,8 @@ test("the tour and the splash treat a line's nightlies, release and fixes as one
   const steps = [{ id: "a", since: "27.1.0", title: "A" }, { id: "b", since: "27.2.0", title: "B" }];
   assert.deepEqual(newsSince("6.4.0", "27.1.0-beta.20261215", steps).map((step) => step.id), ["a"], "a nightly toward 27.1 shows 27.1's news");
   assert.deepEqual(newsSince("27.1.0-beta.20261215", "27.1.2", steps), [], "seen on beta: the release and its fixes add nothing");
-  assert.match(startupTour({ version: "27.1.0", seenVersion: "6.4.0" }).steps[0].title, /^What's new in Wingman 27\.1$/);
-  assert.equal(startupTour({ version: "27.1.2", seenVersion: "6.4.0" }).steps[0].title, "What's new in Wingman 27.1", "a fix still names its line");
+  assert.match(startupTour({ version: "27.1.0", seenVersion: "6.4.0" }).steps[0].title, /^What's new in Orion 27\.1$/);
+  assert.equal(startupTour({ version: "27.1.2", seenVersion: "6.4.0" }).steps[0].title, "What's new in Orion 27.1", "a fix still names its line");
   // The splash intro (Splash.jsx) keys on lineOrVersion.
   assert.equal(lineOrVersion("27.2.0-beta.20270415"), "27.2");
   assert.equal(lineOrVersion("27.2.0-beta.20270416.2"), "27.2", "the intro plays once per line, not per nightly");
@@ -217,13 +216,13 @@ test("the tour and the splash treat a line's nightlies, release and fixes as one
 });
 
 test("Settings, Updates names releases as people read them, with everything on the details line", () => {
-  assert.equal(releaseName({ version: "27.1.0" }), "Wingman 27.1");
-  assert.equal(releaseName({ version: "27.2.0-beta", checkout: true, commit: "abc1234def56" }), "Wingman 27.2 dev (abc1234)");
+  assert.equal(releaseName({ version: "27.1.0" }), "Orion 27.1");
+  assert.equal(releaseName({ version: "27.2.0-beta", checkout: true, commit: "abc1234def56" }), "Orion 27.2 dev (abc1234)");
   assert.equal(releaseDetails({ version: "27.1.2", channel: "stable", commit: "ebf3893fa4621234" }), "27.1.2 · stable · ebf3893fa462");
   assert.equal(releaseDetails({ version: "27.1.2", commit: "ebf3893fa462" }, "beta"), "27.1.2 · beta · ebf3893fa462", "the followed channel when release.json does not say");
   const view = { phase: "idle", current: { version: "27.1.0", commit: "aaaaaaaaaaaa" }, ready: { version: "27.2.0-beta.20270415", commit: "bbbbbbbbbbbb" },
     latest: { version: "27.2.0-beta.20270415", commit: "bbbbbbbbbbbb", notes: "- Faster" } };
   const status = updateStatus(view);
-  assert.equal(status.title, "Wingman 27.2 beta (Apr 15) is ready");
+  assert.equal(status.title, "Orion 27.2 beta (Apr 15) is ready");
   assert.equal(status.notes.version, "27.2 beta (Apr 15)");
 });
