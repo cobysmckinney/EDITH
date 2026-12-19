@@ -79,13 +79,15 @@ function Notebook({ bot, limits, onAction }) {
 // Upcoming shows tasks across all bots, grouped by day.
 function Upcoming({ entries, onShow }) {
   const days = upcomingDays(entries, useMinute());
-  if (!days.length) return <Empty title="Nothing coming up">Bots and scheduled tasks that run on a schedule are listed here by their next run. Paused ones wait until you resume them.</Empty>;
+  if (!days.length) return <Empty title="Nothing coming up">Add a task or resume a paused one to see its next run here.</Empty>;
   return <div className="upcoming">{days.map(({ date, day, entries: due }) => <section key={date} className="upcoming-group" aria-label={day}>
     <h2 className="upcoming-day caption">{day}</h2>
     <ul className="upcoming-list">{due.map(entry => <li key={entry.id}>
-      <button type="button" data-entry-id={entry.id} onClick={() => onShow(entry.id)} title={`Show ${entry.name}`}>
-        <time dateTime={entry.at}>{entry.time}</time><span>{entry.name}</span><small>{entry.kind}</small>
-        </button>
+      <button type="button" data-entry-id={entry.id} onClick={() => onShow(entry.id)} title={`${entry.name} · ${entry.kind}`}>
+        <time dateTime={entry.at}>{entry.time}</time>
+        <span>{entry.type === 'bot' ? 'Run bot instructions' : entry.name}</span>
+        <small>{entry.ownerId && <BotAvatar id={entry.ownerId} size={22} />}<span>{entry.kind}</span></small>
+      </button>
     </li>)}</ul>
   </section>)}</div>;
 }
@@ -146,7 +148,7 @@ function BotDetails({ bot, section, profile, notebook, onComputer, onAction, onO
 }
 
 // The directory and the sidebar share their data. A save updates both at once.
-export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onShow, onEdit, onNew,
+export const BotsPage = memo(function BotsPage({ activeBot, bots, tasks, list, focus, onShow, onEdit, onNew,
   onCancel, onError, onMain, onChat, onTeach, onOpenSession }) {
   const navigate = useContext(NavigationContext);
   const { saveLook, lookFor } = useBotProfiles();
@@ -190,6 +192,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
     const { entry: edited, owner } = draft;
     if (!edited) {
       tasks.setData(await api.createScheduledTask({ ...fields, botId: owner.id === orion.id ? null : owner.id }));
+      if (current.current === focus) setQuery('');
     } else if (edited.type === 'bot') {
       bots.setData(await api.bots.action(edited.id, 'timing', fields.schedule));
     } else {
@@ -271,9 +274,9 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
         </div>
         {view !== 'upcoming' && <SearchField value={query} onChange={setQuery} placeholder={view === 'tasks' ? 'Search tasks' : 'Search bots'} label="Search bots and scheduled tasks" />}
         <div className="page-actions">
-          {view === 'tasks'
-            ? <Button variant="primary" icon="plus" iconSize={16} onClick={() => editTask(null, orion, true)}> New task</Button>
-            : <Button variant="primary" icon="plus" iconSize={16} onClick={onNew}> New bot</Button>}
+          {view === 'all'
+            ? <Button variant="primary" icon="plus" iconSize={16} onClick={onNew}> New bot</Button>
+            : <Button id="new-task" variant="primary" icon="plus" iconSize={16} onClick={() => editTask(null, activeBot ?? bots.mainBot, true)}> New task</Button>}
         </div>
       </div>
       {view === 'upcoming' ? data && <Upcoming entries={entries} onShow={id => {

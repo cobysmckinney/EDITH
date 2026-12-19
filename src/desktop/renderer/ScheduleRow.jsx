@@ -29,7 +29,7 @@ export function ScheduleRow({ entry, owner, focused, onAction, onEdit, onOpenSes
       {fresh && <span className="tag tag-sage">{fresh}</span>}
       {health && <span className={healthTagClass(job)}>Health check</span>}</>}
     sub={<><div className="row-sub">
-      {owner && `${owner.name} · `}{describeSchedule(item.schedule)}
+      {owner && `${owner.qualifiedName ?? owner.name} · `}{describeSchedule(item.schedule)}
       {health && healthSummaryText(job) && ` · Last: ${healthSummaryText(job)}`}
     </div>{failure && <div className="row-error">{failure}</div>}</>}>
     <p className="row-text">{bot ? bot.mission : health ? healthOptionsText(job) : job.prompt}</p>

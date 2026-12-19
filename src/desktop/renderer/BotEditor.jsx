@@ -7,6 +7,7 @@ import { taskCountText } from './bots-view.js';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor, AvatarPicker } from './AvatarPicker.jsx';
 import { WhenFields } from './ScheduleParts.jsx';
+import { MAX_NAME_CHARS, MAX_PROMPT_CHARS } from '../../schedule-spec.js';
 import { DEFAULT_WHEN, canBecomeBot, describeSchedule, isHealthJob, scheduleFrom } from './schedule-view.js';
 import { MODE_NAMES, JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES } from '../../approval-wording.js';
 import { DEFAULT_MISSION, briefingTask, editorForm, starterProfiles } from './bot-editor.js';
@@ -62,7 +63,7 @@ export function BotEditor({ entry, duplicate, profiles, limits, onSave, onCancel
       <div className="bot-form">
         <div className="bot-fields">
           <Field label="Bot name">
-            <input {...input('name')} maxLength={200} required pattern=".*\S.*"
+            <input {...input('name')} maxLength={MAX_NAME_CHARS} required pattern=".*\S.*"
               autoFocus autoComplete="off" placeholder="Project planner" />
           </Field>
           <Field label={creating ? 'Instructions (optional)' : 'What should this bot do?'}>
@@ -176,31 +177,33 @@ export function TaskEditor({ owner, entry, choices, onOwner, onSave, onCancel })
     : { ...DEFAULT_WHEN, name: '', instructions: '', approvalMode: 'ask' });
   const schedule = scheduleFrom(form);
   const convert = !mission && form.learns;
+  const missing = choices && !choices.some(bot => bot.id === owner.id);
   const submit = () => onSave({ name: form.name.trim(), prompt: form.instructions.trim(), schedule,
     approvalMode: health ? undefined : form.approvalMode }, convert);
   return <EditorForm className="bot-editor" onSubmit={submit} onCancel={onCancel} submitLabel={convert ? 'Save as a bot' : entry ? 'Save changes' : 'Schedule task'}>
     <div className="bot-section-head profile-header">
-      <h2><BotAvatar id={owner.id} size={34} />{owner.name}</h2>
+      {choices && (missing || choices.length > 1) ? <div className="task-owner inline-row">
+        {!missing && <BotAvatar id={owner.id} size={34} />}
+        <select aria-label="Bot" value={missing ? '' : owner.id} required onChange={event => onOwner(choices.find(bot => bot.id === event.target.value))}>
+          {missing && <option value="" disabled>Choose another bot</option>}
+          {choices.map(bot => <option key={bot.id} value={bot.id}>{bot.qualifiedName ?? bot.name}</option>)}
+        </select>
+      </div> : <h2><BotAvatar id={owner.id} size={34} />{owner.name}</h2>}
       <span className="row-sub">{mission ? 'Run bot instructions' : entry ? 'Edit task' : 'New task'}</span>
     </div>
     <div className="bot-fields">
-      {choices && <Field label="Bot">
-        <select value={owner.id} onChange={event => onOwner(choices.find(bot => bot.id === event.target.value))}>
-          {choices.map(bot => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
-        </select>
-      </Field>}
+      {missing && <p role="status" className="page-warning">{owner.name} is no longer available. Choose another bot to keep this task.</p>}
       {mission ? <p className="row-text">{item.mission}</p> : <>
         <Field label="Task name">
-          <input {...input('name')} maxLength={200} required autoFocus
+          <input {...input('name')} maxLength={MAX_NAME_CHARS} required pattern=".*\S.*" autoFocus
             autoComplete="off" placeholder="Morning briefing" />
         </Field>
         {!health && <Field label="Instructions">
           <textarea rows={4} {...input('instructions')}
-            maxLength={8000} required placeholder="What should the bot do each time? What should it report?" />
+            maxLength={MAX_PROMPT_CHARS} required placeholder="What should the bot do each time? What should it report?" />
         </Field>}
       </>}
-      <div className="when-fields"><WhenFields kind={form.kind} input={input} allowManual={mission} /></div>
-      {schedule && <p className="page-note">{describeSchedule(schedule)} · Local time</p>}
+      <WhenFields form={form} input={input} allowManual={mission} schedule={schedule} item={item} />
       {item && !item.enabled && item.schedule && <p className="page-warning">This schedule is paused.</p>}
       {!health && !mission && <ApprovalMode id="task-approval-mode" value={form.approvalMode} onChange={mode => change('approvalMode', mode)} />}
       {!mission && canBecomeBot(item) && <Toggle id="bot-learns" label="Make this task a bot" checked={Boolean(convert)}

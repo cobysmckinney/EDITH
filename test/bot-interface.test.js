@@ -66,6 +66,11 @@ test("the roster, task search, runs and Upcoming agree on ownership during a ref
   assert.equal(botPresence(roster.bots[0], specialist).state, "working");
   assert.deepEqual(filterEntries(roster.entries, "scout suppliers").map(row => row.id), [first.id]);
   assert.equal(upcomingDays(roster.entries, 1)[0].entries[0].kind, "Scout");
+  assert.equal(upcomingDays(roster.entries, 1)[0].entries[0].ownerId, scout.id);
+  const otherScout = { ...scout, id: "0000aaaa" };
+  const copies = botRoster({ bots: [scout, otherScout] }, [first]);
+  assert.deepEqual(copies.bots.map(bot => bot.qualifiedName), [`Scout (@Scout~${scout.id})`, "Scout (@Scout~0000aaaa)"]);
+  assert.equal(upcomingDays(copies.entries, 1)[0].entries[0].kind, copies.bots[0].qualifiedName);
 });
 
 test("number keys and cycling visit the same bots in roster order without stopping on older work", () => {

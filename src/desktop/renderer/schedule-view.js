@@ -1,5 +1,6 @@
 // Pure view logic for scheduled tasks, which the Bots page lists with the
 // bots (#757), kept out of JSX so it can be tested in Node.
+import { INTERVAL, ONE_TIME, nextRunAfter, sameSchedule } from '../../schedule-spec.js';
 import { isFailure } from '../../outcomes.js';
 import { toneTagClass } from './outcome-tags.js';
 import { formatDate, formatTime } from './date-format.js';
@@ -9,31 +10,34 @@ import { readStoredText, writeStoredText } from './stored-flag.js';
 
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-function clock(hour, minute) {
-  return formatTime(new Date(2000, 0, 1, Number(hour), Number(minute)));
+// Read the same shapes for the row label and the editor. Keep custom cron as typed.
+export function describeSchedule(spec) {
+  const { kind, every, unit, at, time, day } = whenFromSchedule(spec);
+  if (kind === 'interval') {
+    const label = { m: 'minute', h: 'hour', d: 'day' }[unit];
+    return Number(every) === 1 ? `Every ${label}` : `Every ${Number(every)} ${label}s`;
+  }
+  if (kind === 'cron' || kind === 'manual') return spec;
+  const date = new Date(at || '2000-01-01T' + time);
+  if (!Number.isFinite(date.getTime())) return spec;
+  if (kind === 'once') return `Once, ${formatDate(date, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  const label = kind === 'daily' ? 'Every day' : kind === 'weekly' ? `${DAYS[Number(day)]}s` : 'Weekdays';
+  return `${label} at ${formatTime(date)}`;
 }
 
-// A schedule in words, for the common shapes; anything else shows as written.
-export function describeSchedule(spec) {
-  const every = /^every (\d+) ?([mhd])/i.exec(spec);
-  if (every) {
-    const count = Number(every[1]);
-    const unit = { m: 'minute', h: 'hour', d: 'day' }[every[2].toLowerCase()];
-    return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
-  }
-  const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
-  if (once) {
-    const [year, month, day] = once[1].split('-').map(Number);
-    return `Once, ${formatDate(new Date(year, month - 1, day, Number(once[2]), Number(once[3])), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
-  }
-  const cron = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(spec);
-  if (cron) {
-    const time = clock(cron[2], cron[1]);
-    if (cron[3] === '*') return `Every day at ${time}`;
-    if (cron[3] === '1-5') return `Weekdays at ${time}`;
-    return `${DAYS[Number(cron[3])]}s at ${time}`;
-  }
-  return spec;
+// A name or instructions edit keeps the existing slot, even for an interval.
+// Paused jobs and completed one-offs may have no next run at all.
+export function schedulePreview(spec, item, now = Date.now()) {
+  if (!spec) return {};
+  try {
+    const same = item && sameSchedule(spec, item.schedule);
+    const at = same ? Date.parse(item.nextRunAt) : nextRunAfter(spec, now);
+    if (!same && !at) return { error: 'Choose a date and time in the future.' };
+    if (!Number.isFinite(at) || item?.runsDisabled || (item?.schedule && !item.enabled)) return {};
+    return { at, text: formatDate(at, { weekday: 'short', month: 'short', day: 'numeric',
+      year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric',
+      hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) };
+  } catch (error) { return { error: error.message }; }
 }
 
 // The schedule text for the When fields; null for "only when I run it".
@@ -56,8 +60,8 @@ export const DEFAULT_WHEN = { kind: 'weekdays', time: '08:00', day: '1', every: 
 export function whenFromSchedule(spec) {
   if (!spec) return { ...DEFAULT_WHEN, kind: 'manual' };
   const pad = value => String(value).padStart(2, '0');
-  const every = /^every (\d+) ?([mhd])/i.exec(spec);
-  if (every) return { ...DEFAULT_WHEN, kind: 'interval', every: every[1], unit: every[2].toLowerCase() };
+  const every = INTERVAL.exec(spec);
+  if (every) return { ...DEFAULT_WHEN, kind: 'interval', every: every[1], unit: every[2][0].toLowerCase() };
   const cron = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(spec);
   if (cron) {
     const time = `${pad(cron[2])}:${pad(cron[1])}`;
@@ -65,7 +69,7 @@ export function whenFromSchedule(spec) {
     if (cron[3] === '1-5') return { ...DEFAULT_WHEN, kind: 'weekdays', time };
     return { ...DEFAULT_WHEN, kind: 'weekly', time, day: cron[3] };
   }
-  const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
+  const once = ONE_TIME.exec(spec);
   if (once) return { ...DEFAULT_WHEN, kind: 'once', at: `${once[1]}T${pad(once[2])}:${once[3]}` };
   return { ...DEFAULT_WHEN, kind: 'cron', cron: spec };
 }
@@ -140,20 +144,18 @@ export function backgroundOfferText(background) {
     : 'Run scheduled tasks when Orion is closed? Orion then starts a background scheduler when you sign in.';
 }
 
-// What happens while Orion is closed, from the sign-in status (main's
-// `background`: { supported, enabled, switchedOffElsewhere, tray }).
+// Details stay behind the scheduler status. Only offer controls this host has.
 function whileClosed(background) {
-  const state = background && typeof background === 'object' ? background : {};
-  const place = trayPlace(state);
-  if (place) {
-    const kept = `Closing the window keeps Orion running in ${place} while one is scheduled.`;
-    if (state.enabled && state.switchedOffElsewhere) return `${kept} ${TRAY_SWITCH_LABEL} is on, but its sign-in entry is switched off in the system's startup apps, so after you sign in they wait until Orion opens.`;
-    if (state.enabled) return `${kept} It also starts there when you sign in.`;
-    return `${kept} After you sign in they wait until Orion opens, and a missed one runs once then. To start it there at sign-in, turn on ${TRAY_SWITCH_LABEL} (Settings, General).`;
+  const place = trayPlace(background);
+  const closing = place ? `With active schedules, Orion stays in ${place} when you close the window. ` : '';
+  if (background?.enabled && background.switchedOffElsewhere) {
+    return closing + "Orion is switched off in the system's startup apps. Open Orion after signing in to resume scheduled tasks.";
   }
-  if (state.enabled && state.switchedOffElsewhere) return 'Run when Orion is closed is on, but its sign-in entry is switched off in the system\'s startup apps, so they wait until Orion opens.';
-  if (state.enabled) return 'While Orion is closed, its background scheduler runs them (it starts when you sign in).';
-  return 'While Orion is closed they wait, and a missed one runs once when it opens. To run them anyway, turn on Run scheduled tasks when Orion is closed (Settings, General).';
+  if (background?.enabled) return place ? closing + 'It also starts there when you sign in.'
+    : 'The background scheduler starts when you sign in and runs tasks after you close Orion.';
+  const waiting = place ? 'After you sign in, tasks wait for Orion to open.' : 'Tasks wait until you open Orion.';
+  const setting = background?.supported ? ` To start automatically, turn on “${backgroundSwitchText(background).label}”.` : '';
+  return `${closing}${waiting} A missed task runs once when Orion opens.${setting}`;
 }
 
 // One line about whether scheduled tasks will run, with a tone for styling.
@@ -168,14 +170,12 @@ export function schedulerNotice(scheduler, background = null) {
   if (!state.enabled) {
     return { tone: 'note', text: 'Scheduled tasks are paused. You can still message your bots.' };
   }
-  const closed = whileClosed(background);
-  if (state.running) {
-    const who = state.here ? 'This window runs scheduled tasks while it is open.'
-      : state.role === 'background' ? 'Orion\'s background scheduler runs scheduled tasks, also while this window is open.'
-        : 'Another Orion window or terminal runs scheduled tasks.';
-    return { tone: 'note', text: `${who} ${closed} Each run saves a report and sends a notification.` };
-  }
-  return { tone: 'note', text: `Scheduled tasks run while Orion is open. ${closed}` };
+  const host = !state.running ? 'Scheduled tasks run while Orion is open.'
+    : state.here ? 'This window runs scheduled tasks.'
+    : state.role === 'background' ? 'The background scheduler runs scheduled tasks.'
+    : 'Another Orion window or terminal runs scheduled tasks.';
+  const warning = background?.enabled && background.switchedOffElsewhere;
+  return { tone: warning ? 'warning' : 'note', text: host, details: whileClosed(background) };
 }
 
 // Whether to offer turning on "Run when Orion is closed" beside a list of

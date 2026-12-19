@@ -886,11 +886,19 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .upcoming-day { margin: 16px 0 6px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .upcoming-group:first-child .upcoming-day { margin-top: 0; }
 .upcoming-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.upcoming-list button { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 14px; align-items: center; width: 100%; padding: 10px 14px; border-radius: var(--radius); background: var(--panel); text-align: left; }
+.upcoming-list button { display: grid; grid-template-columns: 84px minmax(0, 1fr) fit-content(35%); gap: 14px; align-items: center; width: 100%; padding: 10px 14px; border-radius: var(--radius); background: var(--panel); text-align: left; }
 .upcoming-list button:hover { background: var(--hover); }
 .upcoming-list time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .upcoming-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.upcoming-list small { color: var(--faint); font-size: var(--t-small); }
+.upcoming-list small { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: var(--t-ui); }
+.upcoming-list small svg { flex: none; }
+.scheduler-note summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.scheduler-note p { margin: 6px 0; }
+@container (max-width: 470px) {
+  .upcoming-list button { grid-template-columns: min(34%, 78px) minmax(0, 1fr); gap: 5px 8px; padding: 10px; }
+  .upcoming-list small { grid-column: 2; font-size: var(--t-small); }
+  .upcoming-list time { font-size: var(--t-ui); }
+}
 .row-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); line-height: 1.65; }
 .row-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 12px 0; font-size: var(--t-ui); }
 .row-facts dt { color: var(--faint); }
@@ -1001,6 +1009,9 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .task-dialog { width: min(560px, 94vw); }
 .task-dialog .profile-header { margin-bottom: 22px; }
 .task-dialog .profile-header h2 { margin-bottom: 0; }
+.task-owner { gap: 10px; min-width: 0; flex: 1 1 122px; max-width: 365px; }
+.task-owner select { min-width: 0; text-overflow: ellipsis; }
+.task-owner .bot-avatar { flex: none; }
 .profile-header h2 { min-width: 0; overflow-wrap: anywhere; }
 .schedule-instructions { margin-top: 16px; color: var(--muted); }
 

@@ -35,17 +35,17 @@ export function useSubmission(save) {
   const pending = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const submit = async event => {
-    event.preventDefault();
+  const run = async (...args) => {
     if (pending.current) return;
     pending.current = true;
     setError('');
     setSaving(true);
-    try { await save(); }
+    try { await save(...args); }
     catch (problem) { setError(problem?.message || String(problem)); }
     finally { pending.current = false; setSaving(false); }
   };
-  return { submit, saving, error, setError };
+  const submit = event => { event.preventDefault(); return run(); };
+  return { submit, run, saving, error, setError };
 }
 
 export function EditorForm({ children, className, onSubmit, onCancel, submitLabel, submitVariant = 'primary', savingLabel, actions, ...props }) {

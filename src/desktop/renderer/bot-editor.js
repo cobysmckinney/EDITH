@@ -1,4 +1,5 @@
 import { JOB_APPROVAL_MODES } from '../../approval-wording.js';
+import { MAX_NAME_CHARS } from '../../schedule-spec.js';
 import { botNameKey } from '../../bot-mentions.js';
 import { COLORS, SHAPES, colorHex } from './bot-appearance.js';
 import { scheduleFrom, whenFromSchedule } from './schedule-view.js';
@@ -66,7 +67,7 @@ export function editorForm(entry, lookFor, duplicate = false, starters = BOT_STA
   const base = { ...whenFromSchedule(null), learns: true, approvalMode: 'auto', computer: { ownFolder: true, ownBrowser: true } };
   if (!item) return { ...base, ...starters.find(option => option.label === custom.label) };
   const look = lookFor(item.id);
-  if (duplicate) return { ...base, look, name: item.name.slice(0, 75) + ' copy', instructions: item.mission, approvalMode: 'ask' };
+  if (duplicate) return { ...base, look, name: item.name.slice(0, MAX_NAME_CHARS - ' copy'.length).toWellFormed() + ' copy', instructions: item.mission, approvalMode: 'ask' };
   const bot = entry.type === 'bot';
   return { ...whenFromSchedule(item.schedule), look, name: item.name, learns: bot,
     instructions: (bot ? item.mission : item.prompt) ?? '',

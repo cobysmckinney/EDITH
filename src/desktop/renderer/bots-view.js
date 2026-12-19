@@ -41,7 +41,12 @@ export function botRoster(data, jobs) {
   const mainBot = { ...orion, workspace: data?.workspace, tasks: [] };
   const bots = data && (Array.isArray(data.bots) ? data.bots : []).map(bot => ({ ...bot, tasks: [] }));
   const profiles = [mainBot, ...(bots ?? [])];
-  const byId = new Map(profiles.map(bot => [bot.id, bot]));
+  const members = botRosterHandles(bots);
+  const byId = new Map(profiles.map((bot, i) => {
+    const { handle } = members[i];
+    if (handle.includes('~')) bot.qualifiedName = `${bot.name} (@${handle})`;
+    return [bot.id, bot];
+  }));
   const entries = botListEntries(bots, jobs);
   for (const entry of entries) {
     const { item, type } = entry;
@@ -136,7 +141,7 @@ export function upcomingDays(entries, now = Date.now()) {
     const date = Math.max(today, startOfDay(at));
     if (days.at(-1)?.date !== date) days.push({ date, day: upcomingDayLabel(date, now), entries: [] });
     days.at(-1).entries.push({ id: entry.id, type: entry.type, name: entry.item.name, at: entry.item.nextRunAt,
-      time: formatTime(at), kind: entry.owner?.name ?? entryKindLabel(entry) });
+      time: formatTime(at), ownerId: entry.owner?.id, kind: entry.owner?.qualifiedName ?? entry.owner?.name ?? entryKindLabel(entry) });
   }
   return days;
 }

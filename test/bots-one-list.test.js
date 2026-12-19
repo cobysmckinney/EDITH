@@ -79,8 +79,9 @@ test("Manage bots shows task status and results independently, including paused 
 
 test("scheduling status is scoped to tasks, including legacy bot schedules", () => {
   const tray = { supported: true, enabled: false, tray: "the notification area" };
-  const running = schedulerNotice({ enabled: true, running: true, here: true }, tray).text;
-  assert.match(running, /^This window runs scheduled tasks while it is open\. Closing the window keeps Orion running in the notification area while one is scheduled\./);
+  const running = schedulerNotice({ enabled: true, running: true, here: true }, tray);
+  assert.equal(running.text, "This window runs scheduled tasks.");
+  assert.match(running.details, /With active schedules, Orion stays in the notification area when you close the window\./);
   assert.equal(schedulerNotice({ enabled: false }).text, "Scheduled tasks are paused. You can still message your bots.");
   assert.match(schedulerNotice({ blocked: true, reason: "locked" }).text, /^Scheduled tasks can't run right now: locked$/);
   assert.match(schedulerNotice({ enabled: true, running: false }, tray).text, /^Scheduled tasks run while Orion is open\./);

@@ -466,15 +466,21 @@ test("the scheduler notice says which process runs tasks and what happens while 
     view.schedulerNotice({ enabled: true }, { supported: true, enabled: true, switchedOffElsewhere: true }),
     view.schedulerNotice({ enabled: false }),
     view.schedulerNotice({ enabled: true, running: true }),
-  ].map((notice) => notice.text);
+  ].map(({ text, details }) => [text, details].join(" "));
   for (const text of notices) assert.doesNotMatch(text, /npm/);
-  assert.match(notices[0], /This window runs scheduled tasks[\s\S]*turn on Run scheduled tasks when Orion is closed/);
-  assert.match(notices[1], /background scheduler runs scheduled tasks, also while this window is open[\s\S]*starts when you sign in/);
+  assert.match(notices[0], /This window runs scheduled tasks[\s\S]*turn on “Run scheduled tasks when Orion is closed”/);
+  assert.match(notices[1], /background scheduler runs scheduled tasks[\s\S]*starts when you sign in/);
   assert.match(notices[2], /switched off in the system's startup apps/);
   assert.match(notices[4], /Another Orion window or terminal/);
   assert.equal(view.offerBackground({ supported: true, enabled: false }, 1), true);
   assert.equal(view.offerBackground({ supported: true, enabled: false }, 0), false);
   assert.equal(view.offerBackground({ supported: false, enabled: false }, 3), false);
+  for (const tray of [null, "the notification area"]) {
+    const unsupported = view.schedulerNotice({ enabled: true }, { tray, supported: false, enabled: false });
+    assert.doesNotMatch(unsupported.details, /turn on|Settings/);
+    assert.match(unsupported.details, /missed task runs once/);
+    assert.equal(view.schedulerNotice({ enabled: true }, { tray, enabled: true, switchedOffElsewhere: true }).tone, "warning");
+  }
   const storage = new Map();
   const fake = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
   assert.equal(view.backgroundOfferDismissed(fake), false);
@@ -485,9 +491,9 @@ test("the scheduler notice says which process runs tasks and what happens while 
 // #775, #776: where Orion has a tray, the notes and the switch say so.
 test("with a tray the scheduler notice, the offer and the switch describe Orion staying in the tray", () => {
   const place = "the notification area";
-  const notice = (background) => view.schedulerNotice({ enabled: true, running: true, here: true }, background).text;
+  const notice = (background) => view.schedulerNotice({ enabled: true, running: true, here: true }, background).details;
   assert.match(notice({ supported: true, enabled: false, tray: place }),
-    /Closing the window keeps Orion running in the notification area while one is scheduled\.[\s\S]*turn on Start Orion in the tray at sign-in/);
+    /Orion stays in the notification area when you close the window\.[\s\S]*turn on “Start Orion in the tray at sign-in”/);
   assert.match(notice({ supported: true, enabled: true, tray: place }), /It also starts there when you sign in\./);
   assert.match(notice({ supported: true, enabled: true, switchedOffElsewhere: true, tray: "the menu bar" }), /menu bar[\s\S]*switched off in the system's startup apps/);
   assert.doesNotMatch(notice({ supported: true, enabled: false, tray: place }), /background scheduler/);

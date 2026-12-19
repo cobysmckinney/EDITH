@@ -1,10 +1,12 @@
 // The pieces of the Bots page that bots and scheduled tasks share: the
 // schedule controls, the scheduler line and a run in a run list.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Button, ConfirmButton, Field, Toggle, useMinute, whenLabel, LineDiff, SettingsLink } from './ui.jsx';
+import { useSubmission } from './EditorForm.jsx';
 import { IconButton } from './Icons.jsx';
-import { schedulerNotice, offerBackground, backgroundOfferText, backgroundOfferDismissed, dismissBackgroundOffer, DAYS,
+import { MAX_INTERVAL_DAYS, MIN_INTERVAL_MINUTES, MINUTES_PER_UNIT } from '../../schedule-spec.js';
+import { schedulerNotice, schedulePreview, describeSchedule, offerBackground, backgroundOfferText, backgroundOfferDismissed, dismissBackgroundOffer, DAYS,
   scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from './schedule-view.js';
 import { outcomeTagClass } from './outcome-tags.js';
 import { refusedStepsLine } from '../../approval-wording.js';
@@ -12,37 +14,47 @@ import { refusedStepsLine } from '../../approval-wording.js';
 const api = window.orion;
 
 // The schedule controls of the Bots page's editor, for bots and tasks alike.
-export function WhenFields({ kind, input, allowManual = false }) {
+export function WhenFields({ form, input, allowManual, schedule, item }) {
+  const { kind, unit } = form;
+  const now = useMinute();
+  const needsTime = ['weekdays', 'daily', 'weekly'].includes(kind);
+  const preview = useMemo(() => schedulePreview(schedule, item, now), [schedule, item, now]);
   return <>
-    <Field label="When to run">
-      <select {...input('kind')}>
-        {allowManual && <option value="manual">On demand</option>}
-        <option value="weekdays">Weekdays</option>
-        <option value="daily">Every day</option>
-        <option value="weekly">Once a week</option>
-        <option value="interval">Every few minutes or hours</option>
-        <option value="once">Once</option>
-        <option value="cron">Custom (cron)</option>
-      </select>
-    </Field>
-    {['weekdays', 'daily', 'weekly'].includes(kind) && <Field label="Time">
-      <input type="time" {...input('time')} required />
-    </Field>}
-    {kind === 'weekly' && <Field label="Day">
-      <select {...input('day')}>{DAYS.map((day, index) => <option key={day} value={index}>{day}</option>)}</select>
-    </Field>}
-    {kind === 'interval' && <Field label="Every">
-      <div className="model-row">
-        <input type="number" min="1" max="999" required {...input('every')} />
-        <select aria-label="Interval unit" {...input('unit')}><option value="m">minutes</option><option value="h">hours</option><option value="d">days</option></select>
-      </div>
-    </Field>}
-    {kind === 'once' && <Field label="Date and time">
-      <input type="datetime-local" {...input('at')} required />
-    </Field>}
-    {kind === 'cron' && <Field label="Cron expression" hint="minute hour day month weekday, in local time">
-      <input {...input('cron')} placeholder="0 8 * * 1-5" required />
-    </Field>}
+    <div className="when-fields">
+      <Field label="When to run">
+        <select {...input('kind')}>
+          {allowManual && <option value="manual">On demand</option>}
+          <option value="weekdays">Weekdays</option>
+          <option value="daily">Every day</option>
+          <option value="weekly">Once a week</option>
+          <option value="interval">Repeat at an interval</option>
+          <option value="once">Once</option>
+          <option value="cron">Custom (cron)</option>
+        </select>
+      </Field>
+      {needsTime && <Field label="Time">
+        <input type="time" {...input('time')} required />
+      </Field>}
+      {kind === 'weekly' && <Field label="Day">
+        <select {...input('day')}>{DAYS.map((day, index) => <option key={day} value={index}>{day}</option>)}</select>
+      </Field>}
+      {kind === 'interval' && <Field label="Every">
+        <div className="model-row">
+          <input type="number" min={unit === 'm' ? MIN_INTERVAL_MINUTES : 1}
+            max={MAX_INTERVAL_DAYS * MINUTES_PER_UNIT.d / MINUTES_PER_UNIT[unit]} required {...input('every')} />
+          <select aria-label="Interval unit" {...input('unit')}><option value="m">minutes</option><option value="h">hours</option><option value="d">days</option></select>
+        </div>
+      </Field>}
+      {kind === 'once' && <Field label="Date and time">
+        <input type="datetime-local" {...input('at')} required />
+      </Field>}
+      {kind === 'cron' && <Field label="Cron expression" hint="minute hour day month weekday, in local time">
+        <input {...input('cron')} maxLength={200} placeholder="0 8 * * 1-5" required />
+      </Field>}
+    </div>
+    {schedule && (!needsTime || form.time) && <p className={preview.error ? 'page-warning' : 'page-note'} role="status">
+      {preview.error || (preview.text ? <>Next scheduled time · <time dateTime={new Date(preview.at).toISOString()}>{preview.text}</time></> : describeSchedule(schedule))}
+    </p>}
   </>;
 }
 
@@ -64,19 +76,21 @@ export function ScheduleFileNotice({ notice }) {
 export function SchedulerLine({ scheduler, background, count = 0 }) {
   const notice = schedulerNotice(scheduler, background);
   const [dismissed, setDismissed] = useState(() => backgroundOfferDismissed());
-  const [error, setError] = useState('');
   const close = () => { dismissBackgroundOffer(); setDismissed(true); };
-  const turnOn = () => api.autostart.set(true).then(close, problem => setError(problem.message));
+  const { submit: turnOn, saving, error } = useSubmission(async () => { await api.autostart.set(true); close(); });
   if (!scheduler) return null;
   if (scheduler.blocked || scheduler.runsDisabled) return <p className="page-warning" role="status">{notice.text}</p>;
   if (!scheduler.enabled) return <p className="page-note">{notice.text} <SettingsLink tab="bots" anchor="scheduling" /></p>;
   if (!count) return null;
   return <>
-    <p className="page-note">{notice.text}</p>
+    <details className="scheduler-note page-note" open={notice.tone === 'warning'}>
+      <summary>{notice.text}</summary>
+      <p>{notice.details} Each run saves a report and sends a notification. {background?.supported && <SettingsLink tab="general" anchor="window" />}</p>
+    </details>
     {!dismissed && offerBackground(background, count) && <div className="background-offer wrap-row" role="status">
       <span>{backgroundOfferText(background)}</span>
-      <Button variant="primary" small onClick={turnOn}>Turn on</Button>
-      <Button small onClick={close}>Not now</Button>
+      <Button variant="primary" small disabled={saving} onClick={turnOn}>Turn on</Button>
+      <Button small disabled={saving} onClick={close}>Not now</Button>
       {error && <span className="form-error" role="alert">{error}</span>}
     </div>}
   </>;

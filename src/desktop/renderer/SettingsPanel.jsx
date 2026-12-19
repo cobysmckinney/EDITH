@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { Icon, IconButton } from './Icons.jsx';
-import { EditorForm, useFields } from './EditorForm.jsx';
+import { EditorForm, useFields, useSubmission } from './EditorForm.jsx';
 import { Button, FormError, Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow, SettingSelect, SearchField, onMenuKeys } from './ui.jsx';
 import { ContextWindowSettings, ProvidersSettings } from './ProvidersSettings.jsx';
 import { UpdatesSettings } from './UpdatesSettings.jsx';
@@ -118,16 +118,13 @@ function TextSetting({ value, saved, onCommit, secret = false, ...input }) {
 // Orion is closed" (Linux): a sign-in entry main creates or removes
 // (src/desktop/autostart.js). Its state is the system's, not a setting.
 function BackgroundToggle() {
-  const [status, setStatus] = useState(null);
-  const [error, setError] = useState('');
-  useEffect(() => { window.orion.autostart.status().then(setStatus, problem => setError(problem.message)); }, []);
-  const change = enabled => { setError(''); window.orion.autostart.set(enabled).then(setStatus, problem => setError(problem.message)); };
-  if (!status && !error) return null;
-  const { label, description } = backgroundSwitchText(status);
+  const { data: status, error: loadingError, setData } = useLoader(api.autostart.status);
+  const { run, saving, error } = useSubmission(async enabled => setData(await api.autostart.set(enabled)));
+  if (!status && !loadingError) return null;
   return <>
-    <Toggle label={label} description={description} disabled={!status?.supported}
-      checked={Boolean(status?.enabled)} onChange={change} />
-    <FormError>{error}</FormError>
+    <Toggle {...backgroundSwitchText(status)} disabled={saving || !status?.supported}
+      checked={Boolean(status?.enabled)} onChange={run} />
+    <FormError>{loadingError || error}</FormError>
   </>;
 }
 

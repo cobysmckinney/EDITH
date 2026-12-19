@@ -970,6 +970,22 @@ async function play(text, answer) {
   return { store: () => store, chat: store.chats[activeChatId], api, backend };
 }
 
+test("demo shortcuts open the selected bot’s Tasks and Help without replaying a request", async () => {
+  const { api } = createDemoBackend(recording);
+  const { activeChatId: chatId } = await api.ready();
+  const before = await api.chats.snapshot(chatId);
+  const events = [];
+  api.chats.onEvent(event => events.push(event));
+  for (const command of ["/schedule", "/help", "/docs scheduling"]) await api.chats.submit(chatId, command);
+  assert.deepEqual(events, [
+    { type: "open-schedule", chatId },
+    { type: "open-help", chatId, topic: "commands", query: "" },
+    { type: "open-help", chatId, topic: null, query: "scheduling" },
+  ]);
+  assert.deepEqual(await api.chats.snapshot(chatId), before);
+  await assert.rejects(api.chats.submit(chatId, "/schedule remove 1"), /unavailable in the demo/);
+});
+
 test("every demo scenario replays into the renderer's store and finishes", async () => {
   for (const scenario of SCENARIOS) {
     const { chat, store: current } = await play(scenario.request, "approve");

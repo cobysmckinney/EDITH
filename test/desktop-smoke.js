@@ -712,6 +712,7 @@ try {
       await fill(task + ' input', name);
       await fill(task + ' textarea', 'Review the new documents.');
       await fill(task + ' .when-fields select', kind);
+      await until("!!document.querySelector('.task-dialog[open] .page-note time[datetime]')");
       await clickBot(task + ' [type=submit]');
       await until(`!document.querySelector('.task-dialog[open]') && document.querySelector('.bots-page .rows')?.textContent.includes('${name}')`);
     }
@@ -2772,6 +2773,24 @@ try {
   assert.equal(await js(`[...document.querySelectorAll('${botsPage} .upcoming-list button')].map(button => button.querySelector('span').textContent + ':' + button.querySelector('small').textContent).join('|')`),
     'Morning inbox summary:Orion');
   await shot('bots-upcoming');
+  assert.ok(await js("!!document.querySelector('.upcoming-list small .bot-avatar')"));
+  await clickBot('#new-task');
+  await until("!!document.querySelector('.task-dialog[open] .when-fields select')");
+  assert.equal(await js("document.querySelector('.task-dialog[open] .task-owner select').value"), 'main');
+  assert.equal(await js("document.querySelector('.task-dialog[open] input').maxLength"), 80);
+  await fill('.task-dialog[open] input', 'Temporary draft');
+  await fill('.task-dialog[open] .task-owner select', 'b0b0b0b0');
+  await until("document.querySelector('.task-dialog[open] .task-owner select')?.value === 'b0b0b0b0'");
+  assert.equal(await js("document.querySelector('.task-dialog[open] input').value"), 'Temporary draft');
+  await fill('.task-dialog[open] .when-fields select', 'interval');
+  await fill('.task-dialog[open] .when-fields [aria-label="Interval unit"]', 'm');
+  await until("document.querySelector('.task-dialog[open] .page-warning')?.textContent.includes('5 minutes')");
+  await fill('.task-dialog[open] .when-fields input', '1440');
+  await until("!!document.querySelector('.task-dialog[open] .page-note time[datetime]')");
+  assert.ok(await js("document.querySelector('.task-dialog[open] .when-fields input').checkValidity()"));
+  await shot('upcoming-new-task');
+  await clickBot('.task-dialog[open] .editor-actions [type=button]');
+  await until("!document.querySelector('.task-dialog[open]')");
   // Picking one shows its row in the list.
   await js(`document.querySelector('${botsPage} .upcoming-list button').click()`);
   await until(`document.getElementById('bots-view-tasks')?.getAttribute('aria-pressed') === 'true' && document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);

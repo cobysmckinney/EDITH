@@ -24,11 +24,11 @@ export const DEMO_HELP = [
     '### /help', 'Opens this Help page on the commands.', '',
     '### /docs [topic]', 'Opens Help on a topic, or searches it.', '',
     '### /btw <question>', 'Ask a side question while Orion works.', '',
-    '### /schedule', 'Opens Upcoming on the Bots page. Ask Orion in plain words to schedule a task.'].join('\n') },
+    '### /schedule', 'Opens Tasks for the selected bot. In the desktop app, each bot can run several scheduled tasks.'].join('\n') },
   { id: 'about-the-demo', title: 'About this demo', markdown: [
     'This page replays tasks recorded from the real app. In Orion, Help holds the whole manual: ' +
     'the desktop, bots, scheduled tasks, Microsoft 365, approvals and every setting.', '',
-    '### Scheduled tasks', 'The Bots page lists scheduled tasks with the bots, and Upcoming shows what runs next.'].join('\n') },
+    '### Scheduled tasks', 'Open Tasks beside a bot to see its schedule. Upcoming shows the next runs for all bots.'].join('\n') },
 ];
 const helpHeadings = markdown => [...markdown.matchAll(/^### (.+)$/gm)].map(match => match[1]);
 export function demoHelpTopics(query = '') {
@@ -223,8 +223,16 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     const chat = find(chatId);
     if (chat.play) throw new Error('This bot is working. Wait for it to finish or stop it first.');
     if (typeof text !== 'string' || !text.trim()) throw new Error('Type a request first.');
-    if (text.trim().startsWith('/')) throw new Error('Commands are not part of the demo. Type a request instead.');
-    startRun(chat, text.trim(), recordingFor(text));
+    const request = text.trim();
+    if (/^\/schedule$/i.test(request)) return deliver({ type: 'open-schedule', chatId });
+    const help = /^\/(?:help|docs)(?:\s+(.+))?$/i.exec(request);
+    if (help) {
+      const query = help[1] ?? '';
+      const topic = query ? DEMO_HELP.find(item => item.id === query.toLowerCase())?.id : 'commands';
+      return deliver({ type: 'open-help', chatId, topic: topic ?? null, query: topic ? '' : query });
+    }
+    if (request.startsWith('/')) throw new Error('This command is unavailable in the demo. Type a request instead.');
+    startRun(chat, request, recordingFor(text));
   }
 
   // A side question streams the fixed answer into the chat's side panel. Like

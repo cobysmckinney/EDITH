@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { schedulerNotice, scheduleLoadError, jobErrorText, describeSchedule, scheduleFrom, whenFromSchedule, DEFAULT_WHEN, DAYS,
+import { schedulerNotice, scheduleLoadError, jobErrorText, describeSchedule, schedulePreview, scheduleFrom, whenFromSchedule, DEFAULT_WHEN, DAYS,
   scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from "../src/desktop/renderer/schedule-view.js";
 
 // --- A schedule's text and the When fields (#263) ------------------------------
@@ -43,6 +43,34 @@ test("a schedule in words", () => {
   assert.equal(DAYS[2], "Tuesday");
   assert.match(describeSchedule("at 2026-12-01 09:05"), /^Once, /);
   assert.equal(describeSchedule("0 0 1 1 *"), "0 0 1 1 *", "anything else shows as written");
+});
+
+test("the preview uses the scheduler’s local clock, limits and spelling rules", () => {
+  const now = new Date(2026, 11, 18, 8, 30).getTime(); // Friday
+  assert.equal(schedulePreview("0 8 * * 1-5", null, now).at, new Date(2026, 11, 21, 8).getTime());
+  const next = schedulePreview("at 2027-01-01 08:15", null, now);
+  assert.equal(next.at, new Date(2027, 0, 1, 8, 15).getTime());
+  assert.match(next.text, /2027/);
+  assert.match(schedulePreview("at 2026-12-18 08:30", null, now).error, /future/);
+  assert.match(schedulePreview("at 2026-02-30 08:30", null, now).error, /Invalid date/);
+  assert.match(schedulePreview("every 4m", null, now).error, /5 minutes/);
+  assert.match(schedulePreview("every 367d", null, now).error, /366 days/);
+  assert.equal(schedulePreview("every 1440 minutes", null, now).at, now + 86_400_000);
+  assert.match(schedulePreview("61 * * * *", null, now).error, /out of range/);
+  assert.match(schedulePreview("0 8 31 2 *", null, now).error, /future/);
+  assert.equal(describeSchedule("0 99 * * *"), "0 99 * * *");
+  assert.equal(describeSchedule("every 10 moose"), "every 10 moose");
+  assert.deepEqual(schedulePreview(null, null, now), {});
+});
+
+test("renaming a task shows its existing next run. A paused or completed job promises no run", () => {
+  const now = new Date(2026, 11, 18, 8, 30).getTime();
+  const job = { schedule: "every 2 hours", nextRunAt: new Date(now + 10_000).toISOString(), enabled: true };
+  assert.equal(schedulePreview("every 2h", job, now).at, now + 10_000);
+  assert.equal(schedulePreview("every 3h", job, now).at, now + 3 * 3_600_000);
+  assert.deepEqual(schedulePreview("every 2h", { ...job, runsDisabled: true }, now), {});
+  assert.deepEqual(schedulePreview("every 2h", { ...job, enabled: false }, now), {});
+  assert.deepEqual(schedulePreview("at 2026-12-15 08:00", { schedule: "once 2026-12-15T8:00", enabled: false }, now), {});
 });
 
 test("blocked scheduler shows a warning with its reason instead of the default note", () => {

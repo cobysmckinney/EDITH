@@ -604,7 +604,13 @@ async function checkBotProfiles() {
     if (await js(`JSON.stringify(${looks}.main)`) !== saved) throw new Error('Late creation lost the newer look.');
   } finally { await js(`${saves}.restore()`); }
   await click('#bots-view-upcoming');
-  await check('Upcoming');
+  await check('Upcoming', { from: 'place-back', required: ['#new-task'] });
+  await js("document.getElementById('new-task').focus()");
+  await press(' ', 32);
+  await until("!!document.querySelector('.task-dialog[open] .task-owner select')", 'choose a bot in Upcoming');
+  await check('Upcoming task with bot selector', { keys: false });
+  await press('Escape', 27);
+  await until("!document.querySelector('dialog[open]') && document.activeElement.matches('#new-task')", 'Escape returns to Upcoming');
 }
 
 // A resource is part of the server address. An older answer must not
