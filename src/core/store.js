@@ -71,7 +71,8 @@ export function formatJson(value) {
 }
 
 // The incidents this process has seen: { store, outcome, at, kept }, where
-// outcome is "restored" (from the .bak), "set_aside" (read as empty) or
+// outcome is "restored" (from the .bak), "set_aside" (read as empty or
+// replaced with a safe fallback) or
 // "unrepaired" (the file could not be moved; read from the .bak or as empty
 // and left where it is), and kept is the set-aside file's name.
 export function storeIncidents() {
@@ -174,8 +175,10 @@ function keptCopiesOf(file) {
 
 // allowEmpty: an empty file is this store's own empty state (one the user
 // may empty on purpose), given to parse, rather than damage.
+// onDamage: for stores where missing and damaged must mean different things.
+// Without a good backup, install its safe value under the repair lock.
 export function defineStore({ name, path, kind = "config", parse = parseJson, format = formatJson, empty = () => ({}),
-  allowEmpty = false, mode = 0o600, directoryMode = 0o700 } = {}) {
+  allowEmpty = false, onDamage, mode = 0o600, directoryMode = 0o700 } = {}) {
   if (!STORE_NAME.test(String(name))) throw new Error("A store needs a short name (lower-case letters, digits and -).");
   if (!KINDS.has(kind)) throw new Error(`Unknown store kind: ${kind}.`);
   if (typeof path !== "string" && typeof path !== "function") throw new Error(`Store ${name} needs a path.`);
@@ -225,17 +228,20 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     if (again.ok) return { value: again.value };
     const { problem } = again;
     const backup = readBackup(file);
+    const value = backup ? backup.value : (onDamage ?? empty)();
     let kept;
     try {
-      kept = setAside(file, kind, Boolean(backup));
+      // Copy before replacing so another reader never sees a missing file.
+      kept = setAside(file, kind, Boolean(backup || onDamage));
       if (backup) replaceStoreFile(file, backup.text, modes);
+      else if (onDamage) write(file, value);
     } catch {
       // Kept where it was (and perhaps copied aside): the next read tries again.
       const incident = report(name, "unrepaired", kept && basename(kept));
-      return { value: backup ? backup.value : empty(), stuck: true, incident, problem };
+      return { value, stuck: true, incident, problem };
     }
     const incident = report(name, backup ? "restored" : "set_aside", basename(kept));
-    return { value: backup ? backup.value : empty(), incident, problem };
+    return { value, incident, problem };
   }
 
   // { value, stuck }. locked: this process holds the file's lock already.
@@ -252,7 +258,7 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     catch (error) {
       if (error.code !== "ELOCKED") throw error;
       // Another process holds the lock and repairs the file when it reads it.
-      return { value: readBackup(file)?.value ?? empty(), stuck: true };
+      return { value: readBackup(file)?.value ?? (onDamage ?? empty)(), stuck: true };
     }
   }
 

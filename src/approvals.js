@@ -40,8 +40,8 @@
 // covers that one path. Every rule "Always allow" saves carries a note with
 // its origin and date; the approval states the rule's scope before the click
 // (alwaysAllowOffer).
-import { statSync } from "node:fs";
-import { isAbsolute, parse, resolve } from "node:path";
+import { lstatSync, statSync } from "node:fs";
+import { dirname, isAbsolute, parse, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { APPROVALS_PATH } from "./constants.js";
@@ -96,26 +96,59 @@ let cache = { stamp: "", rules: [], warnings: [] };
 // list, is damaged (src/core/store.js): set aside and restored from its copy.
 function parseApprovals(text) {
   const value = JSON.parse(text);
-  if (!isRecord(value) || (value.rules !== undefined && !Array.isArray(value.rules))) throw new Error("approvals.json is not a rule list.");
+  if (!isRecord(value) || !Array.isArray(value.rules)) throw new Error("approvals.json is not a rule list.");
   return value;
 }
 
-const approvalsStore = (path) => defineStore({ name: "approvals", path, parse: parseApprovals, empty: () => ({ rules: [] }) });
+// A missing file means the user has no rules. A damaged one may have held
+// blocks. If there is no backup, persist a normal rule that older clients
+// also honor and that the user can review and remove in Settings.
+const RECOVERY_NOTE = "Approval rules could not be restored. Recreate your rules, then remove this block.";
+const blockAll = () => ({ tool: "*", decision: "deny" });
+const approvalsStore = (path) => defineStore({
+  name: "approvals", path, parse: parseApprovals, empty: () => ({ rules: [] }),
+  onDamage: () => ({ rules: [{ ...blockAll(), note: RECOVERY_NOTE }] }),
+});
 const storedRules = (data) => (Array.isArray(data.rules) ? data.rules : []);
 
-// The file as read, with a warning when it could not be read: it was set
-// aside, and its last good copy (or no rules) used instead.
 function readStoredApprovals(path) {
-  const { value, incident, problem } = approvalsStore(path).check();
-  if (!incident) return { data: value, warnings: [] };
-  const using = incident.outcome === "set_aside" ? "no rules are read from it" : "its last good copy is used";
-  const kept = incident.kept ? ` The file is kept as ${incident.kept}.` : "";
-  return { data: value, warnings: [`approvals.json could not be read (${problem ?? "damaged"}); ${using}.${kept}`] };
+  const { value: data, intact, incident, problem } = approvalsStore(path).check();
+  const { rules, warnings, invalid } = parseRules(data);
+  const recovering = data.rules.some((rule) => rule?.note === RECOVERY_NOTE && rule.tool === "*" && rule.decision === "deny");
+  if (incident) {
+    const using = recovering ? "The recovery block applies." : "The last good copy is in use.";
+    const kept = incident.kept ? ` The file is kept as ${incident.kept}.` : "";
+    warnings.unshift(`approvals.json could not be read (${problem ?? "damaged"}). ${using}${kept}`);
+  }
+  if (recovering) warnings.push("Tools are blocked. Review the recovery rule in Settings, Rules.");
+  if (invalid) {
+    // Keep every original entry editable, including the broken one. A valid
+    // allow must never win simply because a block could not be compiled.
+    warnings.push("Tools are blocked until you fix or remove the invalid rules in Settings, Rules.");
+    return { data, intact, warnings, rules: [blockAll()] };
+  }
+  return { data, intact, warnings, rules };
+}
+
+function unavailableRules(error) {
+  return { rules: [blockAll()], warnings: [`Tools are blocked until approvals.json can be read. ${error.message}`] };
+}
+
+function entryStats(path) {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  return entry?.isSymbolicLink() ? statSync(path) : entry;
 }
 
 const fileStamp = (path) => {
-  const stats = statSync(path, { throwIfNoEntry: false });
-  return stats ? `${stats.mtimeMs}:${stats.size}:${stats.ino}` : null;
+  const stats = entryStats(path);
+  if (!stats) {
+    // Windows reports a missing file even when its parent is a file.
+    const parent = entryStats(dirname(path));
+    if (parent && !parent.isDirectory()) throw new Error("The approvals folder is not a directory.");
+    return null;
+  }
+  if (!stats.isFile()) throw new Error("The approvals path does not point to a file.");
+  return `${stats.mtimeMs}:${stats.size}:${stats.ino}`;
 };
 
 const toSlashes = (path) => path.replace(/\\/g, "/");
@@ -208,26 +241,28 @@ export function parseRules(value) {
     warnings.push(`approvals.json has ${allowRules} allow rules; only the first ${MAX_ALLOW_RULES} are read, so the last ${allowRules - MAX_ALLOW_RULES} are ignored `
       + "and what they allowed asks again. Block and ask rules are all read. Remove allow rules you no longer need in Settings, Rules.");
   }
-  return { rules, warnings };
+  return { rules, warnings, invalid: problems.length > 0 };
 }
 
 // Size and file id change with a reorder (each write is a new file renamed
 // into place) even when two writes share a modification time.
 export function loadApprovalRules(path = APPROVALS_PATH) {
-  let stamp;
-  try { stamp = fileStamp(path); } catch { stamp = null; }
-  if (!stamp) return { rules: [], warnings: [] };
-  if (cache.path === path && cache.stamp === stamp) return cache;
-  let parsed;
   try {
-    const stored = readStoredApprovals(path);
-    const rules = parseRules(stored.data);
-    parsed = { rules: rules.rules, warnings: [...stored.warnings, ...rules.warnings] };
-  } catch (error) { parsed = { rules: [], warnings: [`approvals.json could not be read: ${error.message}`] }; }
-  // A file restored just now has a new stamp; the warning stays with it.
-  try { stamp = fileStamp(path) ?? stamp; } catch { /* the stamp read first */ }
-  cache = { path, stamp, ...parsed };
-  return cache;
+    const stamp = fileStamp(path);
+    if (!stamp) return { rules: [], warnings: [] };
+    if (cache.path === path && cache.stamp === stamp) return cache;
+    const { rules, warnings, intact } = readStoredApprovals(path);
+    // A repair may have had to wait for a lock. Retry when it is available.
+    if (!intact) return { rules, warnings };
+    // Keep the stamp from before the read. A concurrent edit or repair must
+    // cause a fresh read next time, never cache old rules under a new stamp.
+    cache = { path, stamp, rules, warnings };
+    return cache;
+  } catch (error) {
+    // Access failures can be transient. Retry on the next call.
+    cache = {};
+    return unavailableRules(error);
+  }
 }
 
 // Local files a call reads under another name: what the graph tool uploads
@@ -608,12 +643,13 @@ export function ruleId(rule) {
 // rule's id and, for an exact command rule, the command itself.
 export function readApprovalRules(path = APPROVALS_PATH) {
   try {
+    if (!fileStamp(path)) return { rules: [], details: [], warnings: [] };
     const { data, warnings } = readStoredApprovals(path);
     const rules = storedRules(data);
-    return { rules, warnings: [...warnings, ...parseRules(data).warnings],
+    return { rules, warnings,
       details: rules.map((rule) => ({ id: ruleId(rule), exactCommand: exactCommandText(rule?.command) })) };
   } catch (error) {
-    return { rules: [], details: [], warnings: error.code === "ENOENT" ? [] : [`approvals.json could not be read: ${error.message}`] };
+    return { rules: [], details: [], warnings: unavailableRules(error).warnings };
   }
 }
 

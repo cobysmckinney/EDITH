@@ -37,6 +37,8 @@ A scheduled task cannot wait for your answer. It skips any step that requires ap
 
 A matching `deny` blocks the action wherever the rule appears. For routine actions, the first matching `ask` or `allow` rule applies. A general allow rule cannot bypass a mandatory review.
 
+If the rules file is damaged, Orion preserves it and restores the last good backup. Without a usable backup, Orion adds a block for **Any tool**. Recreate your rules in **Settings → Rules**, then remove the recovery block. If a rule is invalid, correct or remove it there. If Orion cannot access the file, restore access. Orion checks again on the next tool call.
+
 Use a tool name or `*` in `tool`. For `run_shell`, `command` takes a regular expression. A command rule cannot allow a command chained to another or substituted into it. For browser actions, `operation` matches the requested operation.
 
 A `path` uses a glob, with `**` matching across folders. All path arguments must match for an allow rule to apply. A single match triggers a block or a request for approval, so a move into or out of a protected folder is covered.
