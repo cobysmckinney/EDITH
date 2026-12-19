@@ -53,9 +53,11 @@ test("blocked scheduler shows a warning with its reason instead of the default n
   assert.equal(schedulerNotice({ blocked: true, reason: null }).tone, "warning");
 });
 
-test("unblocked scheduler keeps the existing notes", () => {
+test("the scheduler distinguishes paused tasks from a working bot and names the active host", () => {
   // Scheduling off pauses them in every Orion process (SCHEDULER_ENABLED is shared).
-  assert.match(schedulerNotice({ enabled: false }).text, /turned off \(Settings/);
+  const paused = schedulerNotice({ enabled: false });
+  assert.equal(paused.tone, "note");
+  assert.match(paused.text, /Scheduled tasks are paused.*still message your bots/);
   assert.match(schedulerNotice({ enabled: true, running: true, here: true }).text, /This window runs/);
   assert.match(schedulerNotice({ enabled: true, running: true, here: false }).text, /Another Orion window or terminal/);
   assert.match(schedulerNotice({ enabled: true, running: false }).text, /run while Orion is open/);

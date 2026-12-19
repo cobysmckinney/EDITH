@@ -158,11 +158,15 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   const [dragging, setDragging] = useState(false);
   // Which sent message Up/Down shows in the box (null: the box's own text).
   const recalled = useRef(null);
+  const lastStarter = useRef(saved?.starter ?? null);
   const input = inputRef;
   // Whether this box is still on screen, for a send that fails later.
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => { onDraft({ text, attachments }); }, [text, attachments]);
+  useEffect(() => {
+    if (lastStarter.current?.value !== text) lastStarter.current = null;
+    onDraft({ text, attachments, starter: lastStarter.current });
+  }, [text, attachments]);
   const addAttachments = promise => promise.then(added => {
     if (!added.length) return;
     if (!mounted.current) { onUnsent?.('', added); return; }
@@ -178,12 +182,16 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     if (!draft) return;
     if (draft.attachments?.length) setAttachments(current => mergeAttachments(current, draft.attachments));
     if (draft.ifEmpty) { restoreIfEmpty(draft.text); return; }
-    // A starter or a panel explicitly replaces this draft. Release the
-    // microphone as well as the preview before putting the new text in.
+    // Stop the preview first. Only use the last committed words.
     const recording = dictationBase.current;
     dictationBase.current = null;
     recording?.discard();
-    const next = draft.append && text.trim() ? `${text}\n\n${draft.text}` : draft.text;
+    // Cycling through starters changes only the suggestion. Keep anything
+    // the user wrote, including invitations and completed dictation.
+    const prior = lastStarter.current;
+    const base = draft.starter && prior?.value === text ? prior.base : text;
+    const next = (draft.append || draft.starter) && base.trim() ? `${base}\n\n${draft.text}` : draft.text;
+    lastStarter.current = draft.starter ? { base, value: next } : null;
     setText(next);
     // Focus while applying the starter. A later frame can steal focus
     // from a menu or another bot the user has just opened.

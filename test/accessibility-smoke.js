@@ -378,8 +378,8 @@ async function checkDictation() {
   await until(`!${input}.readOnly && ${input}.value === 'Email Ana.' && ${mic}.opens === 4`, 'finished dictation keeps the final words');
   await speak();
   await js("document.querySelector('#welcome .starter').click()");
-  await until(`${mic}.stops === 5 && !${input}.readOnly && ${input}.value === 'Research ' &&
-    ${button}.getAttribute('aria-pressed') === 'false'`, 'a starter replaces the preview and stops recording');
+  await until(`${mic}.stops === 5 && !${input}.readOnly && ${input}.value === 'Email Ana.\\n\\nResearch ' &&
+    ${button}.getAttribute('aria-pressed') === 'false'`, 'a starter stops recording and keeps the previously completed words');
   await js("document.getElementById('settings').click()");
   const devices = "document.querySelector('#settings-dictation select[aria-label=Microphone]')";
   await until(`!!${devices}`, 'dictation controls in General');
@@ -389,7 +389,7 @@ async function checkDictation() {
   await until(`${devices}?.textContent.includes('Desk microphone')`, 'the microphone list refreshes');
   await check('dictation settings', { keys: false });
   await js("document.getElementById('place-back').click()");
-  await until(`${input}?.value === 'Research ' && ${mic}.opens === 5`, 'settings leave the microphone off and the draft intact');
+  await until(`${input}?.value === 'Email Ana.\\n\\nResearch ' && ${mic}.opens === 5`, 'settings leave the microphone off and the draft intact');
   await js(`${mic}.restore()`);
   await selectWork(previous);
   await until("!!document.querySelector('#messages .turn')", 'back in the original chat');

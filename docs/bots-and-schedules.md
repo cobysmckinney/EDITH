@@ -11,6 +11,8 @@
 
 **Briefing** includes a separate **Daily brief** task. Choose a local time (8 AM by default), or switch it off to ask for a brief on demand. It summarizes your connected sources and reports gaps. Change, pause or remove it later in **Tasks**.
 
+Try a suggestion under the message box to get started. For example, **Compare sources** helps you ask Research a question. Choose another suggestion to replace it. Orion keeps what you typed and waits for you to send the message.
+
 Pick a bot in the sidebar to return to it. **Manage** opens its profile, tasks, notebook, run history and computer settings. **Duplicate** copies the name, instructions and face. The copy starts with an empty notebook, no scheduled tasks and **Asks first** for unattended work.
 
 ## Invite bots to a message

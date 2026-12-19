@@ -304,9 +304,9 @@ export const NavigationContext = createContext(null);
 // App.jsx: { autoDoneDays, showUsage }. Until they arrive usage stays hidden.
 export const PreferencesContext = createContext({ autoDoneDays: 7, showUsage: false });
 export const usePreferences = () => useContext(PreferencesContext);
-export function SettingsLink({ tab }) {
+export function SettingsLink({ tab, anchor }) {
   const navigate = useContext(NavigationContext);
-  return <button type="button" className="settings-link" onClick={() => navigate?.('settings', tab)}>{settingsPointer(tab)}</button>;
+  return <button type="button" className="settings-link" onClick={() => navigate?.('settings', tab, anchor)}>{settingsPointer(tab)}</button>;
 }
 
 // Two clicks: the first arms the button, the second confirms. Armed, it

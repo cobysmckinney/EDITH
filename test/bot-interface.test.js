@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { botLook, COLORS, SHAPES, MAIN_BOT, colorHex, facePaint } from "../src/desktop/renderer/bot-appearance.js";
 import { fromHex, readHex, toHex, wheelKey, wheelPick } from "../src/desktop/renderer/color-wheel.js";
 import { shapeSettings, faceShape, SHAPE_CONTROLS } from "../src/desktop/renderer/bot-shape.js";
-import { BOT_STARTERS, briefingTask, editorForm, randomLook } from "../src/desktop/renderer/bot-editor.js";
-import { botForShortcut, botPresence, botRoster, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
+import { BOT_STARTERS, DEFAULT_MISSION, briefingTask, editorForm, randomLook } from "../src/desktop/renderer/bot-editor.js";
+import { botChatStarters, botForShortcut, botPresence, botRoster, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
 import { scheduleFrom } from "../src/desktop/renderer/schedule-view.js";
 import { panelLayout, sidebarForPanel } from "../src/desktop/renderer/panel-view.js";
 import { COMPACT_SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } from "../src/desktop/renderer/browser-panel-view.js";
@@ -189,6 +189,18 @@ test("custom colors are opaque RGB values with visible eyes, never external pain
     assert.equal(colorHex(color), undefined);
     assert.deepEqual(botLook(scout.id, { shape: 4, color }), botLook(scout.id));
   }
+});
+
+test("only the matching instructions get a template suggestion, even after renaming", () => {
+  const opening = mission => botChatStarters({ name: "Inbox", mission })[0];
+  const labels = ["Prioritize mail", "Polish a draft", "Compare sources", "Today’s brief"];
+  for (const [index, label] of labels.entries()) {
+    const item = opening(BOT_STARTERS[index].instructions);
+    assert.equal(item.label, label);
+    assert.ok(item.icon && item.text.trim());
+  }
+  assert.equal(opening(DEFAULT_MISSION).label, "Plan a task");
+  assert.equal(opening("Take meeting notes.").label, "Work with me");
 });
 
 test("starter profiles are on demand and a duplicate copies only its source's profile", () => {

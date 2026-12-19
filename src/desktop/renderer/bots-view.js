@@ -8,6 +8,7 @@ import { formatDate, formatTime } from './date-format.js';
 import { chatStatusView, chatTitle } from './chat-store.js';
 import { ORION_BOT } from '../../bot-mentions.js';
 import { MAIN_BOT, botExpression } from './bot-appearance.js';
+import { BOT_STARTERS, DEFAULT_MISSION } from './bot-editor.js';
 
 // The tone of a run outcome: good, warn, bad or stopped (src/outcomes.js).
 export const runTone = outcome => outcomeTone(outcome);
@@ -219,14 +220,16 @@ export function botRowLabel(bot, chat, presence, age) {
     tone === 'working' && sub !== 'Working' && sub !== 'Running' && 'Working', chat?.kept && 'Pinned'].filter(Boolean).join(', ');
 }
 
-// Starters for an empty chat with a bot: { label, text }. They fill the
-// composer; nothing is sent until the user sends it.
+// Follow the saved instructions so renaming a bot keeps its suggestions,
+// and a different job never inherits prompts just because of its name.
 export function botChatStarters(bot) {
-  const starters = [];
-  if (bot?.runs > 0) starters.push({ label: 'Last report', text: 'What did you find on your last run?' });
-  starters.push({ label: 'Do your task now', text: typeof bot?.teachPrompt === 'string' ? bot.teachPrompt : 'Carry out your mission now with me watching.' });
-  starters.push({ label: 'Change instructions', text: 'From now on, ' });
-  if (bot?.notebook) starters.push({ label: 'What you learned', text: 'What have you learned about this task so far?' });
+  const template = BOT_STARTERS.find(item => item.instructions === bot?.mission);
+  const starters = template?.starter ? [template.starter] : [];
+  if (bot?.runs > 0) starters.push({ icon: 'history', label: 'Last report', text: 'What did you find on your last run?' });
+  if (bot?.mission === DEFAULT_MISSION) starters.push({ icon: 'layers', label: 'Plan a task', text: 'Help me plan ' });
+  else starters.push({ icon: 'play', label: 'Work with me', text: bot?.teachPrompt || 'Walk me through your work and ask me about any decisions.' });
+  starters.push({ icon: 'memory', label: 'Set a preference', text: 'From now on, ' });
+  if (bot?.notebook) starters.push({ icon: 'library', label: 'What you learned', text: 'What have you learned from working with me?' });
   return starters;
 }
 

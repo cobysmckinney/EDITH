@@ -69,7 +69,7 @@ export function SchedulerLine({ scheduler, background, count = 0 }) {
   const turnOn = () => api.autostart.set(true).then(close, problem => setError(problem.message));
   if (!scheduler) return null;
   if (scheduler.blocked || scheduler.runsDisabled) return <p className="page-warning" role="status">{notice.text}</p>;
-  if (!scheduler.enabled) return <p className="page-note">{notice.text} <SettingsLink tab="bots" /></p>;
+  if (!scheduler.enabled) return <p className="page-note">{notice.text} <SettingsLink tab="bots" anchor="scheduling" /></p>;
   if (!count) return null;
   return <>
     <p className="page-note">{notice.text}</p>

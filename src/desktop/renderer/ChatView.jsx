@@ -399,7 +399,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, bots
   const jumpToLatest = () => { following.current = true; setAtBottom(true); pinToBottom(); };
   const submit = (...args) => { following.current = true; setAtBottom(true); return actions.submit(chat.id, ...args); };
   const empty = !chat.entries.length && !busy && !waiting;
-  const start = text => setDraft({ text, nonce: Date.now() });
+  const start = text => setDraft({ text, starter: true });
   // Up-arrow recall reads the sent messages when it is used (lazily, like
   // conversationText), not on every streamed frame.
   const entries = useRef(chat.entries);
