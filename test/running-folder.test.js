@@ -7,21 +7,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, win32 } from "node:path";
 import { lockOldRecords, lockRunningFolder, moveRunningRecords, OLD_RUNNING_PREFIX, runningPointerText, underProgramFiles } from "../src/update/running-folder.js";
 import { inboxRecordPath, verifiedRunningFolder } from "../src/update/update-inbox.js";
 import { folderId, homeTag, readRunningPointer, recordedCommits, registerRunningVersion, runningCommits, runningDir } from "../src/update/versions.js";
 import { windowsSystemTool } from "../src/windows-system.js";
+import { removeTree, temporaryFolder } from "./helpers/fixture-home.js";
 
 const windowsOnly = { skip: process.platform !== "win32" && "Windows paths, junctions and icacls" };
 const LINK = process.platform === "win32" ? "junction" : "dir";
 
 function folder(t, prefix = "wingman-running-") {
-  const path = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
-  t.after(() => rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
-  return path;
+  return temporaryFolder(prefix, t);
 }
 
 // icacls as the code calls it: every call recorded, each answered with status.
@@ -65,7 +63,7 @@ test("a pointer that names no folder, another folder, or a folder that is not th
   // the first one's file ID (Linux reuses a removed folder's inode at once).
   const replacement = join(base, "replacement");
   mkdirSync(replacement);
-  rmSync(shared, { recursive: true });
+  removeTree(shared);
   registerRunningVersion(root, "abcdef123456", 4242);
   assert.equal(existsSync(shared), false, "never made by a process that records");
   renameSync(replacement, shared);
@@ -73,7 +71,7 @@ test("a pointer that names no folder, another folder, or a folder that is not th
   assert.deepEqual(readdirSync(shared), [], "another folder under that name");
   assert.deepEqual([...runningCommits(root, { isAlive: () => true })], []);
   // A link where it was.
-  rmSync(shared, { recursive: true });
+  removeTree(shared);
   const elsewhere = join(base, "elsewhere");
   mkdirSync(elsewhere);
   symlinkSync(elsewhere, shared, LINK);
@@ -200,7 +198,7 @@ test("an inbox made before #953 gets its running folder beside it", windowsOnly,
   const record = JSON.parse(readFileSync(inboxRecordPath(root), "utf8"));
   delete record.running;
   writeFileSync(inboxRecordPath(root), JSON.stringify(record));
-  rmSync(shared, { recursive: true });
+  removeTree(shared);
   const calls = tools.calls.length;
   const result = moveRunningRecords({ root, folders, run: tools.run, platform: "win32" });
   assert.deepEqual(result, { status: "ready", folder: shared, reason: null });

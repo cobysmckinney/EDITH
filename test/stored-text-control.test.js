@@ -3,9 +3,9 @@
 // aside together with its .bak (#989).
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, readdirSync, existsSync } from "node:fs";
+import { mkdirSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { fixtureHome } from "./helpers/fixture-home.js";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
 fixtureHome("stored-text");
 
@@ -16,7 +16,7 @@ const { checkSkillText, checkSkillSafety, checkMemorySafety } = await import("..
 const { holdsControlCharacters } = await import("../src/plain-text.js");
 
 beforeEach(() => {
-  rmSync(CONFIG_DIR, { recursive: true, force: true });
+  removeTree(CONFIG_DIR);
   mkdirSync(SKILLS_DIR, { recursive: true });
 });
 

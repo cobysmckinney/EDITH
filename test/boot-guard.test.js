@@ -5,8 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { builtinModules } from "node:module";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -17,6 +16,7 @@ import { folderId, homeTag, readActive, runningDir, versionPath, writeActive } f
 import { runningPointerText } from "../src/update/running-folder.js";
 import { createUpdateController } from "../src/desktop/updates.js";
 import { activateVersion, pruneVersions } from "../src/update/updater.js";
+import { removeTree, temporaryFolder } from "./helpers/fixture-home.js";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const HANDED_OVER = Symbol.for("orion.bootGuard.handedOver");
@@ -25,9 +25,7 @@ const DEAD = 999_999_999;
 const deadOnly = (pid) => pid !== DEAD && pid === process.pid;
 
 function folder(t, prefix = "orion-boot-guard-") {
-  const directory = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
-  return directory;
+  return temporaryFolder(prefix, t);
 }
 
 const write = (path, text) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
@@ -176,10 +174,10 @@ test("the fallback is the channel's previous release, else the newest other rele
   // An incomplete release is never a target.
   rmSync(join(versionPath(root, PREV), ".complete"));
   assert.equal(fallbackTarget(root, BAD).commit, OLDER);
-  rmSync(versionPath(root, OLDER), { recursive: true });
+  removeTree(versionPath(root, OLDER));
   const own = fallbackTarget(root, BAD);
   assert.deepEqual([own.commit, own.source, own.directory], [null, "install_folder", resolve(root)]);
-  rmSync(join(root, "src"), { recursive: true });
+  removeTree(join(root, "src"));
   assert.equal(fallbackTarget(root, BAD), null);
 });
 
@@ -211,8 +209,8 @@ test("a release that throws while it starts hands over to the previous one, and 
   }
   // Without anything to fall back to, the failure is the launcher's to report.
   const lone = install(t);
-  rmSync(versionPath(lone, PREV), { recursive: true });
-  rmSync(join(lone, "src"), { recursive: true });
+  removeTree(versionPath(lone, PREV));
+  removeTree(join(lone, "src"));
   await assert.rejects(launchBad(lone, folder(t), ["node", "main.js"], broken), /Cannot find module/);
 });
 

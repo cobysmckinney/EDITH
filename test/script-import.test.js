@@ -5,9 +5,10 @@
 // scripts.test.js.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
 const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-script-import-")));
@@ -40,7 +41,7 @@ const handlers = features.bindFeatureHandlers(states, "agent-script-import-test"
 after(async () => {
   await features.disposeFeatureStates(states);
   disposeScriptCheck();
-  rmSync(fixture, { recursive: true, force: true });
+  removeTree(fixture);
 });
 
 // A script with its own help, so saving adds nothing: the saved text must be

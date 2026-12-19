@@ -6,9 +6,10 @@
 // Most tests use an in-memory backend; one Windows test runs real DPAPI.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-key-store-"));
 const originalEnv = { ...process.env };
@@ -55,7 +56,7 @@ function useStore(options = {}) {
 }
 
 beforeEach(() => {
-  rmSync(CONFIG_DIR, { recursive: true, force: true });
+  removeTree(CONFIG_DIR);
   mkdirSync(CONFIG_DIR, { recursive: true });
   writeFileSync(CONFIG_PATH, "API_URL=https://gateway.example/v1\nAPI_KEY=sk-config-fixture\nMODEL=model-a\nSEARCH_PROVIDER=brave\nSEARCH_API_KEY=search-fixture\n");
   keys.resetKeyStoreForTests();
@@ -64,7 +65,7 @@ after(() => {
   keys.resetKeyStoreForTests();
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
+  removeTree(fixture);
 });
 
 test("under the test runner there is no store unless a test gives one, and keys stay in the files", () => {

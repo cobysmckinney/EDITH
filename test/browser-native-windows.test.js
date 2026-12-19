@@ -3,7 +3,7 @@
 // profile. The tabs themselves are checked in Electron (test/desktop-smoke.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { claimProfile, refreshProfileClaim, releaseProfile, profileOwnerPath, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../src/browser/profile-owner.js";
 import { basename, dirname, join } from "node:path";
 import { createScreenshotStore } from "../src/browser/screenshots.js";
@@ -12,7 +12,7 @@ import { pageDialogScript, frameWindowScript, parseDialogRequest, DIALOG_PATH, P
 import { createPageDriver, MAX_HELD_DIALOGS } from "../src/desktop/browser-driver.js";
 import { browserViewOf } from "../src/desktop/renderer/browser-panel-view.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../src/browser/devices.js";
-import { temporaryFolder } from "./helpers/fixture-home.js";
+import { temporaryFolder, removeTree } from "./helpers/fixture-home.js";
 
 const TOKEN = "ab12cd34ef56ab12cd34ef56";
 const PICKERS = ["showOpenFilePicker", "showSaveFilePicker", "showDirectoryPicker"];
@@ -329,7 +329,7 @@ test("screenshots go to a folder of this process's own and leave with it", () =>
   const again = store.save(Buffer.from("six"), "png");
   assert.notEqual(dirname(again), folder);
   // A folder cleared away under the store (a temp cleaner) is replaced.
-  rmSync(dirname(again), { recursive: true });
+  removeTree(dirname(again));
   const replaced = store.save(Buffer.from("seven"), "png");
   assert.equal(readFileSync(replaced, "utf8"), "seven");
   store.dispose();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { tmpdir } from 'node:os';
-import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCodexClient, createCodexSession, codexModels, codexReply } from '../src/model-runtimes/codex.js';
 import { claudeModels, claudeReply, claudeEffort } from '../src/model-runtimes/claude.js';
@@ -14,6 +14,7 @@ import { warmExecutable, codexCommand, searchablePathEntries } from '../src/mode
 import { runtimeInput, runtimeEnvironment, runtimeKind } from '../src/model-runtimes/common.js';
 import { createRuntimeSessions } from '../src/model-runtimes/index.js';
 import { executeLlmCall } from '../src/api.js';
+import { removeTree } from './helpers/fixture-home.js';
 
 const input = { instructions: 'EDITH', text: 'Hello', images: [] };
 // Hermetic: no installed Codex is needed; the command resolver is injected.
@@ -218,7 +219,7 @@ test('a codex file in the current folder is not run when PATH has an empty entry
     assert.throws(() => codexCommand('codex', 'win32', { PATH: ';.' }), /Cannot find Codex/);
   } finally {
     process.chdir(originalCwd);
-    rmSync(root, { recursive: true, force: true });
+    removeTree(root);
   }
 });
 
@@ -244,7 +245,7 @@ test('on macOS and Linux a codex file in the current folder is not run when PATH
     assert.throws(() => codexCommand('codex', 'linux', { PATH: bin }), /Cannot find Codex/);
   } finally {
     process.chdir(originalCwd);
-    rmSync(root, { recursive: true, force: true });
+    removeTree(root);
   }
 });
 
@@ -295,7 +296,7 @@ test('without Claude Code a request fails with how to install it, and the SDK is
   } finally {
     for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
     Object.assign(process.env, saved);
-    rmSync(empty, { recursive: true, force: true });
+    removeTree(empty);
   }
 });
 

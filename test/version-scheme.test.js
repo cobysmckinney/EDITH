@@ -2,8 +2,7 @@
 // a copy chooses between its channels' releases.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compareReleaseVersions, displayVersion, isCalendarVersion, lineOrVersion, outranksAcrossChannels, parseVersion, preferredRelease, versionLine } from "../src/update/version-scheme.js";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
@@ -13,6 +12,7 @@ import { readActive, versionPath } from "../src/update/versions.js";
 import { displayVersion as installerDisplay, latestRelease, preferredRelease as installerPreferred } from "../site/public/install.mjs";
 import { TOUR_STEPS, newsSince, startupTour } from "../src/desktop/renderer/tour-steps.js";
 import { releaseDetails, releaseName, updateStatus } from "../src/desktop/renderer/updates-view.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const at = (day) => `${day}T12:00:00Z`;
 
@@ -172,8 +172,7 @@ test("the website installer's copy chooses and shows versions as the app does", 
 });
 
 test("a beta release that stable outranks stops being beta's; one that outranks stable stays", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "orion-version-overtaken-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-version-overtaken-", t);
   const staged = (commit, stamp) => {
     const directory = versionPath(root, commit);
     mkdirSync(join(directory, "src"), { recursive: true });

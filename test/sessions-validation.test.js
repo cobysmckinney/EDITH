@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const fixture = fs.mkdtempSync(join(tmpdir(), "edith-sessions-validation-"));
 const originalCwd = process.cwd();
@@ -24,14 +25,14 @@ fs.mkdirSync(CONFIG_DIR);
 const configText = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture-current\nTOOL_MODE=native\n";
 function config(extra = "") { fs.writeFileSync(CONFIG_PATH, configText + extra); }
 beforeEach(() => {
-  fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+  removeTree(SESSION_DIR);
   config(); process.env.TOOL_MODE = "native";
 });
 after(() => {
   process.chdir(originalCwd);
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  fs.rmSync(fixture, { recursive: true, force: true });
+  removeTree(fixture);
 });
 function state(messages = [{ role: "user", content: "fixture task" }]) { return { messages, model: "saved-model", toolMode: "native" }; }
 function callMessage(...ids) {
@@ -725,7 +726,7 @@ test("session hardlink aliases are private for direct and recursive content tool
     const publicAlias = join(directory, "public-alias.txt");
     fs.linkSync(ordinary, publicAlias);
     assert.equal((await TOOL_REGISTRY.read_file({ filename: publicAlias })).content, "public fixture\n");
-  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  } finally { removeTree(directory); }
 });
 
 test("simultaneous resume instances keep logical identity but never reclaim or overwrite a physical checkpoint", async () => {

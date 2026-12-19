@@ -1,8 +1,8 @@
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
 
 // Modules that read ~/.edith load after HOME points at a fixture.
 const { workspace } = agentFixture("learn");
@@ -31,7 +31,7 @@ mkdirSync(CONFIG_DIR, { recursive: true });
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
 const sops = join(workspace, "sops");
 function resetState() {
-  for (const dir of [SKILLS_DIR, join(CONFIG_DIR, "learning"), sops]) rmSync(dir, { recursive: true, force: true });
+  for (const dir of [SKILLS_DIR, join(CONFIG_DIR, "learning"), sops]) removeTree(dir);
   mkdirSync(SKILLS_DIR, { recursive: true });
   mkdirSync(sops, { recursive: true });
   writeFileSync(join(sops, "refunds.md"), "# Refund SOP\n1. Check the order is under 30 days old.\n2. Refunds over $500 need the shift lead's sign-off.\n3. Issue the refund in the billing portal.\n");

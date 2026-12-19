@@ -4,9 +4,10 @@
 // only parsed, and the inventories are lists in memory.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "edith-admin-hosts-health-"));
@@ -25,7 +26,7 @@ for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) d
 
 after(() => {
   disposeScriptCheck();
-  rmSync(root, { recursive: true, force: true });
+  removeTree(root);
 });
 
 // A parsed command as script-check.js reports it: "-x" is a parameter,

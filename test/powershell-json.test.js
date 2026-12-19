@@ -6,11 +6,11 @@
 // PowerShell 7 (powerShellHost, by its full path).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { powerShellHost } from "../src/windows-system.js";
 import { spawnPowerShellSync } from "./powershells.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const { PS_JSON_READER, PS_PLAIN_TEXT, powerShellJsonScript, remotePowerShellBody, runPowerShellJson } = await import("../src/powershell-json.js");
 const remote = await import("../src/remote.js");
@@ -69,14 +69,13 @@ test("remote programs read their data and a saved script's parameters with the r
   assert.doesNotMatch(withoutReader(script), /ConvertFrom-Json/);
 });
 
-test("ConvertFrom-EdithJson keeps date-like text as text in PowerShell 7, on both of its paths", { skip: havePwsh, timeout: 120_000 }, () => {
+test("ConvertFrom-EdithJson keeps date-like text as text in PowerShell 7, on both of its paths", { skip: havePwsh, timeout: 120_000 }, t => {
   const json = JSON.stringify({ when: "2024-05-01T10:00:00Z", day: "2020-01-01", n: 5, big: 5_000_000_000, f: 1.5, yes: true, none: null,
     list: ["2024-05-01T10:00:00Z"], empty: [], nested: { at: "2024-05-01T10:00:00+02:00" } });
   const report = "'{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}' -f $x.when.GetType().Name, $x.when, $x.day.GetType().Name, $x.n, $x.big, $x.f, $x.yes, ($null -eq $x.none), $x.list[0].GetType().Name, @($x.empty).Count, $x.nested.at";
-  const directory = mkdtempSync(join(tmpdir(), "edith-json-"));
-  try {
-    const file = join(directory, "check.ps1");
-    writeFileSync(file, `${PS_JSON_READER}
+  const directory = temporaryFolder("orion-json-", t);
+  const file = join(directory, "check.ps1");
+  writeFileSync(file, `${PS_JSON_READER}
 $json = [IO.File]::ReadAllText('${join(directory, "data.json").replace(/'/g, "''")}')
 $x = ConvertFrom-EdithJson $json
 ${report}
@@ -86,14 +85,13 @@ $x = ConvertFrom-EdithJsonElement $document.RootElement
 ${report}
 $x.empty.GetType().Name
 `);
-    writeFileSync(join(directory, "data.json"), json);
-    const result = spawnPowerShellSync(host, ["-NoProfile", "-NonInteractive", "-File", file], { encoding: "utf8", timeout: 60_000 });
-    const lines = result.stdout.trim().split(/\r?\n/);
-    const expected = "String|2024-05-01T10:00:00Z|String|5|5000000000|1.5|True|True|String|0|2024-05-01T10:00:00+02:00";
-    assert.equal(lines[0], expected, result.stderr);
-    assert.equal(lines[1], expected, `the 7.0-7.4 path: ${result.stderr}`);
-    assert.equal(lines[2], "Object[]", "an empty array stays an array");
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  writeFileSync(join(directory, "data.json"), json);
+  const result = spawnPowerShellSync(host, ["-NoProfile", "-NonInteractive", "-File", file], { encoding: "utf8", timeout: 60_000 });
+  const lines = result.stdout.trim().split(/\r?\n/);
+  const expected = "String|2024-05-01T10:00:00Z|String|5|5000000000|1.5|True|True|String|0|2024-05-01T10:00:00+02:00";
+  assert.equal(lines[0], expected, result.stderr);
+  assert.equal(lines[1], expected, `the 7.0-7.4 path: ${result.stderr}`);
+  assert.equal(lines[2], "Object[]", "an empty array stays an array");
 });
 
 test("a JSON script's $params keeps date-like text and its output is plain text in PowerShell 7", { skip: havePwsh, timeout: 120_000 }, async () => {

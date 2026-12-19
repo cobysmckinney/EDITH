@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { removeTree } from "./helpers/fixture-home.js";
 
 // Isolated home: debug packs and the event log are written below it.
 const home = mkdtempSync(join(tmpdir(), "edith-debug-"));
@@ -16,7 +17,7 @@ const { safeConfig, encodeDebugPack, decodeDebugPack, collectDebugPack, buildDeb
 const { recordDiagnostic, diagnosticEvents } = await import("../src/diagnostics.js");
 const { reportIncident } = await import("../src/incidents.js");
 const { readRecentEvents } = await import("../src/event-log.js");
-test.after(() => rmSync(home, { recursive: true, force: true }));
+test.after(() => removeTree(home));
 
 test("configuration diagnostics exclude credentials, endpoint paths and arbitrary settings", () => {
   const safe = safeConfig("API_KEY=secret-key\nAPI_URL=https://user:password@example.com/private?token=secret\nMODEL=private-model\nARBITRARY=private-value\nSEARCH_API_KEY=secret-search\nSEARCH_PROVIDER=brave\nMAX_CONTEXT_CHARS=300000");

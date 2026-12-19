@@ -5,7 +5,7 @@ import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { agentFixture } from "./helpers/fixture-home.js";
+import { agentFixture, removeTree } from "./helpers/fixture-home.js";
 
 agentFixture("run-records");
 
@@ -25,7 +25,7 @@ const { jobErrorText } = await import("../src/desktop/renderer/schedule-view.js"
 const { outcomeView } = await import("../src/desktop/renderer/chat-store.js");
 
 
-beforeEach(() => rmSync(CONFIG_DIR, { recursive: true, force: true }));
+beforeEach(() => removeTree(CONFIG_DIR));
 
 const stem = (started) => started.replace(/[:.]/g, "-");
 const runFiles = (id) => readdirSync(join(SCHEDULE_RUNS_DIR, id)).filter((name) => !name.startsWith(".")).sort();

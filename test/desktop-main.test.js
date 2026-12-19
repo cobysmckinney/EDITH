@@ -5,7 +5,7 @@ import test, { afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync, existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
 
 const { root: fixture } = agentFixture("desktop-main");
 // Finish loading before registering any tests. With a name filter, a gap
@@ -840,7 +840,7 @@ test("an open-chat list path that is not a readable file is left alone (#497)", 
   const store = createChatListStore(listPath);
   assert.equal(store.load(), null);
   assert.throws(() => store.save({ activeChatId: null, chats: [] }), /could not be read/);
-  rmSync(listPath, { recursive: true, force: true });
+  removeTree(listPath);
 });
 
 // --- Staged attachments that are removed or never sent (#501) ----------------------

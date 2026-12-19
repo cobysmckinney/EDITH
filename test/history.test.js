@@ -4,8 +4,8 @@
 // handlers run against an isolated home and a stand-in chat manager.
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync, readFileSync } from "node:fs";
-import { fixtureHome } from "./helpers/fixture-home.js";
+import { readFileSync } from "node:fs";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
 const { workspace } = fixtureHome("history", { workspace: true });
 const { SESSION_DIR } = await import("../src/constants.js");
@@ -15,7 +15,7 @@ const { installHistoryHandlers, validSearchQuery } = await import("../src/deskto
 const { createLaunchTimings, launchOrigin, LAUNCHED_AT_ENV } = await import("../src/desktop/launch-timings.js");
 const view = await import("../src/desktop/renderer/history-view.js");
 const { sanitizeDiagnostic } = await import("../src/diagnostics.js");
-beforeEach(() => rmSync(SESSION_DIR, { recursive: true, force: true }));
+beforeEach(() => removeTree(SESSION_DIR));
 
 const conversation = (text, reply = "Done.", extra = {}) => ({ messages: [{ role: "user", content: text }, { role: "assistant", content: reply }], workspace, ...extra });
 

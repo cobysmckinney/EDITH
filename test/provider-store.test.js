@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { fixtureHome } from "./helpers/fixture-home.js";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
 const { root: fixture } = fixtureHome("provider-store");
 
@@ -23,7 +23,7 @@ const source = (name) => pathToFileURL(join(import.meta.dirname, "..", "src", na
 
 beforeEach(() => {
   writeFileSync(CONFIG_PATH, "API_URL=https://gateway.example/v1\nAPI_KEY=first-key\nMODEL=model-a\nTOOL_MODE=bridge\n");
-  for (const name of readdirSync(CONFIG_DIR)) if (name !== "config") rmSync(join(CONFIG_DIR, name), { recursive: true, force: true });
+  for (const name of readdirSync(CONFIG_DIR)) if (name !== "config") removeTree(join(CONFIG_DIR, name));
 });
 
 const leftovers = () => readdirSync(CONFIG_DIR).filter((name) => name.endsWith(".tmp") || name.endsWith(".lock"));

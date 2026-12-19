@@ -1,9 +1,8 @@
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { agentFixture, baseConfig, temporaryFolder } from "./helpers/fixture-home.js";
 
 const { home, workspace } = agentFixture("agent-features");
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
@@ -851,65 +850,55 @@ test("desktop data layer validates writes from the renderer for memory, schedule
   assert.equal(data.usageView({ requests: 0 }).session.requests, 0);
 });
 
-test("the usage report covers a rolling 24 hours and 7, 30 and 90 days with per-model totals", async () => {
+test("the usage report covers a rolling 24 hours and 7, 30 and 90 days with per-model totals", async t => {
   const { recordLedger, usageReport, USAGE_PERIODS } = await import("../src/usage.js");
-  const { mkdtempSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const directory = mkdtempSync(join(tmpdir(), "edith-usage-report-"));
+  const directory = temporaryFolder("orion-usage-report-", t);
   const path = join(directory, "usage.json");
-  try {
-    const now = new Date("2026-11-24T15:30:00Z");
-    const at = (hoursAgo) => new Date(now.getTime() - hoursAgo * 3_600_000);
-    const usage = (input, output) => ({ input, output, cached: 0, reasoning: 0 });
-    recordLedger(usage(100, 10), null, { model: "a", path, date: at(0) });
-    recordLedger(usage(200, 20), null, { model: "b", path, date: at(23) });
-    recordLedger(usage(400, 40), null, { model: "a", path, date: at(30) });        // yesterday, outside 24h
-    recordLedger(usage(800, 80), null, { model: "a", path, date: at(24 * 20) });   // 20 days ago
-    recordLedger(usage(1600, 160), null, { model: "c", path, date: at(24 * 60) }); // 60 days ago
-    const tokens = (id) => { const { totals } = usageReport(id, { path, now }); return totals.input + totals.output; };
-    assert.deepEqual(Object.keys(USAGE_PERIODS), ["24h", "7d", "30d", "90d"]);
-    assert.equal(tokens("24h"), 330);
-    assert.equal(tokens("7d"), 770);
-    assert.equal(tokens("30d"), 1650);
-    assert.equal(tokens("90d"), 3410);
-    const day = usageReport("24h", { path, now });
-    assert.equal(day.series.length, 24);
-    assert.equal(day.series.at(-1).start, "2026-11-24T15:00:00.000Z");
-    assert.equal(day.series.at(-1).input, 100);
-    const quarter = usageReport("90d", { path, now });
-    assert.equal(quarter.series.length, 90);
-    assert.deepEqual(quarter.models.map((entry) => entry.model), ["c", "a", "b"]);
-    assert.throws(() => usageReport("1y", { path, now }), /Choose/);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  const now = new Date("2026-11-24T15:30:00Z");
+  const at = (hoursAgo) => new Date(now.getTime() - hoursAgo * 3_600_000);
+  const usage = (input, output) => ({ input, output, cached: 0, reasoning: 0 });
+  recordLedger(usage(100, 10), null, { model: "a", path, date: at(0) });
+  recordLedger(usage(200, 20), null, { model: "b", path, date: at(23) });
+  recordLedger(usage(400, 40), null, { model: "a", path, date: at(30) });        // yesterday, outside 24h
+  recordLedger(usage(800, 80), null, { model: "a", path, date: at(24 * 20) });   // 20 days ago
+  recordLedger(usage(1600, 160), null, { model: "c", path, date: at(24 * 60) }); // 60 days ago
+  const tokens = (id) => { const { totals } = usageReport(id, { path, now }); return totals.input + totals.output; };
+  assert.deepEqual(Object.keys(USAGE_PERIODS), ["24h", "7d", "30d", "90d"]);
+  assert.equal(tokens("24h"), 330);
+  assert.equal(tokens("7d"), 770);
+  assert.equal(tokens("30d"), 1650);
+  assert.equal(tokens("90d"), 3410);
+  const day = usageReport("24h", { path, now });
+  assert.equal(day.series.length, 24);
+  assert.equal(day.series.at(-1).start, "2026-11-24T15:00:00.000Z");
+  assert.equal(day.series.at(-1).input, 100);
+  const quarter = usageReport("90d", { path, now });
+  assert.equal(quarter.series.length, 90);
+  assert.deepEqual(quarter.models.map((entry) => entry.model), ["c", "a", "b"]);
+  assert.throws(() => usageReport("1y", { path, now }), /Choose/);
 });
 
-test("usage ledger replies are written together, on top of what the file holds by then", async () => {
+test("usage ledger replies are written together, on top of what the file holds by then", async t => {
   const { recordLedger, usageReport, flushLedger } = await import("../src/usage.js");
-  const { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const directory = mkdtempSync(join(tmpdir(), "edith-usage-batch-"));
+  const directory = temporaryFolder("orion-usage-batch-", t);
   const path = join(directory, "usage.json");
-  try {
-    const now = new Date("2026-11-24T15:30:00Z");
-    const usage = (input, output) => ({ input, output, cached: 0, reasoning: 0 });
-    recordLedger(usage(100, 10), null, { model: "a", path, date: now });
-    recordLedger(usage(200, 20), null, { model: "a", path, date: now });
-    assert.equal(existsSync(path), false, "the file is not rewritten for every reply");
-    // Another Orion process records a reply of its own meanwhile.
-    writeFileSync(path, JSON.stringify({ days: { "2026-11-24": { requests: 1, input: 1000, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true, models: { b: 1000 } } }, hours: {} }));
-    flushLedger(path);
-    const day = JSON.parse(readFileSync(path, "utf8")).days["2026-11-24"];
-    assert.equal(day.requests, 3);
-    assert.equal(day.input, 1300);
-    assert.deepEqual(day.models, { b: 1000, a: 330 });
-    // A report counts a reply that is still waiting to be written.
-    recordLedger(usage(1, 1), null, { model: "a", path, date: now });
-    assert.equal(usageReport("7d", { path, now }).totals.requests, 4);
-    flushLedger(path);
-    assert.equal(usageReport("7d", { path, now }).totals.requests, 4, "and counts it once");
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  const now = new Date("2026-11-24T15:30:00Z");
+  const usage = (input, output) => ({ input, output, cached: 0, reasoning: 0 });
+  recordLedger(usage(100, 10), null, { model: "a", path, date: now });
+  recordLedger(usage(200, 20), null, { model: "a", path, date: now });
+  assert.equal(existsSync(path), false, "the file is not rewritten for every reply");
+  // Another Orion process records a reply of its own meanwhile.
+  writeFileSync(path, JSON.stringify({ days: { "2026-11-24": { requests: 1, input: 1000, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true, models: { b: 1000 } } }, hours: {} }));
+  flushLedger(path);
+  const day = JSON.parse(readFileSync(path, "utf8")).days["2026-11-24"];
+  assert.equal(day.requests, 3);
+  assert.equal(day.input, 1300);
+  assert.deepEqual(day.models, { b: 1000, a: 330 });
+  // A report counts a reply that is still waiting to be written.
+  recordLedger(usage(1, 1), null, { model: "a", path, date: now });
+  assert.equal(usageReport("7d", { path, now }).totals.requests, 4);
+  flushLedger(path);
+  assert.equal(usageReport("7d", { path, now }).totals.requests, 4, "and counts it once");
 });
 
 test("the last allowed round asks for a wrap-up without tools instead of discarding the work", async () => {
@@ -953,27 +942,25 @@ test("task_notes are repeated in the turn context, survive later turns, save wit
   agent.quit();
 });
 
-test("a usage ledger that cannot be read is never replaced by one holding only the newest reply", async () => {
+test("a usage ledger that cannot be read is never replaced by one holding only the newest reply", async t => {
   const { recordLedger, flushLedger, usageReport } = await import("../src/usage.js");
-  const directory = mkdtempSync(join(tmpdir(), "edith-usage-damaged-"));
+  const directory = temporaryFolder("orion-usage-damaged-", t);
   const path = join(directory, "usage.json");
   const usage = { input: 10, output: 1, cached: 0, reasoning: 0 };
-  try {
-    // Cut short (a crash mid-write): moved aside, and a new ledger starts.
-    const days = Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`2026-10-${String(index + 1).padStart(2, "0")}`, { requests: 1, input: 5, output: 5 }]));
-    const whole = JSON.stringify({ days, hours: {} });
-    writeFileSync(path, whole.slice(0, Math.floor(whole.length / 2)));
-    recordLedger(usage, null, { path });
-    flushLedger(path);
-    const kept = () => readdirSync(directory).filter((name) => name.startsWith("usage.json.unreadable-"));
-    assert.equal(readFileSync(join(directory, kept()[0]), "utf8"), whole.slice(0, Math.floor(whole.length / 2)), "the damaged ledger is kept");
-    assert.equal(usageReport("7d", { path }).totals.requests, 1);
-    // Any other read failure (here: a folder in its place) leaves it alone.
-    rmSync(path); rmSync(join(directory, kept()[0]));
-    mkdirSync(path);
-    recordLedger(usage, null, { path });
-    flushLedger(path);
-    assert.deepEqual(kept(), []);
-    assert.equal(usageReport("7d", { path }).totals.requests, 0, "an unreadable ledger shows as empty");
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  // Cut short (a crash mid-write): moved aside, and a new ledger starts.
+  const days = Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`2026-10-${String(index + 1).padStart(2, "0")}`, { requests: 1, input: 5, output: 5 }]));
+  const whole = JSON.stringify({ days, hours: {} });
+  writeFileSync(path, whole.slice(0, Math.floor(whole.length / 2)));
+  recordLedger(usage, null, { path });
+  flushLedger(path);
+  const kept = () => readdirSync(directory).filter((name) => name.startsWith("usage.json.unreadable-"));
+  assert.equal(readFileSync(join(directory, kept()[0]), "utf8"), whole.slice(0, Math.floor(whole.length / 2)), "the damaged ledger is kept");
+  assert.equal(usageReport("7d", { path }).totals.requests, 1);
+  // Any other read failure (here: a folder in its place) leaves it alone.
+  rmSync(path); rmSync(join(directory, kept()[0]));
+  mkdirSync(path);
+  recordLedger(usage, null, { path });
+  flushLedger(path);
+  assert.deepEqual(kept(), []);
+  assert.equal(usageReport("7d", { path }).totals.requests, 0, "an unreadable ledger shows as empty");
 });

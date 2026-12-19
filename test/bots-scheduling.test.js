@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { agentFixture } from "./helpers/fixture-home.js";
+import { agentFixture, removeTree } from "./helpers/fixture-home.js";
 
 const { root: fixture, home } = agentFixture("bots-scheduling");
 
@@ -28,7 +28,7 @@ const botsView = await import("../src/desktop/renderer/bots-view.js");
 
 
 beforeEach(() => {
-  rmSync(CONFIG_DIR, { recursive: true, force: true });
+  removeTree(CONFIG_DIR);
   bots.setActiveBotRun(null);
 });
 

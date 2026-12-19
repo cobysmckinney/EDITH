@@ -5,9 +5,10 @@
 // lists in memory or a hosts.json in a temp home.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "edith-health-hosts-"));
@@ -31,7 +32,7 @@ restoreEnv();
 
 after(() => {
   disposeScriptCheck();
-  rmSync(root, { recursive: true, force: true });
+  removeTree(root);
 });
 
 // A run as runHealthChecks returns it, per host: { check: status } plus

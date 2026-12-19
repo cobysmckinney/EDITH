@@ -5,12 +5,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { ACL_FUNCTION, runWithStdin } from "../src/protected-store.js";
 import { createTokenStore } from "../src/graph/token-store.js";
 import { powerShellPath } from "../src/windows-system.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 // Records each start and answers like a script that failed, without running anything.
 function recordingSpawn(calls) {
@@ -50,8 +48,7 @@ test("a store's PowerShell is the resolver's, started by full path without Orion
 });
 
 test("the Microsoft 365 store loads ProtectedData in either edition, with the same DPAPI call both ways", async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "edith-token-store-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = temporaryFolder("orion-token-store-", t);
   const calls = [];
   const store = createTokenStore({ directory, platform: "win32", spawnProcess: recordingSpawn(calls) });
   const record = { cloud: "Global", tenant: "common", client_id: "c", scope: "s", refresh_token: "r", account: { username: "u", name: "n" }, permissions: [] };

@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runShellTool, shellForPlatform, withoutPowerShell7ModulePaths, childModulePath, POWERSHELL_EXECUTABLE, POWERSHELL_HOST } from '../src/shell.js';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { powerShellPath, powerShell7, windowsPowerShell, powerShellHost, powerShellChildEnv } from '../src/windows-system.js';
 import { shellLabel, shellSyntaxNote, POWERSHELL_HOST as CONSTANTS_HOST } from '../src/constants.js';
+import { temporaryFolder } from './helpers/fixture-home.js';
 
 test('shell selection follows the host platform', () => {
   // By full path: a bare name is looked up in the child's working folder first.
@@ -90,8 +90,7 @@ test('a Windows PowerShell 5.1 child started from the Store PowerShell 7 keeps G
   const windowsPowerShellFolders = [join(programFiles, 'WindowsPowerShell', 'Modules'), join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules')];
   const hashScript = '(Get-FileHash -LiteralPath $env:ComSpec -Algorithm SHA256).Algorithm';
 
-  const root = mkdtempSync(join(tmpdir(), 'orion-store-pwsh-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder('orion-store-pwsh-', t);
   const standIn = join(root, 'WindowsApps', 'Microsoft.PowerShell_7.9.0.0_x64__8wekyb3d8bbwe', 'Modules');
   mkdirSync(join(standIn, 'Microsoft.PowerShell.Utility'), { recursive: true });
   writeFileSync(join(standIn, 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Utility.psd1'), UTILITY_FOR_POWERSHELL_7);

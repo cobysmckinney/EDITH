@@ -6,9 +6,10 @@
 // a remote host and no command runs: commands are only parsed.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "edith-read-only-commands-"));
@@ -27,7 +28,7 @@ for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) d
 
 after(() => {
   disposeScriptCheck();
-  rmSync(root, { recursive: true, force: true });
+  removeTree(root);
 });
 
 // An argument as PowerShell's parser reports it: "-x" is a parameter, "@x" a

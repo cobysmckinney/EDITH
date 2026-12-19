@@ -4,9 +4,10 @@
 // temp HOME, so nothing here runs PowerShell or touches the system.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-changes-page-"));
 const home = join(fixture, "home");
@@ -23,7 +24,7 @@ const { navLayout } = await import("../src/desktop/renderer/nav-view.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 
-after(() => rmSync(fixture, { recursive: true, force: true }));
+after(() => removeTree(fixture));
 
 const windows = process.platform === "win32";
 const source = (path) => readFileSync(new URL(path, import.meta.url), "utf8");

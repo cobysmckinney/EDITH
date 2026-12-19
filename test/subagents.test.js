@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-subagents-"));
 const originalCwd = process.cwd();
@@ -35,14 +36,14 @@ mkdirSync(SUBAGENTS_DIR, { recursive: true });
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => {
   writeFileSync(CONFIG_PATH, baseConfig);
-  rmSync(SUBAGENTS_DIR, { recursive: true, force: true });
+  removeTree(SUBAGENTS_DIR);
   mkdirSync(SUBAGENTS_DIR, { recursive: true });
 });
 after(() => {
   process.chdir(originalCwd);
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
+  removeTree(fixture);
 });
 
 function mockUi({ approve = true } = {}) {

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs, { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { fixtureHome } from "./helpers/fixture-home.js";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
 // Exercise Windows 8.3 paths and reach the private folder through ../.edith.
 const { home } = fixtureHome("test paths");
@@ -94,7 +94,7 @@ test("file identity uses exact inodes, not rounded Numbers", async (t) => {
     assert.equal(sameFile(pair[0], pair[1]), false);
     assert.equal(sameFile(pair[0], pair[0]), true);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    removeTree(directory);
   }
 });
 
@@ -140,10 +140,10 @@ test("the browser profile and the Graph sign-in folder are private to every file
     assert.ok(copied.error, "copying the profile out is refused");
     assert.equal(existsSync(join(workspace, "profile-copy", "Default", "Cookies")), false);
   } finally {
-    rmSync(join(constants.CONFIG_DIR, "browser"), { recursive: true, force: true });
-    rmSync(graph, { recursive: true, force: true });
+    removeTree(join(constants.CONFIG_DIR, "browser"));
+    removeTree(graph);
     rmSync(connections, { force: true });
-    rmSync(link, { force: true, recursive: true });
-    rmSync(join(workspace, "profile-copy"), { recursive: true, force: true });
+    removeTree(link);
+    removeTree(join(workspace, "profile-copy"));
   }
 });

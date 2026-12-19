@@ -3,9 +3,10 @@
 // conversation. Without one a chat works where Orion was started, as before.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-chat-directory-")));
 const originalCwd = process.cwd();
@@ -39,7 +40,7 @@ after(() => {
   process.chdir(originalCwd);
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
+  removeTree(fixture);
 });
 
 const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
@@ -256,7 +257,7 @@ test("a conversation whose folder is gone continues in the default workspace", a
   manager.setDirectory(chat, gone);
   await manager.submit(chat, "hello").done;
   const { sessionId } = await manager.close(chat);
-  rmSync(gone, { recursive: true });
+  removeTree(gone);
   const reopened = await manager.openSession(sessionId);
   assert.equal(manager.get(reopened.id).agent.directory, null);
   assert.ok(events.some((event) => event.chatId === reopened.id && event.type === "message" && /no longer exists/.test(event.entry.text)));

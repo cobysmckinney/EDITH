@@ -9,12 +9,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { windowsSystemTool } from "../src/windows-system.js";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "edith-msgraph-"));
@@ -58,7 +59,7 @@ after(() => {
   process.chdir(originalCwd);
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(root, { recursive: true, force: true });
+  removeTree(root);
 });
 
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", ...headers } });
@@ -1454,7 +1455,7 @@ test("the store lives under ~/.edith/graph and is private to file tools and flag
     writeFileSync(join(GRAPH_DIR, name), "x");
     assert.equal(isPrivateConfigFile(join(GRAPH_DIR, name)), true, name);
   }
-  rmSync(GRAPH_DIR, { recursive: true, force: true });
+  removeTree(GRAPH_DIR);
   const { findings } = classifyCommand("Get-Content ~/.edith/graph/token.bin", { shell: "powershell", cwd: workspace, workspace });
   assert.ok(findings.some((finding) => finding.category === "credentials"));
 });

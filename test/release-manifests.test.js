@@ -8,8 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { generateReleaseKeyPair, verifyRelease } from "../src/update/signing.js";
 import { isNewer } from "../src/update/release.js";
@@ -20,18 +19,13 @@ import {
   assertFilesPublished, betaRollbackConflict, channelReleases, chooseTarget, keepManifest, liveManifest, manifestBytes,
   readHistory, renewChannels, renewalDue, signManifest, withdrawRelease,
 } from "../scripts/release-manifests.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const keys = generateReleaseKeyPair();
 const trusted = [keys.publicKey];
 const DAY = 24 * 60 * 60 * 1000;
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const sign = (channel, value) => signManifest(value, channel, keys.privateKey, trusted);
-
-function temporaryFolder(t, prefix) {
-  const folder = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
-  return folder;
-}
 
 // A channel manifest as the release script writes it (format 2).
 function release(channel, { commit, releasedAt, version = "6.4.0", expires = new Date(Date.parse(releasedAt) + 180 * DAY).toISOString() }) {
@@ -62,7 +56,7 @@ async function contentServer(t) {
 // The release server: publishes, keeps every manifest, and runs the
 // release script's renew, pause and rollback with this test's key.
 function releaseServer(t, content) {
-  const history = temporaryFolder(t, "orion-release-manifests-");
+  const history = temporaryFolder("orion-release-manifests-", t);
   let clock = Date.parse("2026-01-01T00:00:00Z");
   const keep = (channel, signed, action) => keepManifest(history, channel, signed, action, clock += 1000);
   const hooks = {
@@ -86,7 +80,7 @@ function releaseServer(t, content) {
 // An install folder whose versions/ holds complete releases; active.json
 // names the ones each channel runs.
 function installedCopy(t, releases, active) {
-  const root = temporaryFolder(t, "orion-release-copy-");
+  const root = temporaryFolder("orion-release-copy-", t);
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "package.json"), JSON.stringify({ version: "6.0.0" }));
   writeFileSync(join(root, "release.json"), JSON.stringify({ version: "6.0.0", commit: "000000000000", releasedAt: "2025-01-01T00:00:00Z" }));
@@ -172,7 +166,7 @@ test("the nightly renews a manifest 44 days from expiry and leaves one 46 days o
 });
 
 test("kept manifests are read in order, once each, and only when the release key signed them", (t) => {
-  const history = temporaryFolder(t, "orion-release-history-");
+  const history = temporaryFolder("orion-release-history-", t);
   const first = sign("stable", release("stable", A)), second = sign("stable", release("stable", B));
   const at = Date.parse("2026-12-01T00:00:00Z");
   const path = keepManifest(history, "stable", first, "publish", at);

@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOUR_STEPS, BASELINE, compareVersions, fullTour, newsSince, startupTour, latestNews } from "../src/desktop/renderer/tour-steps.js";
 import { placeCard, visibleRect } from "../src/desktop/renderer/tour-layout.js";
 import { PLACES, FOOT_PLACES, BOT_PLACES, BOT_LINKS, SCHEDULE_PLACE, PLACE_IDS, USAGE_SETTINGS_TAB, isPlace, navLayout, placeOffered } from "../src/desktop/renderer/nav-view.js";
 import { createTourStore } from "../src/desktop/tour.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const steps = [
   { id: "core", since: BASELINE, title: "Core" },
@@ -126,17 +126,15 @@ test("hidden or off-screen targets have no visible rectangle", () => {
     { top: 580, left: 10, bottom: 600, right: 110, width: 100, height: 20 });
 });
 
-test("the tour store records the installed release and ignores a damaged file", () => {
-  const directory = mkdtempSync(join(tmpdir(), "edith-tour-"));
-  try {
-    const path = join(directory, "desktop-tour.json");
-    const store = createTourStore(path, "5.1.0");
-    assert.deepEqual(store.view(), { version: "5.1.0", seenVersion: null, notes: "" });
-    assert.deepEqual(store.markSeen(), { version: "5.1.0", seenVersion: "5.1.0", notes: "" });
-    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { version: 1, seenVersion: "5.1.0" });
-    writeFileSync(path, "{not json");
-    assert.equal(store.view().seenVersion, null);
-    writeFileSync(path, JSON.stringify({ seenVersion: "<script>" }));
-    assert.equal(store.view().seenVersion, null);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+test("the tour store records the installed release and ignores a damaged file", t => {
+  const directory = temporaryFolder("orion-tour-", t);
+  const path = join(directory, "desktop-tour.json");
+  const store = createTourStore(path, "5.1.0");
+  assert.deepEqual(store.view(), { version: "5.1.0", seenVersion: null, notes: "" });
+  assert.deepEqual(store.markSeen(), { version: "5.1.0", seenVersion: "5.1.0", notes: "" });
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { version: 1, seenVersion: "5.1.0" });
+  writeFileSync(path, "{not json");
+  assert.equal(store.view().seenVersion, null);
+  writeFileSync(path, JSON.stringify({ seenVersion: "<script>" }));
+  assert.equal(store.view().seenVersion, null);
 });

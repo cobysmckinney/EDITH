@@ -7,8 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MINIMUM_NODE_MAJOR, NEXT_MINIMUM_NODE_MAJOR, launcherNodeVersion, nextNodeNotice, nodeMajor, releaseNodeHold } from "../src/node-floor.js";
@@ -23,17 +22,12 @@ import { createUpdateController } from "../src/desktop/updates.js";
 import { desktopEnvironment } from "../src/desktop/launch.js";
 import { updateStatus } from "../src/desktop/renderer/updates-view.js";
 import { versionPath } from "../src/update/versions.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const keys = generateReleaseKeyPair();
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const DAY = 24 * 60 * 60 * 1000;
-
-function temporaryFolder(t, prefix) {
-  const folder = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
-  return folder;
-}
 
 // A format-2 channel manifest as the release build writes it.
 function manifest(fields = {}) {
@@ -127,7 +121,7 @@ async function serveManifest(t, value) {
 
 // An installed copy running 27.1.0 on the stable channel.
 function installedCopy(t) {
-  const root = temporaryFolder(t, "orion-node-floor-");
+  const root = temporaryFolder("orion-node-floor-", t);
   mkdirSync(join(root, "src"), { recursive: true });
   mkdirSync(join(root, "versions"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ version: "27.1.0" }));
@@ -156,7 +150,7 @@ test("a copy on Node.js 22 finds the next release but does not stage it, and say
     prepareRuntime: null, pruneRuntimes: null, nodeVersion: "22.13.0" }), /Orion 27\.2 needs Node\.js 24 or newer[\s\S]*the update waits/);
   assert.ok(server.asked.slice(before).every((path) => path.startsWith("channels/") || path.startsWith("releases/")), server.asked.slice(before).join(", "));
   assert.equal(existsSync(versionPath(root, "bbbbbbbbbbbb")), false, "nothing was staged");
-  const fresh = join(temporaryFolder(t, "orion-node-floor-new-"), "orion");
+  const fresh = join(temporaryFolder("orion-node-floor-new-", t), "orion");
   await assert.rejects(installRelease({ directory: fresh, installed: false, channel: "stable", base: server.base, publicKeys: [keys.publicKey], nodeVersion: "22.13.0" }),
     /it was not installed/);
   assert.equal(existsSync(fresh), false);

@@ -2,7 +2,7 @@ import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
-import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
 
 // Modules that read ~/.edith load after HOME points at a fixture.
 const { root: fixture, workspace } = agentFixture("learning");
@@ -35,7 +35,7 @@ const { desktopSettingsChanges } = await import("../src/desktop/settings.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
 function resetLearningState() {
-  for (const dir of [SKILLS_DIR, join(CONFIG_DIR, "learning"), join(CONFIG_DIR, "index"), SESSION_DIR, join(CONFIG_DIR, "memory")]) rmSync(dir, { recursive: true, force: true });
+  for (const dir of [SKILLS_DIR, join(CONFIG_DIR, "learning"), join(CONFIG_DIR, "index"), SESSION_DIR, join(CONFIG_DIR, "memory")]) removeTree(dir);
   mkdirSync(SKILLS_DIR, { recursive: true });
 }
 beforeEach(() => { config(); process.env.TOOL_MODE = "native"; resetLearningState(); });
@@ -917,7 +917,7 @@ test("session_search marks sessions with unfinished task actions and reindexes a
   assert.match(found.note, /may be unfinished/);
 
   for (let index = 0; index < 5; index++) save(`Old printer chat ${index}`, "Printer notes.");
-  rmSync(join(CONFIG_DIR, "index"), { recursive: true, force: true });
+  removeTree(join(CONFIG_DIR, "index"));
   const step = refreshSessionIndex({ maxReindex: 3 });
   assert.equal(step.changed, 3);
   assert.equal(step.pending, 4);

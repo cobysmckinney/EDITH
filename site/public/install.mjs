@@ -40,7 +40,7 @@
 // Node.js built-ins only: this runs before Orion and its dependencies exist.
 import { spawn } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -504,6 +504,9 @@ async function checkUnpacked(directory, files, report) {
   }
 }
 
+// Cleanup must see the .asar file on disk, even on Electron.
+const disk = process.getBuiltinModule?.("original-fs") ?? fs;
+
 // Removes path and everything in it, one entry at a time, never going
 // through a link or junction: each is removed itself. Never a recursive
 // rmSync: the desktop runtime's Node (24) deletes what a junction inside
@@ -522,17 +525,17 @@ export function removeTreeNoFollow(path, { maxRetries = 5, retryDelay = 200 } = 
 
 function removeEntryNoFollow(path) {
   let stats;
-  try { stats = lstatSync(path); }
+  try { stats = disk.lstatSync(path); }
   catch (error) { if (["ENOENT", "ENOTDIR"].includes(error.code)) return; throw error; }
   let link = stats.isSymbolicLink();
-  if (!link && stats.isDirectory()) { try { readlinkSync(path); link = true; } catch { /* a real folder */ } }
+  if (!link && stats.isDirectory()) { try { disk.readlinkSync(path); link = true; } catch { /* a real folder */ } }
   if (link) {
     try { unlinkSync(path); }
     catch (error) { try { rmdirSync(path); } catch (second) { if (second.code !== "ENOENT") throw error; } }
     return;
   }
   if (stats.isDirectory()) {
-    for (const name of readdirSync(path)) removeEntryNoFollow(join(path, name));
+    for (const name of disk.readdirSync(path)) removeEntryNoFollow(join(path, name));
     try { rmdirSync(path); } catch (error) { if (error.code !== "ENOENT") throw error; }
     return;
   }

@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { staleBuildReasons, packageOf, sourceFilesOf, hashFile } from "../scripts/build-inputs.js";
 import { staleIpcFiles } from "../scripts/build-ipc.js";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const BUILDS = [
   { name: "The desktop renderer build (src/desktop/dist)", manifest: "src/desktop/dist-inputs.json" },
@@ -59,7 +60,7 @@ test("a changed, removed or stray file makes a build stale", () => {
     assert.ok(staleBuildReasons("manifest.json", root).includes("src/a.js was removed"));
     assert.ok(staleBuildReasons("manifest.json", root).includes("out/index.js is missing"));
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTree(root);
   }
 });
 

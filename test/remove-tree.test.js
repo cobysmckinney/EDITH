@@ -87,6 +87,21 @@ for (const [name, remove] of REMOVERS) {
     assertOutsideUntouched(outside);
   });
 
+  test(`${name}: .asar entries are files, directories or links on disk`, async t => {
+    const folder = scratch(t);
+    const outside = outsideFolder(folder);
+    const root = join(folder, 'tree');
+    const resources = join(root, 'folder.asar');
+    mkdirSync(resources, { recursive: true });
+    const file = join(resources, 'app.asar');
+    writeFileSync(file, 'not an archive');
+    chmodSync(file, 0o444);
+    linkFolder(outside.outside, join(root, 'link.asar'));
+    await remove(root);
+    assert.equal(existsSync(root), false);
+    assertOutsideUntouched(outside);
+  });
+
   test(`${name}: also with a read-only file in the tree`, async t => {
     const folder = scratch(t);
     const outside = outsideFolder(folder);
@@ -184,13 +199,12 @@ const ROOT_PATH = fileURLToPath(new URL('..', import.meta.url));
 // Where code that removes files lives. The renderer's build output is
 // generated; site/public/install.mjs is the installer's bootstrap, which
 // runs on its own and has its own copy (removeTreeNoFollow, tested above).
-const SCANNED = ['src', 'scripts', 'eval/lib'];
+const SCANNED = ['src', 'scripts', 'eval/lib', 'test'];
 const SKIPPED = new Set(['src/desktop/dist']);
-const EXTRA_FILES = ['site/public/install.mjs', 'test/desktop-smoke.js', 'test/desktop-kill-smoke.js',
-  'test/fixtures/request-budget-run.js', 'test/accessibility-smoke.js', 'site/demo/record.js'];
-// The only places allowed a removal the check would flag: none. Add a path
-// here only after review, with a comment saying why it cannot follow a link.
-const REVIEWED_EXCEPTIONS = new Set([]);
+const EXTRA_FILES = ['site/public/install.mjs', 'site/demo/record.js'];
+// This frozen historical installer is read by the 6.4 compatibility tests.
+// The source under test must remain byte-for-byte the original release.
+const REVIEWED_EXCEPTIONS = new Set(['test/fixtures/wingman-6.4/install.mjs']);
 
 function sourceFiles(directory, found = []) {
   for (const entry of readdirSync(join(ROOT_PATH, directory), { withFileTypes: true })) {
@@ -212,17 +226,17 @@ function callArguments(text, open) {
   return text.slice(open + 1);
 }
 
-// Recursive removals that do not go through remove-tree.js: a call to
-// rmSync, rm, rmdirSync or rmdir whose options say recursive, and rmSync or
-// rm handed on as a value (`remove = rmSync`), which a caller could then use
-// recursively.
+// Flag recursive calls and function references that allow a caller to
+// supply the recursive option later.
 function recursiveRemovals(text) {
   const found = [];
   const code = text.replace(/^import\s[^;]*?from\s+["'][^"']+["'];?/gms, (line) => line.replace(/[^\n]/g, ' '));
-  for (const match of code.matchAll(/(?<![\w.$])(?:fs\.|promises\.|fsp\.)?(rmSync|rm|rmdirSync|rmdir)\b(\s*\()?/g)) {
+  for (const match of code.matchAll(/(?<![\w.$])(?:(?:fs(?:\.promises)?|fsPromises|promises|fsp)\.)?(rmdirSync|rmdir|rmSync|rm)\b(\s*\()?/g)) {
     const line = code.slice(0, match.index).split('\n').length;
     const isRemover = ['rmSync', 'rm'].includes(match[1]);
     if (!match[2]) {
+      // Shell commands in safety tests use the command name followed by flags.
+      if (match[1] === 'rm' && /^\s+-/.test(code.slice(match.index + match[0].length))) continue;
       if (isRemover && /[=:,(]\s*$/.test(code.slice(Math.max(0, match.index - 20), match.index))) found.push({ line, what: `${match[1]} as a value` });
       continue;
     }
@@ -232,20 +246,17 @@ function recursiveRemovals(text) {
 }
 
 test('the source check finds recursive removals', () => {
-  assert.deepEqual(recursiveRemovals('rmSync(dir, { recursive: true, force: true });').map((f) => f.what), ['rmSync(..., { recursive })']);
-  assert.equal(recursiveRemovals('await rm(join(a, b), {\n  force: true,\n  recursive: true,\n});').length, 1);
-  assert.equal(recursiveRemovals('fs.rmSync(dir, options.recursive ? { recursive: true } : {});').length, 1);
-  assert.equal(recursiveRemovals('rmdirSync(dir, { recursive: true });').length, 1);
-  assert.equal(recursiveRemovals('function f({ remove = rmSync } = {}) {}').length, 1);
-  assert.equal(recursiveRemovals('const remove = { remove: rmSync };').length, 1);
-  assert.equal(recursiveRemovals('import { rmSync } from "node:fs";\nrmSync(file, { force: true });\nrmdirSync(dir);').length, 0);
-  assert.equal(recursiveRemovals('removeTreeSync(dir, { maxRetries: 5 }); const rmSyncCount = 1; myrm(x, { recursive: true });').length, 0);
+  const cases = JSON.parse(readFileSync(new URL('./fixtures/removal-checks.json', import.meta.url), 'utf8'));
+  for (const [code, ...expected] of cases) {
+    assert.deepEqual(recursiveRemovals(code).map(f => f.what), expected, code);
+  }
 });
 
-test('the app, installer, eval and desktop fixtures always remove trees through remove-tree.js', () => {
+test('the app, installer, eval and tests always remove trees through remove-tree.js', () => {
   const files = [...SCANNED.flatMap((directory) => sourceFiles(directory)), ...EXTRA_FILES];
   assert.ok(files.length > 100, `scanned ${files.length} files`);
   assert.ok(files.includes('src/core/remove-tree.js'));
+  assert.ok(files.includes('test/helpers/fixture-home.js'));
   const offenders = [];
   for (const file of files) {
     if (REVIEWED_EXCEPTIONS.has(file)) continue;

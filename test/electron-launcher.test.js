@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDesktop, runInElectronMain } from "../src/desktop/electron-launcher.js";
@@ -14,14 +14,13 @@ import { asNodeEnvironment, insideElectronMain, isElectronExecutable, samePath }
 import { terminalInput, releaseTerminalInput } from "../src/console-input.js";
 import { desktopEnvironment, preparedDesktopRuntime, relaunchCommand } from "../src/desktop/launch.js";
 import { LAUNCHED_AT_ENV } from "../src/desktop/launch-timings.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const electron = join("C:", "Users", "me", "AppData", "Local", "edith-electron", "win32-x64-v44.4.5-8ea7670d94e5", "electron.exe");
 const launcher = join("C:", "Users", "me", "AppData", "Local", "Programs", "Orion", "src", "main.js");
 
 function folder(t) {
-  const directory = mkdtempSync(join(tmpdir(), "edith-electron-launcher-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  return directory;
+  return temporaryFolder("orion-electron-launcher-", t);
 }
 
 function recordingSpawn(spawned) {

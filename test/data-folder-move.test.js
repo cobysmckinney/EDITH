@@ -526,7 +526,7 @@ test("6.4's reads and writes through the link: atomic replace, new files, folder
   writeFileSync(join(config, "sessions", "new", "s2.json"), "{}");
   const { rmSync, unlinkSync } = await import("node:fs");
   unlinkSync(join(config, "skills", "notes.md"));
-  rmSync(join(config, "sessions", "new"), { recursive: true, force: true });
+  removeTree(join(config, "sessions", "new"));
   const moved = join(place, ".orion");
   assert.equal(read(join(moved, "approvals.json")), "{\"rules\":[]}");
   assert.equal(read(join(moved, "config")), "MODEL=n\n");

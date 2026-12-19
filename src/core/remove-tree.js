@@ -1,6 +1,12 @@
-import { chmodSync, lstatSync, readdirSync, readlinkSync, rmdirSync, unlinkSync } from "node:fs";
-import { chmod, lstat, readdir, readlink, rmdir, unlink } from "node:fs/promises";
+import fs, { chmodSync, rmdirSync, unlinkSync } from "node:fs";
+import { chmod, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
+
+// Inspect entries on disk. Electron's virtual filesystem can open .asar
+// files as folders, or throw before cleanup if an archive is incomplete.
+const disk = process.getBuiltinModule?.("original-fs") ?? fs;
+const { lstatSync, readdirSync, readlinkSync } = disk;
+const { lstat, readdir, readlink } = disk.promises;
 
 // Removes a folder (or file) and everything in it, one entry at a time,
 // never going through a link or junction: each link is removed itself and

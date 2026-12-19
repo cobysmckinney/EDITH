@@ -6,8 +6,8 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { agentFixture } from "./helpers/fixture-home.js";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { agentFixture, removeTree } from "./helpers/fixture-home.js";
 
 agentFixture("scheduler-limits");
 
@@ -21,7 +21,7 @@ const { finishReply } = await import("../src/api.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
 const { diagnosticEvents } = await import("../src/diagnostics.js");
 
-beforeEach(() => { rmSync(CONFIG_DIR, { recursive: true, force: true }); mkdirSync(CONFIG_DIR, { recursive: true }); });
+beforeEach(() => { removeTree(CONFIG_DIR); mkdirSync(CONFIG_DIR, { recursive: true }); });
 
 const MINUTE = 60_000;
 

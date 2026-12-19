@@ -1,8 +1,8 @@
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { agentFixture } from "./helpers/fixture-home.js";
+import { agentFixture, removeTree } from "./helpers/fixture-home.js";
 
 // Modules that read ~/.edith load after HOME points at a fixture.
 agentFixture("skill-corrections");
@@ -32,7 +32,7 @@ mkdirSync(CONFIG_DIR, { recursive: true });
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nLEARNING=off\n";
 beforeEach(() => {
   writeFileSync(CONFIG_PATH, baseConfig);
-  for (const dir of [SKILLS_DIR, join(CONFIG_DIR, "learning")]) rmSync(dir, { recursive: true, force: true });
+  for (const dir of [SKILLS_DIR, join(CONFIG_DIR, "learning")]) removeTree(dir);
   mkdirSync(SKILLS_DIR, { recursive: true });
 });
 

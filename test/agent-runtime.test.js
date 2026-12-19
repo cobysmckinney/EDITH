@@ -5,7 +5,7 @@ import { join, basename } from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { basicDocx, paragraph } from './fixtures/docx-package.js';
-import { fixtureHome } from "./helpers/fixture-home.js";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
 // HOME and the workspace are set before src/ is imported; after the tests
 // the harness runs the teardowns below, restores the environment and
@@ -235,7 +235,7 @@ for (const mode of ['native', 'bridge']) test(`${mode} links only exact CSV outp
   assert.match(JSON.stringify(resumed.conversation), /batch_reported/);
   assert.deepEqual(accountBatch(resumed.sessionSnapshot().taskBatch), accountBatch(state.taskBatch));
   // Once the folder is out of the way, the row's retry writes it.
-  rmSync(b, { recursive: true });
+  removeTree(b);
   let retryCalls = 0;
   const { agent: retry } = await agentWith(async () => retryCalls++ ? final() : call('edit_file', {
     path: b, old_str: '', new_str: 'retry', batch_link: JSON.stringify({ ...base, revision, row_id: 'b' }),

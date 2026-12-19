@@ -6,19 +6,18 @@
 //   npm run budget:update
 // and commit the snapshot with the change (details in the snapshot's
 // "about" and in test/fixtures/request-budget.js).
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { familyOf, matching, measureFamily, readFixture, snapshotDifferences, updateFixture } from "./fixtures/request-budget.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const UPDATE = process.env.UPDATE_REQUEST_BUDGET === "1";
 const family = familyOf();
 const fixture = readFixture();
 // Each request as sent, for the check of what the model reads below.
-const dump = process.env.REQUEST_BUDGET_DUMP || mkdtempSync(join(tmpdir(), "orion-budget-dump-"));
-if (!process.env.REQUEST_BUDGET_DUMP) after(() => rmSync(dump, { recursive: true, force: true }));
+const dump = process.env.REQUEST_BUDGET_DUMP || temporaryFolder("orion-budget-dump-");
 const measured = UPDATE ? (await updateFixture())[family] : await measureFamily(family, dump);
 
 test("requests match the recorded budget snapshot", { skip: UPDATE && "the snapshot was just rewritten" }, () => {
