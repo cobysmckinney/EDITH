@@ -50,7 +50,7 @@ runDemo(async window => {
   const scenes = [];
   const capture = async (id, name, description, selector) => {
     await wait(selector);
-    if (!['invite', 'search'].includes(id)) await js('document.activeElement?.blur()');
+    if (!['invite', 'search', 'switch'].includes(id)) await js('document.activeElement?.blur()');
     await pause(300);
     const faces = await run(takeFaces);
     const images = [];
@@ -81,13 +81,20 @@ runDemo(async window => {
   await run(populate);
   await click('#bots-list .bot-item:nth-child(2) .chat-open');
   await capture('research', 'Research', 'Switch bots from the sidebar. Each bot keeps its own work and draft.', '#input[placeholder*="Research"]');
+  await js("document.getElementById('sidebar-search').focus()");
+  await type('#sidebar-search', 'in');
+  await capture('switch', 'Switch bots', 'Ctrl+Shift+K finds a bot. Press Enter to open it or Escape to return to your draft. Use Command on Mac.', '#bots-list .bot-item');
+  await type('#sidebar-search', '');
+  await click('#nav-bots');
+  await capture('manage', 'Manage bots', 'Edit a profile, check its next run or see the tasks across all bots.', '.bots-page .rows .row');
+  await click('#place-back');
   await click('#settings');
   await capture('appearance', 'Settings', 'Preview a theme, adjust text size or choose whether avatars move.', '#setting-theme');
   await click('#settings-tab-bots');
   await capture('defaults', 'Bots and tasks', 'The three buttons manage Research. The switches below apply across bots.', '#settings-current-bot');
   await js("document.getElementById('settings-search').focus()");
   await type('#settings-search', 'launch at login');
-  await capture('search', 'Find a setting', 'Use Ctrl+, or Command+, to search. Enter opens the highlighted section.', '.settings-results button');
+  await capture('search', 'Find a setting', 'Use Ctrl+, or Command+, to search. Enter takes you to the matching setting.', '.settings-results button');
   await type('#settings-search', '');
   await click('#settings-current-bot button:nth-child(2)');
   await capture('tasks', 'Scheduled tasks', 'Set schedules for this bot and pause individual tasks.', '.bots-page [data-task-id]');
@@ -125,6 +132,9 @@ runDemo(async window => {
   await wait('#browser-panel .browser-empty');
   await run(browserExamples, false);
   await capture('browser', 'Bot browser', 'The header shows which bot owns the tabs and whether it has a separate profile.', '.browser-empty');
+  await click('#browser-library-toggle');
+  await capture('bookmarks', 'Bookmarks', 'Search every saved page by title, site or note. Filter by folder or see what your bots saved.', '.browser-bookmark-filter');
+  await click('#browser-library-page');
   await run(browserExamples, true);
   await click('#browser-library-toggle');
   await capture('tabs', 'Browser handoff', 'Find the tab waiting for you, take over, then hand it back to Research.', '#browser-panel');

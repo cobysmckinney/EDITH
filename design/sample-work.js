@@ -92,9 +92,11 @@ export async function browserExamples(showTabs) {
   const chatId = (await window.orion.chats.list()).activeChatId;
   const { deliver } = window.a11yDemo;
   deliver({ type: 'browser-bookmarks', bookmarks: [
-    { id: 'b1', title: 'Project library', url: 'https://library.example.org', note: 'Reference documents' },
-    { id: 'b2', title: 'Market reports', url: 'https://economics.example.net' },
-    { id: 'b3', title: 'Research archive', url: 'https://archive.example.com' },
+    { id: 'b1', title: 'Project library', url: 'https://library.example.org', note: 'Reference documents', folder: 'Project' },
+    { id: 'b2', title: 'Market reports', url: 'https://economics.example.net', by: 'agent', folder: 'Research' },
+    { id: 'b3', title: 'Research archive', url: 'https://archive.example.com', folder: 'Research' },
+    { id: 'b4', title: 'Quarterly outlook', url: 'https://outlook.example.org', note: 'Updated Friday', folder: 'Research' },
+    { id: 'b5', title: 'Supplier directory', url: 'https://catalog.example.net', by: 'agent', folder: 'Project' },
   ] });
   const tabs = showTabs ? [
     { id: 't1', url: 'https://catalog.example.org/rates', title: 'Winter rates', byAgent: true,
