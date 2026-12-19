@@ -133,7 +133,7 @@ export function ScheduleReports({ bot, job, onOpenSession }) {
   return <>
     {job && <dl className="row-facts">
       <dt>Last run</dt><dd>{job.lastRunAt ? `${whenLabel(job.lastRunAt)}, ${job.lastStatus}` : 'Not run yet'}</dd>
-      <dt>Runs</dt><dd>{job.runs}</dd>
+      <dt>Times run</dt><dd>{job.runs}</dd>
       <dt>Workspace</dt><dd>{job.workspace}</dd>
     </dl>}
     {bot || hasRuns ? <section className="bot-section">

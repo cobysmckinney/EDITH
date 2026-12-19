@@ -265,7 +265,7 @@ export async function jobActionFromDesktop(id, action, payload = null) {
   // A run in progress is stopped with the task.
   else if (action === 'remove') await removeScheduledJobAsync(id, (_, current) => {
     // A task may have been promoted to a bot while waiting for the lock.
-    if (isBotJob(current)) throw new Error('That scheduled task is now a bot. Open Manage bots to review it.');
+    if (isBotJob(current)) throw new Error('That scheduled task is now a bot. Right-click the bot in the sidebar to review its settings.');
   });
   // A paused task runs once and stays paused.
   else if (action === 'run') await queueJobRunAsync(id);

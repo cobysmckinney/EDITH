@@ -22,7 +22,7 @@ export function Author({ label, error = false, state, children }) {
 // RUN REPORT: a bot's unattended run reporting back in the chat with it.
 // BTW: a side question that could not be shown in the side panel.
 const ROLE_LABELS = { ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped', 'RUN REPORT': 'Run report',
-  TASK: 'Task', SESSIONS: 'History', BTW: 'Side question' };
+  TASK: 'Task', SESSIONS: 'Saved messages', BTW: 'Side question' };
 
 // Where a resumed conversation picks up: a quiet line across the column,
 // with anything the user should know about the resume under it.

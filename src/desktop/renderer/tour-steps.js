@@ -32,7 +32,7 @@ export const TOUR_STEPS = [
   { id: 'invite-bots', since: '27.1.0', newsOnly: true, area: 'chat', target: '#composer', title: 'Invite another bot with @',
     body: 'Type @ and pick a bot to help with this request. Invited bots see the message and posts on a shared board. Earlier messages and attachments stay out of it. Your bot gives you one reply.' },
   { id: 'panel', since: '27.1.0', newsOnly: true, area: 'chat', target: '#browser-toggle', title: 'Browse alongside your bot',
-    body: 'Open Browser to watch or take over a page. The bot’s name shows whose tabs you’re looking at. Give a bot separate sign-ins and a local folder in Manage. Orion can no longer control other desktop apps.' },
+    body: 'Open Browser to watch or take over a page. The bot’s name shows whose tabs you’re looking at. Right-click the bot and choose Computer to give it separate sign-ins and a local folder.' },
   { id: 'settings-regrouped', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Find a setting',
     body: 'Search for a setting by name. Use Behavior to set limits for all bots. Open Updates for release notes and restart when you’re ready.' },
   { id: 'composer', since: BASELINE, area: 'chat', target: '#composer', title: 'Tell your bot what you need',

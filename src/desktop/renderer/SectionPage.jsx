@@ -55,7 +55,7 @@ function useEscapeBack(shown, onBack) {
   }, [shown]);
 }
 
-// A place in the main area, in the chat's stead: Settings, History, Skills...
+// A place in the main area, in the chat's stead: Settings, Usage, Skills...
 // It replaces the place shown before it; "Back to bot",
 // Escape or Ctrl+W return to the chat (onBack). The pages are memoized and
 // every handler given to them keeps one identity, so a streamed frame does

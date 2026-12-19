@@ -58,7 +58,7 @@ export function invitedBots(text, sender, ids) {
     if (!profile) return { id, name, handle };
     let directory;
     try { directory = defaultFolder(profile) ?? profile.workspace; }
-    catch { throw new Error('A mentioned bot’s folder is unavailable. Check its Computer in Manage bots.'); }
+    catch { throw new Error('A mentioned bot’s folder is unavailable. Right-click the bot and choose Computer.'); }
     return { id, name, handle, directory, mission: profile.prompt, notebook: readNotebook(id) };
   });
   return { lead, members, text: text.trim() };
@@ -79,7 +79,7 @@ export const botChatDirectory = Object.freeze({
   },
   defaultFolder(id) {
     const bot = findBot(id);
-    if (!bot) throw new Error('This bot is unavailable. Check Manage bots.');
+    if (!bot) throw new Error('This bot is unavailable. Choose another bot in the sidebar.');
     try { return defaultFolder(bot); }
     catch { throw new Error('This bot’s folder is unavailable. Open Manage, then Computer to check it.'); }
   },
