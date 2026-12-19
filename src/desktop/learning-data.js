@@ -2,7 +2,7 @@
 // "learned" notices. Every argument from the renderer is validated here.
 import { readUserSkillFiles, skillLoadFailuresView } from '../extensions.js';
 import { readLearningConfig, listSuggestions } from '../learning/state.js';
-import { skillHistory, undoSkillChange, restoreSkillVersion, listArchivedSkills, restoreArchivedSkill, archiveSkill, skillStats, SKILL_FILE_NAME, ARCHIVED_SKILL_ID } from '../learning/skill-store.js';
+import { skillHistory, undoSkillChange, restoreSkillVersion, listArchivedSkills, restoreArchivedSkill, archiveSkill, SKILL_FILE_NAME, ARCHIVED_SKILL_ID } from '../learning/skill-store.js';
 import { approveSuggestion, rejectSuggestion } from '../learning/apply.js';
 import { renderSkillBody } from '../learning/skill-file.js';
 import { skillSource, editSkill, suggestionProposal, approveEditedSuggestion } from '../learning/skill-edit.js';
@@ -62,12 +62,6 @@ export function learningView() {
     // Files in the skills folder that did not load: { file, reason }, never their text.
     skillWarnings: skillLoadFailuresView(readUserSkillFiles().failures),
   };
-}
-
-// Usage numbers for built-in and hand-written skills (learned ones carry
-// theirs in their own file and arrive with the skill list).
-export function statsFor(name) {
-  try { return skillStats(name); } catch { return null; }
 }
 
 export function historyView(name) {

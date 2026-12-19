@@ -2,7 +2,7 @@ import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
+import { agentFixture, baseConfig, removeTree, spyOnFs } from "./helpers/fixture-home.js";
 import { approvingUi } from "./helpers/agent-ui.js";
 
 const fixture = agentFixture("bot-knowledge");
@@ -128,6 +128,17 @@ test("a delayed review writes and offers undo to the originating bot even after 
   assert.equal(forBot(readMemory)(b.id, "digest").content, "Writing");
   assert.deepEqual(listMemories(), []);
   learner.close();
+});
+
+test("the skills page reads the bot's usage file once for the entire list", t => {
+  const profile = bot("Research");
+  forBot(recordSkillUse)(profile.id, readBuiltInSkills()[0].name, true);
+  const path = join(knowledgeFolders(profile.id).learning, "skill-stats.json");
+  const reads = spyOnFs(t, "readFileSync");
+  try {
+    assert.ok(forBot(skillsView)(profile.id).length > 1);
+    assert.equal(reads.spy.mock.calls.filter(call => call.arguments[0] === path).length, 1);
+  } finally { reads.restore(); }
 });
 
 test("memory replacements and deletions hold the owning library lock across nested updates", async () => {

@@ -23,7 +23,7 @@ import { usageReport, readUsageLedger, USAGE_PERIODS } from '../usage.js';
 import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
 import { readTunables } from '../config.js';
-import { statsFor } from './learning-data.js';
+import { skillUseCounts } from '../learning/skill-store.js';
 import { undoLearnedMemoryAsync } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
@@ -288,6 +288,7 @@ export async function jobActionFromDesktop(id, action, payload = null) {
 // title and summary are for people (#753, src/skill-display.js); the model
 // reads the name, description and content.
 export function skillsView() {
+  const counts = skillUseCounts();
   return [...readBuiltInSkills(), ...readUserSkills()].map(skill => ({
     name: skill.name, description: skill.description || '', ...skillDisplay(skill),
     builtIn: Boolean(skill.builtIn), example: skill.example || '', content: skill.content,
@@ -296,7 +297,7 @@ export function skillsView() {
     learned: skill.learned ? { origin: skill.learned.origin, version: skill.learned.version, uses: skill.learned.uses,
       successes: skill.learned.successes, failures: skill.learned.failures, lastUsed: skill.learned.last_used, updated: skill.learned.updated,
       source: skill.learned.source ?? '' } : null,
-    stats: skill.learned ? null : statsFor(skill.name),
+    stats: !skill.learned && Object.hasOwn(counts, skill.name) ? counts[skill.name] : null,
   }));
 }
 

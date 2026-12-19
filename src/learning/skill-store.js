@@ -315,7 +315,9 @@ const parseStats = jsonObjectParser("Not a skill statistics file.");
 const statsStore = () => libraryStore({ name: "skill-stats", path: join(botKnowledge().learning, "skill-stats.json"),
   parse: parseStats, format: (value) => JSON.stringify(value), empty: () => ({}) });
 
-function readStats() {
+// One read serves the Skills page. Learned skills already carry counters
+// in the metadata the page loaded alongside their text.
+export function skillUseCounts() {
   try { return statsStore().read(); } catch { return {}; }
 }
 
@@ -342,7 +344,7 @@ export function recordSkillUse(name, success) {
   let entry;
   statsStore().update((stored) => {
     const stats = { ...stored };
-    entry = stats[name] && typeof stats[name] === "object" ? { ...stats[name] } : { uses: 0, successes: 0, failures: 0 };
+    entry = Object.hasOwn(stats, name) && stats[name] && typeof stats[name] === "object" ? { ...stats[name] } : { uses: 0, successes: 0, failures: 0 };
     entry.uses = (entry.uses | 0) + 1;
     if (success === true) entry.successes = (entry.successes | 0) + 1;
     if (success === false) entry.failures = (entry.failures | 0) + 1;
@@ -353,12 +355,6 @@ export function recordSkillUse(name, success) {
     return stats;
   });
   return entry;
-}
-
-export function skillStats(name) {
-  const current = SKILL_FILE_NAME.test(String(name)) ? readSkillFile(name) : null;
-  if (current?.meta) return statsOf(current.meta);
-  return readStats()[name] ?? null;
 }
 
 // When a skill last changed or was used, for the curator's unused check.
