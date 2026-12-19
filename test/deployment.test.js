@@ -228,6 +228,8 @@ test("a one-prompt machine setup uses the release in Program Files and avoids du
   assert.ok(install.includes("$machineApp = Join-Path $orionFolder ''app''"));
   assert.ok(install.includes("Join-Path (Get-ActiveCopy $machineApp) ''scripts\\install-orion.ps1''"));
   assert.ok(install.indexOf("$process.ExitCode -eq 0") < install.indexOf("& `$sharedSetup -AllUsers -SharedLaunchersOnly"));
+  assert.ok(install.includes("$LASTEXITCODE -ne 0 -or $result[-1] -ne ''Orion shared launchers installed''"));
+  assert.ok(setupPs1.includes("return 'Orion shared launchers installed'"));
   assert.ok(installPs1.indexOf("function Get-ActiveCopy {") < installPs1.indexOf("function Invoke-InstallerElevated("));
   assert.ok(installPs1.includes("$script:sharedLaunchers -and $setupText -match"));
   assert.match(setupPs1, /if \(\$SharedLaunchersOnly\) \{\s+Install-SharedLaunchers \$root \$repo \$Runtime\s+return/);

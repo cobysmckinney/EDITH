@@ -809,7 +809,8 @@ function Set-OrionSignIn {
     $expected = Join-Path (Get-RuntimeFolder $MachineRuntimeDirectory (Read-RuntimeManifest $Repo)) 'electron.exe'
     if ($Root -ine (Join-Path $ProgramFilesFolder 'Wingman\app')) { return }
     if ($Executable -ine $expected) {
-      throw 'Only the installed application and its approved runtime can start for every user.'
+      Write-Warning 'The launcher differs from the approved runtime. Sign-in for every user was left unchanged.'
+      return
     }
     $key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
   } else {
@@ -865,7 +866,7 @@ $repo = Get-RepoFolder
 $root = Get-InstallRoot $repo
 if ($SharedLaunchersOnly) {
   Install-SharedLaunchers $root $repo $Runtime
-  return
+  return 'Orion shared launchers installed'
 }
 if ($Remove) {
   if ((Test-InstalledCopy $root) -and -not $ShortcutDirectories) { Invoke-Uninstall $repo $root }
