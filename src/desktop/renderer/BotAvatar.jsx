@@ -9,6 +9,19 @@ const Profiles = createContext({ lookFor: botLook, animate: true });
 export const useBotProfiles = () => useContext(Profiles);
 export const SpeakingBot = createContext(MAIN_BOT);
 
+// Keep the distinguishing suffix visible even when the name is truncated.
+export function BotBadge({ bot }) {
+  if (bot.id === MAIN_BOT) return <span className="main-label">Main</span>;
+  return bot.qualifiedName ? <span className="main-label" title={`@${bot.handle}`}>~{bot.id}</span> : null;
+}
+
+export function BotOwner({ bot }) {
+  if (!bot.qualifiedName) return <span>{bot.name}</span>;
+  return <span className="bot-owner inline-row" title={bot.qualifiedName}>
+    <span className="truncate">{bot.name}</span> <BotBadge bot={bot} />
+  </span>;
+}
+
 function readLooks() {
   try {
     const looks = JSON.parse(readStoredText(LOOKS_KEY));

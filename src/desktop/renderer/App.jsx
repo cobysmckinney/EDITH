@@ -372,7 +372,7 @@ export function App() {
           <ErrorBoundary area="page" resetKey={page}>
           <SectionPage page={page} bot={summary?.botId ? shownBot : mainBot} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions}
             requests={requests} handlers={handlers} onError={report} directory={directory} timetable={timetable} list={list}
-            onMain={openMain} providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
+            mainChat={layout.main} providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
             unknownWindows={windowsUnknown} />
           </ErrorBoundary>
         </div>

@@ -1,7 +1,7 @@
 import React, { useContext, useEffect, useRef, useState, memo } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Button, FormError, Empty, ExpandableRow, NavigationContext, SearchField, useMinute, whenLabel } from './ui.jsx';
-import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
+import { BotAvatar, BotBadge, BotOwner, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor } from './AvatarPicker.jsx';
 import { BotEditor, Computer, DeleteBotDialog, TaskEditor } from './BotEditor.jsx';
 import { EditorDialog, useSubmission } from './EditorForm.jsx';
@@ -92,7 +92,7 @@ function Upcoming({ entries, onShow }) {
       <button type="button" data-entry-id={entry.id} onClick={() => onShow(entry.id)} title={`${entry.name} · ${entry.kind}`}>
         <time dateTime={entry.at}>{entry.time}</time>
         <span>{entry.type === 'bot' ? 'Run bot instructions' : entry.name}</span>
-        <small>{entry.ownerId && <BotAvatar id={entry.ownerId} size={22} />}<span>{entry.kind}</span></small>
+        <small>{entry.owner ? <><BotAvatar id={entry.owner.id} size={22} /><BotOwner bot={entry.owner} /></> : <span>{entry.kind}</span>}</small>
       </button>
     </li>)}</ul>
   </section>)}</div>;
@@ -104,14 +104,15 @@ function ProfileRow({ bot, chat, focused, onChat, onEdit, onTeach, onRemove }) {
   const primary = bot.id === orion.id;
   const presence = botPresence(bot, chat, whenLabel);
   const results = bot.unreadReports;
+  const name = bot.qualifiedName ?? bot.name;
   return <ExpandableRow icon={<BotAvatar id={bot.id} size={44} state={presence.state} />} data-bot-id={bot.id}
-    focused={focused} onSelect={() => onChat(bot.id)} detailsLabel={`More about ${bot.name}`}
-    title={<><span>{bot.name}</span>{primary && <span className="main-label">Main</span>}
+    focused={focused} onSelect={() => onChat(bot.id)} detailsLabel={`More about ${name}`}
+    title={<><span>{bot.name}</span><BotBadge bot={bot} />
       {results > 0 && <span className="tag tag-sage">{results} new</span>}</>}
     sub={<div className="row-sub">{primary ? 'Your everyday assistant' : bot.mission}</div>}
     controls={<div className="row-controls">
-      <Button variant="text" icon="clock" onClick={() => onEdit(bot.id, 'tasks')} aria-label={`${taskCountText(bot, 'Tasks')} for ${bot.name}`}>{taskCountText(bot, 'Tasks')}</Button>
-      <Button small icon="pencil" onClick={() => onEdit(bot.id, 'profile')}> Edit</Button>
+      <Button variant="text" icon="clock" onClick={() => onEdit(bot.id, 'tasks')} aria-label={`${taskCountText(bot, 'Tasks')} for ${name}`}>{taskCountText(bot, 'Tasks')}</Button>
+      <Button small icon="pencil" aria-label={`Edit ${name}`} onClick={() => onEdit(bot.id, 'profile')}> Edit</Button>
     </div>}>
     {!primary && <>
       <p className="row-text">{bot.mission}</p>
@@ -132,7 +133,7 @@ function BotDetails({ bot, section, profile, notebook, onComputer, onAction, onO
   const sections = ['Profile', 'Tasks', ...(primary ? [] : ['Notebook']), 'Runs', 'Computer'];
   return <>
     <div className="bot-section-head profile-header">
-      <h2><BotAvatar id={bot.id} size={40} />{bot.name}</h2>
+      <h2><BotAvatar id={bot.id} size={40} />{bot.name}<BotBadge bot={bot} /></h2>
       {tab === 'tasks'
         ? <Button id="new-task" variant="primary" icon="plus" iconSize={16} onClick={() => onEditTask(null, bot)}> New task</Button>
         : !primary && tab === 'profile' && <div className="row-controls"><RunControls item={bot} onAction={onAction} /></div>}
@@ -156,7 +157,7 @@ function BotDetails({ bot, section, profile, notebook, onComputer, onAction, onO
 
 // The directory and the sidebar share their data. A save updates both at once.
 export const BotsPage = memo(function BotsPage({ activeBot, bots, tasks, list, focus, onShow, onEdit, onNew,
-  onCancel, onError, onMain, onChat, onTeach, onOpenSession }) {
+  onCancel, onError, mainChat, onChat, onTeach, onOpenSession }) {
   const navigate = useContext(NavigationContext);
   const { saveLook, lookFor } = useBotProfiles();
   const [query, setQuery] = useState('');
@@ -274,7 +275,7 @@ export const BotsPage = memo(function BotsPage({ activeBot, bots, tasks, list, f
       {scheduleStatus(profile)}
     </BotDetails>;
   };
-  const shown = filterEntries(profiles.map(item => ({ type: 'bot', item })), query, describeSchedule);
+  const shown = filterEntries(profiles.map(item => ({ type: 'bot', item, owner: item })), query, describeSchedule);
   const form = target === 'new' || section;
   return <main className="page bots-page" aria-label="Bots" key={form ? nonce : 'list'}>
     {data && <ScheduleFileNotice notice={data.scheduler?.fileNotice} />}
@@ -298,7 +299,7 @@ export const BotsPage = memo(function BotsPage({ activeBot, bots, tasks, list, f
         : view === 'tasks' ? taskList()
         : shown.length ? <div className="rows">
           {shown.map(({ item }) => <ProfileRow key={item.id} bot={item} focused={target === item.id ? nonce : 0}
-            chat={botChatOf(list, item.id)} onChat={item.id === orion.id ? onMain : onChat} onEdit={onEdit}
+            chat={item.id === orion.id ? mainChat : botChatOf(list, item.id)} onChat={onChat} onEdit={onEdit}
             onTeach={onTeach} onRemove={setRemoving} />)}
         </div> : <Empty title="Nothing matches">Try other words.</Empty>}
       {view !== 'all' && scheduleStatus()}

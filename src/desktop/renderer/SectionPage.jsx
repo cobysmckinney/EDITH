@@ -18,13 +18,13 @@ const NOTHING = () => {};
 
 // The place's page: Memory, Bots (with the scheduled tasks), Skills, Scripts and Changes
 // (Windows admin pack), History, Help or Settings; null for the chat.
-function placeContent({ page, bot, refresh, featurePacks, sessions, requests, handlers, onError, directory, timetable, list, onMain, onBack,
+function placeContent({ page, bot, refresh, featurePacks, sessions, requests, handlers, onError, directory, timetable, list, mainChat, onBack,
   providers, onProvidersChanged, update, onStartTour, unknownWindows }) {
   const windowsAdmin = featurePacks?.windowsAdmin === true;
   switch (page) {
     case 'memory': return <MemoryPage refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={NOTHING} onOpenSession={handlers.openSession} />;
     case 'bots': return <BotsPage activeBot={bot} bots={directory} tasks={timetable} list={list} focus={requests.botFocus} onShow={requests.showBots}
-      onEdit={handlers.manageBot} onNew={handlers.newBot} onCancel={onBack} onError={onError} onMain={onMain} onChat={handlers.openBot} onTeach={handlers.teachBot} onOpenSession={handlers.openSession} />;
+      onEdit={handlers.manageBot} onNew={handlers.newBot} onCancel={onBack} onError={onError} mainChat={mainChat} onChat={handlers.openBot} onTeach={handlers.teachBot} onOpenSession={handlers.openSession} />;
     case 'skills': return <SkillsPage refresh={refresh} onError={onError} onCompose={requests.compose} />;
     case 'scripts': return windowsAdmin ? <ScriptsPage refresh={refresh} onError={onError} onCompose={requests.compose} /> : null;
     case 'changes': return windowsAdmin ? <ChangesPage refresh={refresh} onError={onError} onCompose={requests.compose} /> : null;

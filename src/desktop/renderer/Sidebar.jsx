@@ -2,7 +2,7 @@ import React, { createContext, memo, useContext, useLayoutEffect, useRef, useSta
 import { trapTab } from './focus-policy.js';
 import { escapeGoesBack } from './place-keys.js';
 import { Icon, IconButton } from './Icons.jsx';
-import { BotAvatar } from './BotAvatar.jsx';
+import { BotAvatar, BotBadge } from './BotAvatar.jsx';
 import { MAIN_BOT } from './bot-appearance.js';
 import { LogoMark } from './Logo.jsx';
 import { relativeTime, waitingOnUser } from './chat-store.js';
@@ -48,7 +48,7 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onRun,
       <BotAvatar id={bot.id} state={state} />
       <span className="chat-text vstack">
         <span className="roster-name hstack"><span className="chat-title">{bot.name}</span>{' '}
-          {main && <span className="main-label">Main</span>}{' '}
+          <BotBadge bot={bot} />{' '}
           {age && <span className="chat-time">{age}</span>}</span>{' '}
         <span className="chat-sub">{unsent && <b>Draft · </b>}{sub}</span>
         {tone === 'working' && sub !== 'Working' && sub !== 'Running' && <span className="sr-only"> Working</span>}
@@ -57,8 +57,8 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onRun,
     </button>
     <span className="chat-actions">
       {!main && bot.lastStatus !== 'running' && !bot.runsDisabled &&
-        <IconButton icon="play" size={14} label={`Run ${bot.name} now`} title="Run now" onClick={() => onRun(bot.id)} />}
-      <IconButton icon="more" label={`Manage ${bot.name}`} onClick={() => onManage(bot.id, 'profile')} />
+        <IconButton icon="play" size={14} label={`Run ${bot.qualifiedName ?? bot.name} now`} title="Run now" onClick={() => onRun(bot.id)} />}
+      <IconButton icon="more" label={`Manage ${bot.qualifiedName ?? bot.name}`} onClick={() => onManage(bot.id, 'profile')} />
     </span>
   </li>;
 });

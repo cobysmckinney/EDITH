@@ -1,6 +1,6 @@
 // A task row is shared by its owner's Tasks tab and the combined list.
 import React from 'react';
-import { BotAvatar } from './BotAvatar.jsx';
+import { BotAvatar, BotOwner } from './BotAvatar.jsx';
 import { ExpandableRow } from './ui.jsx';
 import { jobErrorText, isHealthJob, healthSummaryText, healthTagClass, healthChangeLines, healthOptionsText, newResultsText,
   describeSchedule } from './schedule-view.js';
@@ -29,7 +29,7 @@ export function ScheduleRow({ entry, owner, focused, onAction, onEdit, onOpenSes
       {fresh && <span className="tag tag-sage">{fresh}</span>}
       {health && <span className={healthTagClass(job)}>Health check</span>}</>}
     sub={<><div className="row-sub">
-      {owner && `${owner.qualifiedName ?? owner.name} · `}{describeSchedule(item.schedule)}
+      {owner && <><BotOwner bot={owner} /> · </>}{describeSchedule(item.schedule)}
       {health && healthSummaryText(job) && ` · Last: ${healthSummaryText(job)}`}
     </div>{failure && <div className="row-error">{failure}</div>}</>}>
     <p className="row-text">{bot ? bot.mission : health ? healthOptionsText(job) : job.prompt}</p>

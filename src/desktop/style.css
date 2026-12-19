@@ -182,7 +182,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .chat-text { flex: 1; min-width: 0; gap: 3px; line-height: 1.35; }
 .roster-name { gap: 7px; }
 .roster-name .chat-title { font-size: var(--t-body); font-weight: 600; letter-spacing: -.015em; }
-.main-label { border: 1px solid var(--line-strong); border-radius: 5px; font-size: var(--t-small); padding: 0 5px; color: var(--muted); }
+.main-label { flex: none; border: 1px solid var(--line-strong); border-radius: 5px; font-size: var(--t-small); padding: 0 5px; color: var(--muted); }
 .roster-name .chat-time { flex: none; font-size: var(--t-small); margin-left: auto; }
 .chat-sub { color: var(--faint); font-size: var(--t-ui); }
 .chat-title, .chat-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -896,6 +896,8 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .upcoming-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .upcoming-list small { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: var(--t-ui); }
 .upcoming-list small svg { flex: none; }
+.bot-owner { gap: 5px; min-width: 0; max-width: 100%; vertical-align: middle; }
+.row-sub:has(.bot-owner) { white-space: normal; }
 .scheduler-note summary { width: fit-content; color: var(--muted); cursor: pointer; }
 .scheduler-note p { margin: 6px 0; }
 @container (max-width: 470px) {
@@ -1137,6 +1139,8 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
   .bot-sections button { padding-inline: 9px; }
 }
 @container (max-width: 420px) {
+  .bots-page .page-toolbar .segmented button { padding-inline: 7px; }
+  .bots-page .page-actions .primary-button { padding-inline: 10px; }
   .bot-form .avatar-picker { grid-template-columns: 1fr; }
   .bot-starters button { padding-inline: 1px; font-size: var(--t-small); }
   .avatar-colors { gap: 6px; }

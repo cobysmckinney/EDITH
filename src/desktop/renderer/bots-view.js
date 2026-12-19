@@ -44,6 +44,7 @@ export function botRoster(data, jobs) {
   const members = botRosterHandles(bots);
   const byId = new Map(profiles.map((bot, i) => {
     const { handle } = members[i];
+    bot.handle = handle;
     if (handle.includes('~')) bot.qualifiedName = `${bot.name} (@${handle})`;
     return [bot.id, bot];
   }));
@@ -103,10 +104,21 @@ export function entryKindText(entry) {
   return [entryKindLabel(entry), entryLearningText(entry)].filter(Boolean).join(' · ');
 }
 
+// A leading @ chooses owners. Instructions can mention someone else, so
+// only the remaining words search the text of a task or profile.
+function searchByOwner(rows, query, fields) {
+  const text = typeof query === 'string' ? query.trimStart().normalize('NFKC') : '';
+  const token = /^@(\S*)\s*/u.exec(text);
+  if (!token) return filterByWords(rows, text, fields);
+  const prefix = token[1].toLowerCase();
+  const owned = (rows ?? []).filter(row => row.owner?.handle?.toLowerCase().startsWith(prefix));
+  return filterByWords(owned, text.slice(token[0].length), fields);
+}
+
 // The entries the Bots page's search keeps: by name, what each does, when
 // it runs and what it is.
 export function filterEntries(entries, query, describe = spec => spec) {
-  return filterByWords(entries, query, ({ type, item, owner }) => [item?.name, owner?.name,
+  return searchByOwner(entries, query, ({ type, item, owner }) => [item?.name, owner?.name,
     type === 'bot' ? item?.mission : isHealthJob(item) ? healthOptionsText(item) : item?.prompt,
     type === 'bot' ? botScheduleText(item, describe) : item?.schedule ? describe(item.schedule) : '',
     entryKindText({ type, item })]);
@@ -141,7 +153,7 @@ export function upcomingDays(entries, now = Date.now()) {
     const date = Math.max(today, startOfDay(at));
     if (days.at(-1)?.date !== date) days.push({ date, day: upcomingDayLabel(date, now), entries: [] });
     days.at(-1).entries.push({ id: entry.id, type: entry.type, name: entry.item.name, at: entry.item.nextRunAt,
-      time: formatTime(at), ownerId: entry.owner?.id, kind: entry.owner?.qualifiedName ?? entry.owner?.name ?? entryKindLabel(entry) });
+      time: formatTime(at), owner: entry.owner, kind: entry.owner?.qualifiedName ?? entry.owner?.name ?? entryKindLabel(entry) });
   }
   return days;
 }
@@ -223,9 +235,9 @@ export function findBots(main, bots, query) {
     const name = bot.name.normalize('NFKC').toLowerCase();
     const handle = '@' + handles[i].handle.toLowerCase();
     const rank = name === text || handle === text ? 0 : name.startsWith(text) || handle.startsWith(text) ? 1 : name.includes(text) ? 2 : 3;
-    return { bot, name, handle, rank };
+    return { bot, name, handle, rank, owner: handles[i] };
   });
-  return filterByWords(matches, text, row => [row.name, row.handle, row.bot.mission])
+  return searchByOwner(matches, text, row => [row.name, row.handle, row.bot.mission])
     .sort((a, b) => a.rank - b.rank).map(row => row.bot);
 }
 
@@ -246,7 +258,7 @@ export function botPresence(bot, chat, when, draft) {
 // exposes the same information, including drafts and pins.
 export function botRowLabel(bot, chat, presence, age) {
   const { draft, sub, tone } = presence;
-  return [bot.name, bot.id === MAIN_BOT && 'Main bot', age, draft && 'Draft', sub,
+  return [bot.qualifiedName ?? bot.name, bot.id === MAIN_BOT && 'Main bot', age, draft && 'Draft', sub,
     tone === 'working' && sub !== 'Working' && sub !== 'Running' && 'Working', chat?.kept && 'Pinned'].filter(Boolean).join(', ');
 }
 
