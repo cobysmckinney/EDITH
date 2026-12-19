@@ -953,7 +953,7 @@ async function saveRunSession(agent, job) {
   const title = `${ownerOf(job) ? "[Bot]" : "[Scheduled]"} ${job.name}`;
   // A matching title alone cannot distinguish an old run from a personal
   // conversation. Only prune marked sessions, after the new save succeeded.
-  const saved = saveSession({ ...agent.sessionSnapshot(), title }, { scheduledJob: job.id });
+  const saved = saveSession({ ...agent.sessionSnapshot(), title }, { scheduledJob: job.id, scheduledBot: ownerOf(job) });
   try { pruneScheduledSessions(job.id, SESSIONS_KEPT_PER_JOB, saved.id); }
   catch (error) { recordDiagnostic("scheduled_session_prune_failed", { job: job.id, phase: "run-job", error }); }
   return saved.id;

@@ -455,11 +455,11 @@ function scheduledFields(scheduled, scheduledBot) {
 // (a chat closing with recovery turned off): unlike a save the user asked
 // for, it is replaced by a later record that holds the same conversation
 // (removeRedundantCopies).
-export function saveSession(state, { scheduledJob, automatic = false } = {}) {
+export function saveSession(state, { scheduledJob, scheduledBot, automatic = false } = {}) {
   const payload = serializeSession({ ...state, conversationId: state.conversationId || makeSessionId() });
   if (scheduledJob !== undefined) {
-    if (typeof scheduledJob !== "string" || !JOB_ID_PATTERN.test(scheduledJob)) throw new Error("Invalid scheduled job id.");
-    return writeSession(`${SCHEDULED_PREFIX}${scheduledJob}-${makeSessionId()}`, { ...payload, scheduled: scheduledJob });
+    const run = scheduledFields(scheduledJob, scheduledBot);
+    return writeSession(`${SCHEDULED_PREFIX}${scheduledJob}-${makeSessionId()}`, { ...payload, ...run });
   }
   return writeSession(makeSessionId(), automatic ? { ...payload, automatic: true } : payload);
 }
@@ -916,10 +916,10 @@ function assertRecoveryWritable(id, ownerToken) {
 function recoveryPayload(state, id, ownerToken) {
   if (typeof ownerToken !== "string" || !ownerToken) throw new Error("Recovery requires an instance owner token.");
   assertRecoveryWritable(id, ownerToken);
-  const { scheduled, ...conversation } = state;
-  if (scheduled !== undefined && (typeof scheduled !== "string" || !JOB_ID_PATTERN.test(scheduled))) throw new Error("Invalid scheduled job id.");
+  const { scheduled, scheduledBot, ...conversation } = state;
+  const run = scheduled === undefined ? {} : scheduledFields(scheduled, scheduledBot);
   return { ...serializeSession({ ...conversation, conversationId: conversation.conversationId || id }), recovery: true,
-    ...(scheduled ? { scheduled } : {}), owner: { pid: process.pid, token: ownerToken, startedAt: PROCESS_STARTED_AT } };
+    ...run, owner: { pid: process.pid, token: ownerToken, startedAt: PROCESS_STARTED_AT } };
 }
 
 export function saveRecovery(state, id, ownerToken) {

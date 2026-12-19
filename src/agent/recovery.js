@@ -87,7 +87,8 @@ export function installRecovery(ctx) {
   // job's own pruning removes one a killed run left behind.
   function recoveryState(messages) {
     const state = sessionState(messages);
-    return dependencies.scheduledJob ? { ...state, scheduled: dependencies.scheduledJob } : state;
+    return dependencies.scheduledJob
+      ? { ...state, scheduled: dependencies.scheduledJob, scheduledBot: dependencies.scheduledBot } : state;
   }
 
   // Only a successful, complete checkpoint can stand in for a save at quit.
