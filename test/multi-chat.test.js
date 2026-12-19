@@ -1,5 +1,6 @@
 // Several chats (agents) running at once in one process, as the desktop app
 // runs them: no Electron, real agents, mock model clients.
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
@@ -109,7 +110,7 @@ test("two chats run at once with independent conversations, events and recovery 
 });
 
 test("approvals are per chat: answering or cancelling one never touches the other", async () => {
-  config("CONFIRM_TOOLS=1\n");
+  await askBefore("fixture_write");
   const ran = [];
   let count = 0;
   const tool = custom("fixture_write", () => { ran.push(++count); return { ok: true }; });
@@ -454,7 +455,7 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   await manager.submit(opened.id, "what did you find?").done;
   assert.match(requests.at(-1), /BOT CHAT\\nThis conversation is the user's chat with their bot \\"Inbox triage\\"/);
   assert.throws(() => manager.settle(opened.id), /stays with its bot/);
-  await assert.rejects(manager.deleteChat(opened.id), /delete the saved conversation in History/);
+  await assert.rejects(manager.deleteChat(opened.id), /Open the bot settings to remove it/);
   assert.equal(saved.chats.find((chat) => chat.id === opened.id).botId, bot.id, "the open-chat list remembers the bot");
 
   // An unattended run reports into the bot's chat, which then shows as unread.
@@ -839,7 +840,7 @@ test("there is no Clear: at the limit the chat made Done longest ago closes to m
 });
 
 test("chats idle long enough become Done by themselves, never while working, waiting (in the chat or its browser), unread, pinned or shown (#748, #809)", async () => {
-  config("CONFIRM_TOOLS=1\n");
+  await askBefore("fixture_write");
   let clock = Date.parse("2026-12-01T09:00:00.000Z");
   let saved = null;
   const store = { load: () => null, save: (data) => { saved = data; } };

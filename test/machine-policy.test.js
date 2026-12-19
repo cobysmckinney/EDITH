@@ -125,7 +125,7 @@ async function attemptTool(name, { headless = false, policy = restricted } = {})
     },
   }));
   await agent.start();
-  agent.setApprovalMode("auto");
+  assert.equal(agent.approvalMode, "auto");
   await agent.submit("Try the fixture tool.");
   const result = agent.conversation.find(entry => entry.tool_call_id === "test");
   await agent.quit();

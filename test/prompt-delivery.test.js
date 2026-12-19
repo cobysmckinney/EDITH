@@ -10,7 +10,6 @@ import { TOOL_DEFINITIONS } from "../src/tool-definitions.js";
 import { leanResults, shrinkToolResults } from "../src/context.js";
 import { modelProfile, defaultProfile } from "../src/model-profiles.js";
 import { runtimeInput, TURN_TAIL } from "../src/model-runtimes/common.js";
-import { PROPOSE_PLAN_DEFINITION } from "../src/agent/modes.js";
 import { MAX_WORKFLOW_CHARS } from "../src/constants.js";
 
 const skills = readBuiltInSkills();
@@ -163,14 +162,14 @@ test("in the history path, a personal workflow too long to carry is read once fr
   assert.doesNotMatch(all, /Step\. Step\. Step\./);
 });
 
-test("the runtime's system prompt is the same across a tool-group load and an approval-mode switch", () => {
+test("the runtime's system prompt is the same across a tool-group load and a change in turn-specific restrictions", () => {
   const ask = { "Tool approval": "required", "Approval mode": "ASK MODE." };
-  const plan = { "Tool approval": "autonomous (no host confirmation)", "Approval mode": "PLAN MODE (read-only)." };
+  const auto = { "Tool approval": "autonomous (no host confirmation)", "Approval mode": "AUTO MODE." };
   const start = [{ role: "user", content: "Import the rows of export.csv as a batch." }];
   const before = runtimeInput(request(start, { categories: ask }));
   const loaded = [...start, ...bridgeRound("load_tools", { groups: ["batch"] }, {
     action: "tools_loaded", loaded: [{ id: "batch", title: "CSV batch ledger", tools: ["batch_begin"] }], note: "Loaded." })];
-  const afterMessages = request(loaded, { categories: plan, toolGroups: ["batch"], toolDefinitions: [...TOOL_DEFINITIONS, PROPOSE_PLAN_DEFINITION] });
+  const afterMessages = request(loaded, { categories: auto, toolGroups: ["batch"] });
   const after = runtimeInput(afterMessages);
   assert.equal(after.instructions, before.instructions);
   assert.match(after.instructions, /its tools and their arguments come with the result, for use from your next step/);
@@ -178,10 +177,9 @@ test("the runtime's system prompt is the same across a tool-group load and an ap
   const carrier = textOf(afterMessages.find((message) => /Requested operation: load_tools/.test(textOf(message))));
   assert.match(carrier, /TOOL GROUP batch \(CSV batch ledger\), loaded for this conversation\. Its operations:\n\nbatch_begin \[/);
   assert.equal(occurrences(after.text, "TOOL GROUP batch"), 1);
-  // The mode's own operation and the mode itself are in the turn context.
   const tail = tailOf(afterMessages);
-  assert.match(tail, /OPERATION OF THIS MODE\npropose_plan \[read-only\]/);
-  assert.match(tail, /PLAN MODE/);
+  assert.match(tail, /AUTO MODE/);
+  assert.doesNotMatch(tail, /propose_plan|PLAN MODE/);
   assert.doesNotMatch(after.instructions, /propose_plan/);
 });
 

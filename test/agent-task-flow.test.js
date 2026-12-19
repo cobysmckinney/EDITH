@@ -1,6 +1,7 @@
 // The task flow of one chat: ask_user (a question that does not end the
 // task, #220), what counts as an unfinished task (#221), continuing one with
 // a plain message (#222), and the request's time budget (#224).
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -436,7 +437,8 @@ test("the deadline counts only working time, expires softly, then aborts after t
 });
 
 test("an approval that waits longer than the deadline does not end the request", async () => {
-  config("CONFIRM_TOOLS=1\nREQUEST_DEADLINE_MS=60000\n");
+  config("REQUEST_DEADLINE_MS=60000\n");
+  await askBefore("make_change");
   const ui = mockUi();
   let approve;
   ui.confirmTool = () => new Promise((resolve) => { approve = resolve; });

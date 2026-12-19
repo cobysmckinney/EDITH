@@ -3,6 +3,7 @@
 // read-only access, budgets, approvals labelled with the subagent, the
 // host's record of changes, source-checked findings, parallel runs and
 // cancellation.
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
@@ -228,7 +229,7 @@ test("Orion's failed edit is settled by a subagent's later edit of the same file
 // ------------------------------------------------------ access and budget --
 
 test("a worker's run_shell is judged as the one-off workspace run it is, not in the chat's shell session (#389)", async () => {
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("run_shell");
   const { api } = router({
     root: (messages) => {
       const results = messages.filter((message) => message.role === "tool").length;
@@ -251,7 +252,7 @@ test("a worker's run_shell is judged as the one-off workspace run it is, not in 
 });
 
 test("a worker's change is approved like Orion's own, labelled with the worker, and recorded by the host", async () => {
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("make_directory");
   const { api } = router({
     root: delegating(["delegate_task", { agent: "worker", task: "Create the out folder" }]),
     child: (sub) => sub.rounds === 0 ? callsWith(["make_directory", { path: "out" }]) : report({ summary: "Created out." }),
@@ -320,7 +321,7 @@ test("a worker's read-only rounds save nothing; a round with a change saves befo
 });
 
 test("a denied change stops that line of work and the report is not complete", async () => {
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("make_directory");
   const { api, sent } = router({
     root: delegating(["delegate_task", { agent: "worker", task: "Create the denied folder" }]),
     child: (sub) => sub.rounds === 0 ? callsWith(["make_directory", { path: "denied" }]) : report({ status: "blocked", summary: "Approval denied." }),
@@ -386,7 +387,7 @@ test("folder instructions stay out of every subagent request, including work on 
 });
 
 test("a read-only subagent's change is refused before anyone is asked", async () => {
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("make_directory");
   writeProfile("auditor", "---\ndescription: Audits folders\ntools: read_file, make_directory\naccess: read-only\n---\nCheck the folder.\n");
   const { api, sent } = router({
     root: delegating(["delegate_task", { agent: "auditor", task: "Create audit folder" }]),

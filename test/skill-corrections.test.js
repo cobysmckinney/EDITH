@@ -1,3 +1,4 @@
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
@@ -366,13 +367,15 @@ const final = (text = "Done.") => finishReply({ role: "assistant", content: text
 const toolResults = (messages) => messages.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
 
 // The model reads the skill, then sends the corrected text with the version it read.
-async function correctInChat({ decision, dependencies = {}, extraConfig = "CONFIRM_TOOLS=1\n" }) {
-  writeFileSync(CONFIG_PATH, baseConfig + extraConfig);
+async function correctInChat({ decision, dependencies = {}, ask = true }) {
+  writeFileSync(CONFIG_PATH, baseConfig);
+  await askBefore();
   const requests = [];
   const api = async (messages) => {
     requests.push(messages);
     const results = toolResults(messages);
     if (results.length === 0) return toolCall("update_skill", { name: "send-invoice" });
+    if (ask && results.length === 1) await askBefore("update_skill");
     if (results.length === 1) return toolCall("update_skill", { name: "send-invoice", content: corrected(results[0].content), version: results[0].version });
     return final();
   };
@@ -396,14 +399,14 @@ test("in a chat the correction asks once, with the changed lines, and saves a ve
   assert.equal(readSkillFile("send-invoice").meta.version, 2);
 });
 
-test("a declined correction changes nothing, and with approvals off it is saved without asking", async () => {
+test("a declined correction changes nothing, and without a rule it is saved without asking", async () => {
   learn();
   const declined = await correctInChat({ decision: false });
   assert.equal(declined.approvals.length, 1);
   assert.equal(declined.results[1].denied, true);
   assert.equal(readSkillFile("send-invoice").meta.version, 1);
 
-  const direct = await correctInChat({ decision: false, extraConfig: "CONFIRM_TOOLS=0\n" });
+  const direct = await correctInChat({ decision: false, ask: false });
   assert.equal(direct.approvals.length, 0);
   assert.equal(direct.results[1].action, "skill_updated");
   assert.equal(readSkillFile("send-invoice").meta.version, 2);

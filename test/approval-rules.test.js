@@ -2,6 +2,7 @@
 // shell command is tied to (folder, script content), how a file written
 // before rules recorded that is read, block rules that apply wherever they
 // stand, and the limit on allow rules.
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -547,7 +548,7 @@ test("Always allow in a chat saves a rule for that folder: the same command runs
 
 test("a command whose scripts cannot be recorded is not offered Always allow, and the prompt says why", async () => {
   const command = windows ? "$tool = 'cmd'; & $tool /c echo ran" : "echo ran; ls ./*.sh 2>/dev/null || true";
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("run_shell");
   const { ui, result } = await runShell({ command }, true);
   assert.equal(ui.approvals.length, 1);
   assert.equal(ui.approvals[0].options.allowAlways, false);
@@ -559,7 +560,7 @@ test("a command whose scripts cannot be recorded is not offered Always allow, an
   assert.equal(TERMINAL_WAITING_FOR_ANSWER, WAITING_FOR_ANSWER);
   assert.ok(!ui.events.some((event) => event[0] === "setState" && /^Approval:/.test(event[1])));
   assert.match(result.stdout, /ran/);
-  assert.equal(existsSync(APPROVALS_PATH), false);
+  assert.deepEqual(JSON.parse(readFileSync(APPROVALS_PATH, 'utf8')).rules, [{ tool: 'run_shell', decision: 'ask' }]);
 });
 
 test("a block rule placed after an allow rule stops the call, and the user is told once why", async () => {

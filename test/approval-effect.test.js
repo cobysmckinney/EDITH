@@ -2,6 +2,7 @@
 // from the call (src/approval-effect.js), the model's reason kept apart from
 // it, and the same What, Where, Undo and Why lines on the desktop card and in
 // both terminals (src/approval-wording.js, src/terminal-ui-shared.js).
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -174,9 +175,9 @@ test("a tool without a builder has no effect and keeps today's description", () 
   assert.equal(view.description, "Running some_custom_tool");
 });
 
-// ---- new installs start in Asks first (#751) ----------------------------------
+// ---- configuration compatibility ---------------------------------------------
 
-test("a configuration Orion creates starts new chats in Asks first; an existing one keeps its mode", async () => {
+test("new configurations omit approval settings and existing files keep their legacy values", async () => {
   const { saveConfig, readTunables } = await import("../src/config.js");
   const { readFileSync } = await import("node:fs");
   delete process.env.CONFIRM_TOOLS;
@@ -185,10 +186,11 @@ test("a configuration Orion creates starts new chats in Asks first; an existing 
   // An upgrade: the file was written by an earlier release, without the key.
   saveConfig({ MODEL: "another" });
   assert.equal(lines().includes("CONFIRM_TOOLS=1"), false, "nothing is added to an existing configuration");
-  assert.equal(readTunables().tunables.confirmTools, false, "it stays in Works on its own");
+  assert.equal(readTunables().tunables.confirmTools, undefined);
   writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=0\n`);
   saveConfig({ MODEL: "another" });
-  assert.equal(readTunables().tunables.confirmTools, false);
+  assert.equal(readTunables().tunables.confirmTools, undefined);
+  assert.ok(lines().includes("CONFIRM_TOOLS=0"));
   writeFileSync(CONFIG_PATH, "");
   saveConfig({ MODEL: "another" });
   assert.deepEqual(lines(), ["MODEL=another"], "an emptied file is not a new install");
@@ -196,8 +198,8 @@ test("a configuration Orion creates starts new chats in Asks first; an existing 
   // A new install: no file yet.
   rmSync(CONFIG_PATH);
   saveConfig({ API_URL: "https://fixture.invalid/v1", MODEL: "fixture" });
-  assert.deepEqual(lines(), ["CONFIRM_TOOLS=1", "API_URL=https://fixture.invalid/v1", "MODEL=fixture"]);
-  assert.equal(readTunables().tunables.confirmTools, true, "Asks first");
+  assert.deepEqual(lines(), ["API_URL=https://fixture.invalid/v1", "MODEL=fixture"]);
+  assert.equal(readTunables().tunables.confirmTools, undefined);
   rmSync(CONFIG_PATH);
   saveConfig({ CONFIRM_TOOLS: "0", MODEL: "fixture" });
   assert.deepEqual(lines(), ["CONFIRM_TOOLS=0", "MODEL=fixture"], "a choice made while creating it is kept");
@@ -234,7 +236,7 @@ test("the desktop card and both terminals show the same What, Where, Undo and Wh
 });
 
 test("an approval in a chat carries the effect, and the model's prose as its reason", async () => {
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("edit_file");
   const approvals = [];
   const ui = { viewMode: "splash", streamsResponses: true, setWelcome() {}, startResponse: () => ({ write() {}, finish() {} }) };
   for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = () => {};

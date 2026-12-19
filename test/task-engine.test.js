@@ -251,13 +251,13 @@ test("a follow-up is accepted for a task that continued by itself after a usage-
 
 // --- Unattended runs: nobody was asked, so nobody denied (#127) -------------
 
-async function unattendedEdit({ interactive = false } = {}) {
+async function unattendedEdit({ interactive = false, restricted = false } = {}) {
   const path = join(workspace, `unattended-${++callSerial}.txt`);
   const ui = interactive ? mockUi({ confirmTool: async () => { ui.asked = (ui.asked ?? 0) + 1; return false; } }) : createHeadlessUI();
   if (!interactive) { const answer = ui.confirmTool; ui.confirmTool = async (...args) => { ui.asked = (ui.asked ?? 0) + 1; return answer(...args); }; }
   let round = 0;
   const agent = createAgent(ui, { executeLlmCall: async () => (round++ === 0 ? call("edit_file", { path, old_str: "", new_str: "x" }) : final()),
-    loadCustomTools: async () => [], ...(interactive ? {} : { headless: true }) });
+    loadCustomTools: async () => [], ...(interactive ? {} : { headless: true }), ...(restricted ? { scheduledJob: "legacy", scheduledApprovalMode: "ask" } : {}) });
   await agent.start();
   await agent.submit("Write the file");
   const [result] = toolResults(agent);
@@ -266,15 +266,13 @@ async function unattendedEdit({ interactive = false } = {}) {
   return { result, asked: ui.asked ?? 0, state };
 }
 
-test("an unattended run with CONFIRM_TOOLS on is told that nobody could approve, not that the user denied", async () => {
-  config("CONFIRM_TOOLS=1\n");
-  const { result, asked, state } = await unattendedEdit();
+test("a restricted unattended task is told that nobody could approve, not that the user denied", async () => {
+  const { result, asked, state } = await unattendedEdit({ restricted: true });
   assert.equal(asked, 0, "the absent user is never asked");
   assert.equal(result.denied, true);
   assert.equal(result.not_executed, true);
-  assert.match(result.error, /edit_file needs the user's approval \(tool approval is on \(CONFIRM_TOOLS\)\)/);
+  assert.match(result.error, /edit_file needs the user's approval \(this task requires approval for changes\)/);
   assert.match(result.error, /unattended run has no one to approve it\. Nobody was asked\./);
-  assert.match(result.error, /allow rule in /);
   assert.doesNotMatch(result.error, /User denied/);
   assert.equal(state, "not_executed");
 });
