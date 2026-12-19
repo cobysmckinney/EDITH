@@ -130,7 +130,10 @@ function GitHubAccount({ account, onSwitch, onSignOut }) {
       {!account.ok ? <span className="tag tag-rose">Not working</span> : account.active ? <span className="tag tag-sage">Active</span> : null}
     </div>
     {!account.ok && account.problem && <p className="settings-empty">{account.problem}</p>}
-    {scopes && <p className="settings-empty">{scopes}</p>}
+    {scopes && <details className="connection-options">
+      <summary>Permissions</summary>
+      <p className="settings-empty">{scopes}</p>
+    </details>}
     {fixed
       ? <p className="settings-empty">Set by an environment variable, so GitHub CLI cannot switch or remove it here.</p>
       : <div className="update-row">
@@ -153,7 +156,7 @@ function GitHubSettings({ onError }) {
   const openPage = url => api.openExternal(url).catch(onError);
 
   return <SettingsGroup id="settings-connection-github" title="GitHub"
-    description="Uses your own GitHub CLI (gh). Bots run gh in the shell as the active account; Orion keeps no GitHub token.">
+    description={state === 'signed-in' ? 'Bots and your terminal share the active GitHub CLI account.' : 'Connect through GitHub CLI (gh). Your sign-in stays with gh.'}>
     {!view && <p className="settings-empty">Loading…</p>}
     {state === 'missing' && <div className="connection-block">
       <p className="settings-empty">{view.problem}</p>
