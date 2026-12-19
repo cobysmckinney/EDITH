@@ -15,7 +15,7 @@ const root = new URL("../", import.meta.url);
 const read = (name) => readFileSync(new URL(`.github/workflows/${name}`, root), "utf8").replace(/\r\n/g, "\n");
 
 test("a documentation-only pull request runs nothing on Windows", () => {
-  assert.deepEqual(classifyChanges(["docs/providers.md", "README.md", "design/ui27/board.png", "docs/releases/unreleased/x.md", "site/index.html"]),
+  assert.deepEqual(classifyChanges(["docs/providers.md", "README.md", "design/review.html", "docs/releases/unreleased/x.md", "site/index.html"]),
     { windows: false, powershell: false });
 });
 

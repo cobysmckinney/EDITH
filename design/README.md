@@ -15,4 +15,3 @@ The gallery shows snapshots of the real renderer with the original animated SVG 
 
 - [Original Orion logo](orion.png)
 - [Tool and feature review](orion-tool-review.md)
-- [Earlier design studies](ui27/README.md)
