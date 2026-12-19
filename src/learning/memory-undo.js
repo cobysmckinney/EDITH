@@ -4,7 +4,7 @@
 // memory that changed since is left alone.
 import { join } from "node:path";
 import { readMemory, memoryRevision, deleteMemory, deleteMemoryAsync } from "../memory.js";
-import { defineStore } from "../core/store.js";
+import { libraryStore } from "./library-store.js";
 import { botKnowledge } from "../bot-knowledge.js";
 
 const MAX_UNDOABLE = 50;
@@ -18,7 +18,7 @@ function parseList(text) {
   if (!Array.isArray(list)) throw new Error("Not a list of learned memories.");
   return list;
 }
-const undoStore = () => defineStore({ name: "memory-undo", path: join(botKnowledge().learning, "memory-undo.json"), kind: "record", parse: parseList,
+const undoStore = () => libraryStore({ name: "memory-undo", path: join(botKnowledge().learning, "memory-undo.json"), kind: "record", parse: parseList,
   format: (list) => JSON.stringify(list), empty: () => [] });
 
 const validEntries = (list) => list.filter((item) => typeof item?.name === "string" && Number.isSafeInteger(item.stamp));

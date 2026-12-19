@@ -14,7 +14,10 @@ import { defineStore } from "./core/store.js";
 export function ensureExtensionDirs() {
   try {
     mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-    mkdirSync(botKnowledge().skills, { recursive: true, mode: 0o700 });
+    // A bot creates its folder on first use. A late refresh must not
+    // recreate it after the user removed the bot.
+    const { id, skills } = botKnowledge();
+    if (id === null) mkdirSync(skills, { recursive: true, mode: 0o700 });
     mkdirSync(TOOLS_DIR, { recursive: true, mode: 0o700 });
     mkdirSync(SUBAGENTS_DIR, { recursive: true, mode: 0o700 });
     mkdirSync(SESSION_DIR, { recursive: true, mode: 0o700 });

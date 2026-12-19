@@ -2,22 +2,67 @@
 // under a folder older releases do not scan. Bind the owner to the async
 // work, including tools and background learning, never to the focused tab.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { join } from "node:path";
+import { lstatSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { BOTS_DIR, CONFIG_DIR, MEMORY_DIR, SKILLS_DIR } from "./constants.js";
 import { isBotId } from "./bot-tasks.js";
 
 const scope = new AsyncLocalStorage();
 const main = Object.freeze({ id: null, memory: MEMORY_DIR, skills: SKILLS_DIR, learning: join(CONFIG_DIR, "learning") });
 
+// A bot controls neither its data path nor any link inside it. In
+// particular, refuse a junction to another bot's library.
+function regularDirectory(path) {
+  const stats = lstatSync(path, { throwIfNoEntry: false });
+  if (stats && (!stats.isDirectory() || stats.isSymbolicLink())) throw new Error("The bot needs a regular library folder.");
+  return Boolean(stats);
+}
+
+// Deletion also uses this check. It unlinks a substituted root itself.
+export function knowledgeRoot(id) {
+  if (!isBotId(id)) throw new Error("Invalid bot id.");
+  regularDirectory(BOTS_DIR);
+  return join(BOTS_DIR, id);
+}
+
 export function knowledgeFolders(id) {
   if (id === null) return main;
-  if (!isBotId(id)) throw new Error("Invalid bot id.");
-  const root = join(BOTS_DIR, id);
-  return Object.freeze({ id, memory: join(root, "memory"), skills: join(root, "skills"), learning: join(root, "learning") });
+  const root = knowledgeRoot(id);
+  const folders = { id, root, memory: join(root, "memory"), skills: join(root, "skills"), learning: join(root, "learning") };
+  if (regularDirectory(root)) {
+    regularDirectory(folders.memory);
+    regularDirectory(folders.learning);
+    if (regularDirectory(folders.skills)) {
+      regularDirectory(join(folders.skills, ".archive"));
+      regularDirectory(join(folders.skills, ".history"));
+    }
+  }
+  return Object.freeze(folders);
 }
 
 export const botKnowledge = () => scope.getStore() ?? main;
 export const withBotKnowledge = (id, run) => scope.run(knowledgeFolders(id), run);
+
+function regularFile(path) {
+  const stats = lstatSync(path, { throwIfNoEntry: false });
+  if (stats && (!stats.isFile() || stats.nlink > 1)) throw new Error("The bot needs a regular library file.");
+}
+
+export function knowledgeFile(path, { backup = false } = {}) {
+  const { root } = botKnowledge();
+  if (!root) return path;
+  if (!path.startsWith(root + sep) || resolve(path) !== path) throw new Error("Invalid bot library path.");
+  const parts = path.slice(root.length + 1).split(sep);
+  let parent = root;
+  if (!regularDirectory(BOTS_DIR) || !regularDirectory(root)) return path;
+  for (const part of parts.slice(0, -1)) {
+    parent = join(parent, part);
+    if (!regularDirectory(parent)) return path;
+  }
+  regularFile(path);
+  if (backup) regularFile(path + ".bak");
+  return path;
+}
 
 // Reuse parsed files across concurrent turns without retaining a separate
 // library in memory for every bot ever opened.

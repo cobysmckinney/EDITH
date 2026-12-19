@@ -5,7 +5,7 @@
 import { readdirSync, lstatSync, mkdirSync, chmodSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { defineStore } from "./core/store.js";
+import { libraryStore } from "./learning/library-store.js";
 import { SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
 import { botCache, botKnowledge } from "./bot-knowledge.js";
 import { tokenize, rankDocuments } from "./search-terms.js";
@@ -78,7 +78,7 @@ function checkMemoryText(text) {
 }
 
 const memoryPath = name => join(botKnowledge().memory, `${name}.md`);
-const memoryStore = (name) => defineStore({ name: "memory", path: memoryPath(name), parse: checkMemoryText, format: checkMemoryText, empty: () => null });
+const memoryStore = (name) => libraryStore({ name: "memory", path: memoryPath(name), parse: checkMemoryText, format: checkMemoryText, empty: () => null });
 
 function formatMemory(memory) {
   const metadata = ['provenance', 'project', 'application', 'observed_at', 'status', 'replaces', 'replaced_by', 'learned_from']
@@ -240,7 +240,6 @@ function memoryToSave({ name, description, type = "fact", content, provenance, p
     throw new Error('Inferred memory cannot replace an explicit record.');
 
   if (!existing && memories.length >= MAX_MEMORIES) throw new Error(`Memory is full (${MAX_MEMORIES}). Delete outdated memories first.`);
-  ensureMemoryDir();
   const memory = { name, description: oneLine(description, MAX_DESCRIPTION_CHARS), type, updated: new Date().toISOString(), content: content.trim(),
     provenance: provenance ?? existing?.provenance ?? 'inferred', project: project ?? existing?.project, application: application ?? existing?.application,
     observed_at: observed_at ?? existing?.observed_at, status: existing?.status ?? 'active', replaces: replaces ?? existing?.replaces,
@@ -250,6 +249,7 @@ function memoryToSave({ name, description, type = "fact", content, provenance, p
   const revision = expectedRevision === undefined ? (existing ? memoryRevision(existing) : null) : expectedRevision;
   const change = text => {
     checkRevision(text, revision);
+    ensureMemoryDir();
     return formatMemory(memory);
   };
   const saved = { ...memory, path: memoryPath(name), created: !existing };

@@ -7,6 +7,7 @@ import { readSavedConfig } from "../config.js";
 import { LEARNING_MODES, readSetting } from "../settings-registry.js";
 import { LEARNING_DIR } from "./skill-store.js";
 import { botKnowledge } from "../bot-knowledge.js";
+import { libraryStore } from "./library-store.js";
 import { defineStore, jsonObjectParser } from "../core/store.js";
 
 export { LEARNING_MODES };
@@ -44,9 +45,12 @@ function parseQueue(text) {
   return queue;
 }
 const compact = (value) => JSON.stringify(value);
-const stateStore = (folder = botKnowledge().learning) => defineStore({ name: "learning-state", path: join(folder, "state.json"),
-  kind: "record", parse: parseObject, format: compact, empty: () => ({}) });
-const queueStore = () => defineStore({ name: "learning-suggestions", path: join(botKnowledge().learning, "suggestions.json"),
+function stateStore(folder = botKnowledge().learning) {
+  const store = folder === LEARNING_DIR ? defineStore : libraryStore;
+  return store({ name: "learning-state", path: join(folder, "state.json"),
+    kind: "record", parse: parseObject, format: compact, empty: () => ({}) });
+}
+const queueStore = () => libraryStore({ name: "learning-suggestions", path: join(botKnowledge().learning, "suggestions.json"),
   parse: parseQueue, format: compact, empty: () => [] });
 
 const today = () => new Date().toISOString().slice(0, 10);
