@@ -5,8 +5,7 @@
 //   write    changes the signed-in user's own data in a way they can see and
 //            undo: drafts, folders, flags, categories, contacts, To Do tasks,
 //            OneDrive files, an appointment without attendees in the default
-//            calendar. Follows the
-//            chat's approval mode like any other change. A To Do write is
+//            calendar. Follows the usual approval rules. A To Do write is
 //            routine only in a list of the user's own that is not shared,
 //            which the path cannot show: src/graph/todo-lists.js asks Graph
 //            before the call is approved.

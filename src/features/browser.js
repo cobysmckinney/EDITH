@@ -97,7 +97,7 @@ const definition = toolDefinition(BROWSER_TOOL_NAME,
     // Looking (snapshot, read, screenshot, wait_for, ...) changes nothing; every other operation can.
     effect: (args) => browserOperationEffect(args?.operation),
     // Saving a bookmark is a note in Orion's own list, like saving a memory:
-    // it never asks. Removing one follows the approval mode, like any change.
+    // it never asks. Removing one follows the usual approval rules.
     approval: (args) => (args?.operation === "bookmark" ? "never" : undefined),
   });
 

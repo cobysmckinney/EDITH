@@ -52,9 +52,8 @@ function colorDiffLines(text, color) {
     : line.startsWith("@@") ? color.dim(line) : line)).join("\n");
 }
 
-// edit_file's old_str/new_str are far more reviewable as a diff (real line
-// breaks, +/- markers) than as one long JSON string with \n escapes, which is
-// what a CONFIRM_TOOLS=1 approval most needs to get right.
+// Show the proposed edit as a diff with line breaks and +/- markers so
+// someone reviewing it can see exactly which lines will change.
 function formatEditFileApproval(tool, color) {
   const args = tool?.args ?? {};
   const oldStr = typeof args.old_str === "string" ? args.old_str : "";

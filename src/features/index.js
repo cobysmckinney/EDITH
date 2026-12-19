@@ -11,8 +11,8 @@
 //                desktop app). Checked once, when the process starts.
 //   definitions: tool definitions ({ type: "function", function: {...} }), optional.
 //                Host-only fields beside `function` (never sent to the model):
-//                alwaysConfirm: true  every call asks the user, whatever CONFIRM_TOOLS
-//                                     or allow rules say; refused when unattended.
+//                alwaysConfirm: true  every call asks, even with an allow rule.
+//                                     Refused when unattended.
 //                elevated: true       the approval prompt says it runs as Administrator.
 //                                     A subagent's call is refused (an assessment that
 //                                     returns elevated: true marks one call the same way).

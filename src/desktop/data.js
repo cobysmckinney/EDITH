@@ -152,10 +152,8 @@ function markResultsSeen(id) {
   writeWholeFile(path, `${newest}\n`);
 }
 
-// The approval mode a job's unattended runs work in, for the Bots page
-// editor: approvalMode is the job's own, or Works on its own for a job saved
-// before it had one (approvalModeOwn false; jobRunMode). Direct jobs run no
-// model and have none.
+// Keep legacy task restrictions in snapshots for older clients. The current
+// editor leaves this field alone, including when a task is rescheduled.
 export function jobModeView(job) {
   if (job.kind && !isBotJob(job)) return {};
   const own = jobApprovalMode(job);

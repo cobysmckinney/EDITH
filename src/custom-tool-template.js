@@ -21,7 +21,7 @@ export function customToolTemplate(name) {
 //                to decide (required)
 //   parameters   a JSON Schema object describing the arguments
 //   effect       "read-only": never changes anything, may run without asking;
-//                "mutating" (the default): asks as your approval mode says
+//                "mutating" (the default): follows your approval rules
 //   execute(args, context)  required; returns a JSON-serializable result.
 //                context.signal     an AbortSignal: stop when it aborts (Stop)
 //                context.workspace  the chat's working folder; use it instead

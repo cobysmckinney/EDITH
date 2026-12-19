@@ -4,10 +4,9 @@
 // checks and the runElevated API for other features).
 //
 // run_shell_elevated is a separate tool rather than an `elevated: true`
-// parameter on run_shell: its definition carries `alwaysConfirm` (every call
-// asks, whatever CONFIRM_TOOLS or approval rules say; deny rules still win)
-// and `elevated` (the approval prompt shows "Runs as Administrator"), so the
-// approval rules for normal run_shell never apply to elevated commands.
+// parameter on run_shell: its definition carries `alwaysConfirm` and `elevated`.
+// Every approved call shows "Runs as Administrator" and requires review.
+// A deny rule still wins, and normal run_shell rules never apply here.
 //
 // Lifecycle: the session closes after ADMIN_IDLE_MINUTES (config, default 15)
 // without commands, on admin_session close, on /new, and when the chat quits.
