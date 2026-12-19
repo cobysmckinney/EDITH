@@ -24,21 +24,18 @@
 // request is a whole "orion: mark_done({})" line; otherwise the call runs
 // as a tool and the model writes its reply after it.
 import { hostLine, isHostRequestStart, unwrapInlineCode } from "../host-requests.js";
+import { toolDefinition } from "../features/tool-definition.js";
 
 export const MARK_DONE_NAME = "mark_done";
 
-export const MARK_DONE_DEFINITION = {
-  type: "function",
-  // Not task evidence: a signal about the chat, not an effect of the task.
-  evidence: false,
-  // A subagent's work is not the chat's (src/agent/subagents.js).
-  subagents: false,
-  function: {
-    name: MARK_DONE_NAME,
-    description: "With your final reply, when the user's request is complete and nothing is pending; never to end a conversation early.",
-    parameters: { type: "object", properties: {}, additionalProperties: false },
-  },
-};
+export const MARK_DONE_DEFINITION = toolDefinition(MARK_DONE_NAME,
+  "With your final reply, when the user's request is complete and nothing is pending; never to end a conversation early.",
+  {}, null, {
+    // Not task evidence: a signal about the chat, not an effect of the task.
+    evidence: false,
+    // A subagent's work is not the chat's (src/agent/subagents.js).
+    subagents: false,
+  });
 
 // Whether this agent offers mark_done now: the host offers it and the run is
 // attended. dependencies.chatDone.offered() is read every turn.

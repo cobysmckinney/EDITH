@@ -3,6 +3,7 @@
 // useClipboard. A process without it (the terminal, a scheduled run) leaves
 // the tools out of its toolset (src/agent/settings.js), so they are absent
 // there rather than broken. Text only.
+import { toolDefinition } from "./features/tool-definition.js";
 
 export const READ_CLIPBOARD_TOOL_NAME = "read_clipboard";
 export const WRITE_CLIPBOARD_TOOL_NAME = "write_clipboard";
@@ -43,11 +44,10 @@ export async function writeClipboardTool(args = {}) {
 }
 
 export const CLIPBOARD_TOOL_DEFINITIONS = [
-  { type: "function", function: { name: READ_CLIPBOARD_TOOL_NAME,
-    description: "Read text from the clipboard.",
-    parameters: { type: "object", properties: {}, additionalProperties: false } } },
-  { type: "function", function: { name: WRITE_CLIPBOARD_TOOL_NAME,
-    description: "Replace text on the clipboard.",
-    parameters: { type: "object", properties: { text: { type: "string", maxLength: MAX_CLIPBOARD_CHARS } },
-      required: ["text"], additionalProperties: false } } },
+  toolDefinition(READ_CLIPBOARD_TOOL_NAME,
+    "Read text from the clipboard.",
+    {}, null),
+  toolDefinition(WRITE_CLIPBOARD_TOOL_NAME,
+    "Replace text on the clipboard.",
+    { text: { type: "string", maxLength: MAX_CLIPBOARD_CHARS } }, ["text"]),
 ];

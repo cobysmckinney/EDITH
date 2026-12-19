@@ -9,6 +9,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { SUBAGENTS_DIR } from "../constants.js";
+import { toolDefinition } from "../features/tool-definition.js";
 
 export const DEFAULT_SUBAGENT = "researcher";
 export const SUBAGENT_NAME_PATTERN = /^[a-z][a-z0-9_-]{0,39}$/;
@@ -187,38 +188,28 @@ export function profileLine(profile) {
 export function delegateTaskDefinition(profiles = BUILT_IN_SUBAGENTS) {
   const names = profiles.map((profile) => profile.name);
   const fallback = defaultProfileName(profiles);
-  return {
-    type: "function",
-    effect: (args) => findProfile(profiles, args?.agent)?.readOnly === true ? "read-only" : "mutating",
-    // Delegating changes nothing by itself: each call the subagent makes is
-    // approved on its own. An explicit deny rule still blocks delegation.
-    approval: "never",
-    // No further delegation from a subagent.
-    subagents: false,
-    // A container for the subagent's own calls, which record their own
-    // effects: never an action in the task record itself.
-    evidence: false,
-    function: {
-      name: "delegate_task",
-      description:
-        "Hand a self-contained task to a subagent. It works in its own context with its own tools and returns a " +
-        "structured report (findings with sources, gaps, and the host's record of any changes it made), so bulky " +
-        "material and long tool sequences stay out of this conversation: reading more than two pages or one long " +
-        "document goes to the researcher. Several delegate_task calls in one reply run at the same time: use that for " +
-        "independent pieces of work. A subagent cannot talk to the user or see this conversation, so brief it fully in " +
-        "the fields below. Its report is evidence only for what it cites; check anything you will rely on.\nSubagents:\n" + profiles.map((profile) => `- ${profileLine(profile)}`).join("\n"),
-      parameters: {
-        type: "object",
-        properties: {
-          agent: { type: "string", enum: names, description: `Which subagent to use (default ${fallback}).` },
-          task: { type: "string", description: "The goal: what to do or find out." },
-          context: { type: "string", description: "What is known: facts, exact paths and URLs, what was tried or ruled out." },
-          constraints: { type: "string", description: "Limits: scope, what not to touch, sources to prefer." },
-          report: { type: "string", description: "What the report must answer or contain." },
-        },
-        required: ["task"],
-        additionalProperties: false,
-      },
-    },
-  };
+  return toolDefinition("delegate_task",
+    "Hand a self-contained task to a subagent. It works in its own context with its own tools and returns a " +
+      "structured report (findings with sources, gaps, and the host's record of any changes it made), so bulky " +
+      "material and long tool sequences stay out of this conversation: reading more than two pages or one long " +
+      "document goes to the researcher. Several delegate_task calls in one reply run at the same time: use that for " +
+      "independent pieces of work. A subagent cannot talk to the user or see this conversation, so brief it fully in " +
+      "the fields below. Its report is evidence only for what it cites; check anything you will rely on.\nSubagents:\n" + profiles.map((profile) => `- ${profileLine(profile)}`).join("\n"),
+    {
+      agent: { type: "string", enum: names, description: `Which subagent to use (default ${fallback}).` },
+      task: { type: "string", description: "The goal: what to do or find out." },
+      context: { type: "string", description: "What is known: facts, exact paths and URLs, what was tried or ruled out." },
+      constraints: { type: "string", description: "Limits: scope, what not to touch, sources to prefer." },
+      report: { type: "string", description: "What the report must answer or contain." },
+    }, ["task"], {
+      effect: (args) => findProfile(profiles, args?.agent)?.readOnly === true ? "read-only" : "mutating",
+      // Delegating changes nothing by itself: each call the subagent makes is
+      // approved on its own. An explicit deny rule still blocks delegation.
+      approval: "never",
+      // No further delegation from a subagent.
+      subagents: false,
+      // A container for the subagent's own calls, which record their own
+      // effects: never an action in the task record itself.
+      evidence: false,
+    });
 }

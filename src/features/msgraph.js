@@ -20,12 +20,9 @@ import { sendGraphRequest, missingPermissionFor, MAX_ATTACHMENT_BYTES, MAX_UPLOA
 import { graphApprovalDetail, graphTargetsCurrent } from "../graph/approval.js";
 import { todoListReason } from "../graph/todo-lists.js";
 import { isAdminConsentError } from "../graph/oauth.js";
+import { toolDefinition as definition } from "./tool-definition.js";
 
 const megabytes = (bytes) => `${Math.round(bytes / 1_000_000)} MB`;
-
-function definition(name, description, properties = {}, required = [], extra = {}) {
-  return { type: "function", ...extra, function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } } };
-}
 
 const SIGN_IN_PARAMETERS = {
   cloud: { type: "string", enum: CLOUD_NAMES, description: "Global (commercial Microsoft 365, the default), USGov (GCC High) or USGovDoD. A government account cannot sign in to Global; ask the user when unsure." },

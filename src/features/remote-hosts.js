@@ -15,7 +15,7 @@ import { collectFacts, VOLATILE_FACTS } from "../host-facts.js";
 import { writeOutputFile } from "../output-files.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { commonTarget } from "../tool-presentation.js";
-import { toolDefinition } from "./tool-definition.js";
+import { toolDefinition as definition } from "./tool-definition.js";
 import { formatRiskLines, formatTargetLines } from "../ui-helpers.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
 import { checkRemoteCall, connectionLabel, desktopTarget, matchesScope, remoteSession, wrongTarget } from "../remote-approval.js";
@@ -39,8 +39,6 @@ const HOST_FIELDS = {
   production: { type: "boolean", description: "Every run_remote on this host asks the user first." },
   notes: { type: "string", maxLength: 1000 },
 };
-
-const definition = toolDefinition;
 
 const definitions = [
   definition("host_list", `List remote hosts in the inventory (${DATA_DIR_LABEL}/hosts.json) with transport, tags, read_only/production flags, whether a stored credential exists, and the age of their facts. Never shows secrets.`,

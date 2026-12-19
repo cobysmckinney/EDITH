@@ -7,7 +7,7 @@ import {
 import { addJob } from "../schedule.js";
 import { remoteTargets, assessRemoteCommand, connectScript } from "../remote.js";
 import { mapLimit } from "../map-limit.js";
-import { toolDefinition } from "./tool-definition.js";
+import { toolDefinition as definition } from "./tool-definition.js";
 import { resolveTargets, readHosts, isLocalHostName } from "../hosts.js";
 import { checkRemoteCall } from "../remote-approval.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
@@ -18,8 +18,6 @@ const THRESHOLDS_PARAM = {
   description: "Optional threshold overrides; anything omitted uses the defaults listed by health_check_list.",
   properties: Object.fromEntries(Object.keys(DEFAULT_THRESHOLDS).map((key) => [key, { type: "number", minimum: 0 }])),
 };
-
-const definition = toolDefinition;
 
 const definitions = [
   definition("health_check_run",

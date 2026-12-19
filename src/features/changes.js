@@ -12,7 +12,7 @@ import {
 import { STATUSES, changeLog } from "../change-records.js";
 import { TARGET_TYPES } from "../change-targets.js";
 import { commonTarget } from "../tool-presentation.js";
-import { toolDefinition } from "./tool-definition.js";
+import { toolDefinition as tool } from "./tool-definition.js";
 import { powerShellHost } from "../windows-system.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
 
@@ -45,8 +45,6 @@ const TARGET = {
   required: ["type"],
   additionalProperties: false,
 };
-
-const tool = toolDefinition;
 
 const definitions = [
   tool("change_plan",

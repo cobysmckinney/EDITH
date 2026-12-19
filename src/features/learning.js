@@ -5,6 +5,7 @@ import { createLearner } from "../learning/learner.js";
 import { searchSessions, readSessionExcerpt } from "../learning/session-index.js";
 import { listMemories, rankMemories, scopeLabel } from "../memory.js";
 import { tokenize, rankDocuments } from "../search-terms.js";
+import { toolDefinition } from "./tool-definition.js";
 
 // Auto-recall: the few memories most relevant to the current message, with
 // their text, in the per-turn notes (never the cached request prefix).
@@ -73,39 +74,19 @@ function turnNotes(state, turn = {}) {
   return notes;
 }
 
-const definitions = [{
-  type: "function",
-  function: {
-    name: "session_search",
-    description: "Search the user's saved and recovered Orion conversations by keywords, to recall how something was done before, " +
-      "what was decided, or earlier results. Returns matching sessions (id, title, date) with short snippets. Read-only.",
-    parameters: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: "Keywords, e.g. 'exchange mailbox permissions' or 'printer spooler fix'." },
-        limit: { type: "integer", minimum: 1, maximum: 10, description: "How many sessions to return (default 5)." },
-      },
-      required: ["query"],
-      additionalProperties: false,
-    },
-  },
-}, {
-  type: "function",
-  function: {
-    name: "session_read",
-    description: "Read a session_search result's messages (redacted, tool results shortened). Read-only.",
-    parameters: {
-      type: "object",
-      properties: {
-        session_id: { type: "string" },
-        query: { type: "string", description: "Start near the first match." },
-        offset: { type: "integer", minimum: 0, description: "Message index; next_offset pages on." },
-      },
-      required: ["session_id"],
-      additionalProperties: false,
-    },
-  },
-}];
+const definitions = [toolDefinition("session_search",
+  "Search the user's saved and recovered Orion conversations by keywords, to recall how something was done before, " +
+    "what was decided, or earlier results. Returns matching sessions (id, title, date) with short snippets. Read-only.",
+  {
+    query: { type: "string", description: "Keywords, e.g. 'exchange mailbox permissions' or 'printer spooler fix'." },
+    limit: { type: "integer", minimum: 1, maximum: 10, description: "How many sessions to return (default 5)." },
+  }, ["query"]), toolDefinition("session_read",
+  "Read a session_search result's messages (redacted, tool results shortened). Read-only.",
+  {
+    session_id: { type: "string" },
+    query: { type: "string", description: "Start near the first match." },
+    offset: { type: "integer", minimum: 0, description: "Message index; next_offset pages on." },
+  }, ["session_id"])];
 
 function sessionRead(args = {}) {
   try { return readSessionExcerpt(args.session_id, { query: args.query, offset: args.offset }); }

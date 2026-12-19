@@ -19,11 +19,9 @@ import { resolveTargets } from "../hosts.js";
 import { checkRemoteCall } from "../remote-approval.js";
 import { writeOutputFile } from "../output-files.js";
 import { commonTarget } from "../tool-presentation.js";
-import { toolDefinition } from "./tool-definition.js";
+import { toolDefinition as definition } from "./tool-definition.js";
 import { formatArgValue, formatGenericApproval, formatRiskLines, formatTargetLines } from "../ui-helpers.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
-
-const definition = toolDefinition;
 
 const NAME = { type: "string", description: "Script name, e.g. Get-DiskReport (letters, digits, - and _)." };
 

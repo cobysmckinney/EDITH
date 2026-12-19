@@ -18,14 +18,10 @@ import {
 import { createChatReviewer } from "../bot-chat-review.js";
 import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool, jobModeFromChat, newJobApproval } from "../schedule.js";
 import { removeScheduledJob } from "../scheduler.js";
+import { toolDefinition as definition } from "./tool-definition.js";
 
 const SCHEDULE_HELP = "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), " +
   "\"every 30m\"/\"every 2h\"/\"every 1d\", \"at 2026-09-26 09:00\" for once, or \"manual\" to run only when asked.";
-
-const definition = (name, description, properties = {}, required = [], extra = {}) => ({
-  type: "function", ...extra,
-  function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } },
-});
 
 const ID = { id: { type: "string", description: "Bot id (from bot_list or the BOTS section)." } };
 

@@ -19,6 +19,7 @@ import { execFile } from "node:child_process";
 import { runPowerShellScript } from "./powershell-run.js";
 import { psEmbeddedText } from "./powershell-quote.js";
 import { POWERSHELL_HOST } from "./constants.js";
+import { toolDefinition } from "./features/tool-definition.js";
 
 export const NOTIFY_TOOL_NAME = "notify";
 
@@ -126,22 +127,11 @@ export async function notifyExecute(args = {}, context = {}, dependencies = {}) 
     : { ok: true, title, message };
 }
 
-export const NOTIFY_TOOL_DEFINITION = {
-  type: "function",
-  function: {
-    name: NOTIFY_TOOL_NAME,
-    description:
-      "Show a desktop notification to get the user's attention, for example when a long " +
-      "task finishes while they are away or a scheduled task has something to report. " +
-      `Title and message are each limited to ${MAX_FIELD_CHARS} characters.`,
-    parameters: {
-      type: "object",
-      properties: {
-        title: { type: "string", description: "Notification title. Defaults to \"Orion\"." },
-        message: { type: "string", description: "Notification body text." },
-      },
-      required: ["message"],
-      additionalProperties: false,
-    },
-  },
-};
+export const NOTIFY_TOOL_DEFINITION = toolDefinition(NOTIFY_TOOL_NAME,
+  "Show a desktop notification to get the user's attention, for example when a long " +
+    "task finishes while they are away or a scheduled task has something to report. " +
+    `Title and message are each limited to ${MAX_FIELD_CHARS} characters.`,
+  {
+    title: { type: "string", description: "Notification title. Defaults to \"Orion\"." },
+    message: { type: "string", description: "Notification body text." },
+  }, ["message"]);
