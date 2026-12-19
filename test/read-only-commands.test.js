@@ -1,9 +1,5 @@
-// The admin pack's one read-only test (src/read-only-commands.js), as its
-// three callers reach it: custom health checks, run_remote on a read-only
-// host and change_preview. Every case the earlier per-caller tables were
-// tested with runs through it here, together with the commands those tables
-// judged differently; each such case says what was decided. Nothing reaches
-// a remote host and no command runs: commands are only parsed.
+// PowerShell checks shared by custom health checks and read-only hosts.
+// These cases parse commands locally without contacting a remote host.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixtureHome } from "./helpers/fixture-home.js";
@@ -15,7 +11,6 @@ const { bashReadOnlyProblem, parsedReadOnlyProblem, readOnlyCommandProblem } = r
 const { disposeScriptCheck } = await import("../src/script-check.js");
 const health = await import("../src/health.js");
 const remote = await import("../src/remote.js");
-const changes = await import("../src/changes.js");
 const hosts = await import("../src/hosts.js");
 teardown(disposeScriptCheck);
 
@@ -29,17 +24,6 @@ const element = (text) => {
 };
 const isCmdlet = (name) => /^[a-z]+-[a-z]/i.test(name) && !/[\\/.]/.test(name);
 const parsedCommand = (name, args) => ({ name, resolved: name, kind: isCmdlet(name) ? "cmdlet" : "application", elements: args.map(element) });
-
-// The parsed verdict of one command as each caller reaches it: the health
-// checks and run_remote through parsedReadOnlyProblem, change_preview
-// through classifyPreviewCommand (for a command that does not honor -WhatIf).
-function verdicts(name, args) {
-  const command = parsedCommand(name, args);
-  return {
-    remote: readOnly.parsedReadOnlyProblem({ commands: [command], dynamic: [] }, "") === null,
-    preview: changes.classifyPreviewCommand(command).blocking === false,
-  };
-}
 
 // [command, ...arguments, read-only?]
 const PARSED_CASES = [
@@ -91,7 +75,6 @@ const PARSED_CASES = [
     ["ipconfig", "/all"], ["ipconfig"], ["arp", "-a"], ["nbtstat", "-n"], ["dcdiag", "/test:dns"], ["klist"],
     ["nltest", "/dsgetdc:corp", "/force"], ["nltest", "/sc_query:corp", "/server:dc01"], ["repadmin", "/showrepl", "dc01", "/csv"],
     ["repadmin", "/replsummary", "/errorsonly"], ["query", "user", "/server:rds01"], ["arp", "-a", "-v"]].map((words) => [...words, true]),
-  // From the change_preview tests.
   ...[["reg.exe", "add", "HKLM\\X"], ["sc.exe", "config", "Spooler", "start=", "disabled"], ["auditpol.exe", "/set", "/subcategory:Logon"],
     ["icacls.exe", "C:\\Data", "/grant", "Everyone:F"], ["icacls.exe", "C:\\Data", "$rights"], ["icacls.exe", "C:\\Data", "@more"],
     ["icacls.exe", "--%", "C:\\Data /grant Everyone:F"], ["icacls.exe", "C:\\Data", "-grant", "Everyone:F"],
@@ -106,15 +89,12 @@ const PARSED_CASES = [
 // Commands the earlier tables judged differently, with what was decided
 // (src/read-only-commands.js says why next to each entry).
 const DECIDED_CASES = [
-  // change_preview accepted these programs; run_remote did not know them.
   ["reg", "query", "HKLM\\SOFTWARE", "/s", true], ["sc", "query", "Spooler", true], ["auditpol", "/list", "/subcategory:*", true],
   ["bcdedit", "/enum", true], ["bcdedit", true], ["netsh", "int", "ip", "show", "config", true], ["dism", "/online", "/get-packages", "/format:table", true],
   // ... now read under the stricter of the two ways of reading arguments.
   ["auditpol", "/get", "/category:*", "/set", false], ["auditpol", "/get", "@more", false], ["bcdedit", "/enum", "/set", false],
   ["gpresult", "/f", false], ["gpresult", "/x", "out.xml", false], ["netsh", "exec", "C:\\x.txt", "show", false], ["netsh", "-r", "dc01", "advfirewall", "show", false],
-  // run_remote accepted these programs; change_preview did not know them.
   ["ping", "web01", true], ["nslookup", "web01", true], ["netstat", "-ano", true], ["tasklist", "/svc", true], ["repadmin", "/showrepl", true], ["nltest", "/dsgetdc:corp", true],
-  // ipconfig: change_preview's rule, the stricter.
   ["ipconfig", "/allcompartments", false], ["ipconfig", "/all", "extra", false],
   // A program outside System32 could be anything.
   ["C:\\Tools\\ping.exe", "web01", false], [".\\ipconfig.exe", "/all", false], ["C:\\Windows\\System32\\ipconfig.exe", "/all", true],
@@ -143,11 +123,12 @@ const DECIDED_CASES = [
   ["Import-Module", "x.ps1", false], ["Import-Module", "$path", false], ["Import-Module", "-Assembly", "x", false], ["Import-Module", "@m", false],
 ];
 
-test("one verdict per parsed command for run_remote, the health checks and change_preview", () => {
+test("read-only verdicts for run_remote and health checks", () => {
   for (const words of [...PARSED_CASES, ...DECIDED_CASES]) {
     const expected = words.at(-1);
     const [name, ...args] = words.slice(0, -1);
-    assert.deepEqual(verdicts(name, args), { remote: expected, preview: expected }, words.slice(0, -1).join(" "));
+    const command = parsedCommand(name, args);
+    assert.equal(parsedReadOnlyProblem({ commands: [command], dynamic: [] }, "") === null, expected, words.slice(0, -1).join(" "));
   }
 });
 
@@ -169,11 +150,9 @@ test("method calls and redirections: one rule for every caller", () => {
     ["WriteAllText", true, false], ["Create", true, false], ["OpenWrite", true, false], ["GetTempPath", true, true], ["OpenRead", true, true], ["Combine", true, true]]) {
     const member = { name, static: isStatic };
     assert.equal(readOnly.parsedReadOnlyProblem(parsed({ members: [member] }), "") === null, expected, name);
-    assert.equal(changes.classifyPreviewCommand({ kind: isStatic ? "static_method" : "method", name }).blocking === false, expected, name);
   }
   for (const [target, expected] of [["$null", true], ["$NULL", true], ["C:\\out.txt", false], ["out.txt", false], ["$path", false]]) {
     assert.equal(readOnly.parsedReadOnlyProblem(parsed({ redirects: [{ target }] }), "") === null, expected, target);
-    assert.equal(changes.classifyPreviewCommand({ kind: "redirect", target }).blocking === false, expected, target);
   }
   assert.match(readOnly.parsedReadOnlyProblem(parsed({ truncated: true }), ""), /too long to check/);
 });
@@ -187,12 +166,10 @@ test("constructors and conversions are read-only only for types that stay in mem
     ["[System.Collections.Generic.Dictionary[string,object]]::new()", true], ["[datetime]::new(2024, 1, 1)", true]]) {
     const member = { name: "new", static: true, text };
     assert.equal(readOnly.parsedReadOnlyProblem(parsed({ members: [member] }), "") === null, expected, String(text));
-    assert.equal(changes.classifyPreviewCommand({ kind: "static_method", name: "new", text }).blocking === false, expected, String(text));
   }
   for (const [type, expected] of [[{ name: "IO.StreamWriter" }, false], [{ name: "System.IO.FileStream" }, false], [{ name: "IO.Pipes.NamedPipeServerStream" }, false],
     [{ name: "int" }, true], [{ name: "datetime" }, true], [{ name: "IO.FileInfo" }, true], [{ name: "IO.StreamWriter", member: "Null" }, true]]) {
     assert.equal(readOnly.parsedReadOnlyProblem(parsed({ types: [type] }), "") === null, expected, type.name);
-    if (!type.member) assert.equal(changes.classifyPreviewCommand({ kind: "type", name: type.name }).blocking === false, expected, type.name);
   }
 });
 
@@ -444,7 +421,6 @@ test("the PowerShell read-only gate judges assignments, longer parameter names a
     [{ target: "variable", variable: "" }, false], [{ target: "variable" }, false], [{}, false],
   ]) {
     assert.equal(problem({ assignments: [assignment] }) === null, expected, JSON.stringify(assignment));
-    assert.equal(changes.classifyPreviewCommand({ ...assignment, kind: "assignment" }).blocking === false, expected, JSON.stringify(assignment));
   }
   assert.match(problem({ assignments: [{ target: "variable", variable: "C:\\Users\\Public\\x.txt" }] }), /setting \$\{C:\\Users\\Public\\x\.txt\} \(an item of a drive, not a variable\)/);
   assert.match(problem({ assignments: [{ target: "other", text: "$f.IsReadOnly = $true" }] }), /setting a property or an element \(\$f\.IsReadOnly = \$true\)/);
@@ -473,7 +449,8 @@ test("the PowerShell read-only gate judges assignments, longer parameter names a
   ]) {
     const expected = words.at(-1);
     const [name, ...args] = words.slice(0, -1);
-    assert.deepEqual(verdicts(name, args), { remote: expected, preview: expected }, words.slice(0, -1).join(" "));
+    const command = parsedCommand(name, args);
+    assert.equal(parsedReadOnlyProblem({ commands: [command], dynamic: [] }, "") === null, expected, words.slice(0, -1).join(" "));
   }
 });
 

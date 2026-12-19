@@ -81,8 +81,6 @@ export const WRITTEN_FOR_64 = /* @__PURE__ */ Object.freeze({
   skillMetadataFence: "edith-skill-metadata",
   // Bot notebook versions in the data folder (src/bots.js).
   notebookHeader: "edith-notebook",
-  // A stored script's origin; the model is told "orion" (src/scripts.js).
-  scriptOrigin: "edith",
   // Data exports: 6.4 imports only these names (src/data-transfer.js).
   exportManifest: "edith-export.json",
   exportDataFolder: "edith-data",

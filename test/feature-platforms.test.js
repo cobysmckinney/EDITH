@@ -13,7 +13,7 @@ const { default: bots } = await import("../src/features/bots.js");
 // Every feature declaration, whatever this platform loads.
 const allFeatures = [shellSession, bots, ...Object.values(await pack.importWindowsAdminFeatures())];
 
-const WINDOWS_GROUPS = ["admin", "changes", "eventlog", "health", "hosts", "scripts"];
+const WINDOWS_GROUPS = ["admin", "eventlog", "health", "hosts", "powershell"];
 
 test("supportsPlatform: no platforms means every platform", () => {
   assert.equal(features.supportsPlatform({ name: "x" }, "linux"), true);
@@ -34,6 +34,8 @@ test("win32: every Windows admin group is declared", () => {
   const kept = features.featuresForPlatform(allFeatures, "win32");
   const groups = features.collectFeatureGroups(kept).map((group) => group.id);
   for (const id of WINDOWS_GROUPS) assert.ok(groups.includes(id), id);
+  assert.equal(groups.includes("scripts"), false);
+  assert.equal(groups.includes("changes"), false);
 });
 
 test("this platform's catalog, tools and handlers agree with the platform filter", async () => {
@@ -41,12 +43,17 @@ test("this platform's catalog, tools and handlers agree with the platform filter
   const ids = toolsets.TOOL_GROUPS.map((group) => group.id);
   for (const id of WINDOWS_GROUPS) assert.equal(ids.includes(id), windows, id);
   const names = new Set(TOOL_DEFINITIONS.map((definition) => definition.function.name));
-  for (const tool of ["health_check_run", "change_plan", "event_log_query", "script_run", "run_remote", "run_shell_elevated"]) {
+  for (const tool of ["health_check_run", "check_script", "event_log_query", "run_remote", "run_shell_elevated"]) {
     assert.equal(names.has(tool), windows, tool);
   }
   const states = features.createFeatureStates("platform-test");
   const handlers = features.bindFeatureHandlers(states, "platform-test");
   assert.equal(typeof handlers.health_check_run === "function", windows);
+  for (const name of ["script_save", "script_list", "script_show", "script_run", "script_test", "script_generate_tests", "script_delete", "script_export",
+    "change_plan", "change_snapshot", "change_preview", "change_apply", "change_verify", "change_rollback", "change_log"]) {
+    assert.equal(names.has(name), false, name);
+    assert.equal(Object.hasOwn(handlers, name), false, name);
+  }
   await features.disposeFeatureStates(states);
   // Saved sessions from another platform keep loading; unknown ids drop out.
   assert.deepEqual(toolsets.normalizeToolGroups(["health", "bots"]), windows ? ["health", "bots"] : ["bots"]);
@@ -56,7 +63,7 @@ test("the Windows admin pack loads only on win32, and every pack feature says so
   assert.deepEqual(await pack.loadWindowsAdminPack("linux"), {});
   assert.deepEqual(await pack.loadWindowsAdminPack("darwin"), {});
   const features = await pack.loadWindowsAdminPack("win32");
-  assert.equal(Object.keys(features).length, 7);
+  assert.equal(Object.keys(features).length, 5);
   for (const feature of Object.values(features)) assert.deepEqual(feature.platforms, ["win32"], feature.name);
   assert.equal(pack.windowsAdminAvailable(), process.platform === "win32");
 });

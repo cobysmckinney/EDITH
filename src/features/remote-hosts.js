@@ -20,7 +20,7 @@ import { formatRiskLines, formatTargetLines } from "../ui-helpers.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
 import { checkRemoteCall, matchesScope, remoteSession, wrongTarget } from "../remote-approval.js";
 
-// The chat's PSSession cache (shared with script_run host and remote changes).
+// The chat's PSSession cache.
 const winrm = chatWinRm;
 
 const HOST_FIELDS = {
@@ -138,11 +138,9 @@ function hostList(args = {}) {
 // ---------------------------------------------------------------------------
 // Inventory changes that take protection away
 //
-// read_only and production decide what run_remote, script_run and remote
-// changes may do on a host, so the model must not be able to drop them, or
-// reach the same machine around them, without the user: such a host_update
-// or host_add always asks (whatever CONFIRM_TOOLS or allow rules say) and is
-// refused in an unattended run.
+// read_only and production decide what run_remote may do on a host,
+// so dropping a protection or bypassing it on the same machine through
+// host_update or host_add always asks and is refused in an unattended run.
 
 const PROTECTIONS = [["read_only", "read-only"], ["production", "production"]];
 // Where Orion connects and as which account.
@@ -300,8 +298,8 @@ function guardScopedTask(tool, state) {
   if (["host_test", "host_facts"].includes(name)) {
     const host = getHost(name === "host_facts" ? args.host : args.name);
     if (host && matchesScope(state.scope, [host])) return;
-  } else if (!name.startsWith("host_") && !name.startsWith("change_") && !name.startsWith("health_") &&
-      !["script_run", "event_log_query", "run_shell", "run_shell_elevated"].includes(name)) return;
+  } else if (!name.startsWith("host_") && !name.startsWith("health_") &&
+      !["event_log_query", "run_shell", "run_shell_elevated"].includes(name)) return;
   return { refuse: wrongTarget().blocked };
 }
 

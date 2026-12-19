@@ -22,8 +22,8 @@
 //                                     of those or nothing, for a tool whose operations
 //                                     differ (the browser's bookmark never asks).
 //                approvalDetail(args, context) → { approval_text, risk? } | null: the
-//                                     text an approval shows for this call (the change
-//                                     record behind an id); null keeps the usual text.
+//                                     text an approval shows for this call. Return null
+//                                     to keep the usual text.
 //                formatApproval(request, color) → text: the approval text, built from
 //                                     the request the dispatcher asks with ({ name, args,
 //                                     risk, targets, details }: preflight details and
@@ -37,7 +37,7 @@
 //                shellCommand: "remote" the `command` argument runs on other hosts:
 //                                     Always allow saves that exact command, on any host.
 //                subagents: false     subagents never get the tool (it changes Orion
-//                                     itself: its configuration, hosts, scripts, bots).
+//                                     itself: its configuration, hosts, bots).
 //                effect: (args) => "read-only" | "mutating" computes one call's effect
 //                from its arguments (a tool with looking and acting operations);
 //                such a tool is not listed in readOnly.
@@ -233,8 +233,8 @@ const admin = await loadWindowsAdminPack();
 // Order is the tool definition order in requests; keep it stable. batchLedger
 // is first: its "batch" group keeps its place at the top of the catalog.
 // New features go last, so the tools before them keep their place.
-const ALL_FEATURES = [batchLedger, shellSession, admin.scriptCheck, admin.health, admin.windowsEvents, admin.changes, learning,
-  admin.scripts, admin.elevation, admin.remoteHosts, bots, browser, msgraph, skillEdit, documents, artifacts].filter(Boolean);
+const ALL_FEATURES = [batchLedger, shellSession, admin.scriptCheck, admin.health, admin.windowsEvents, learning,
+  admin.elevation, admin.remoteHosts, bots, browser, msgraph, skillEdit, documents, artifacts].filter(Boolean);
 
 // Whether a feature declaration supports a platform (see `platforms` above).
 export function supportsPlatform(feature, platform = process.platform) {
@@ -425,7 +425,7 @@ export function withFeatureParameters(definitions) {
 // belong to those features' dispatch hooks. The same object when it has none,
 // and the same copy every time for one call's args: preflight, assess and
 // handler must see one object, because what a call was approved against
-// (script_run's script hash, change_*'s elevation) is keyed by it.
+// (such as a remote host's identity) is keyed by it.
 const ownArgsCopies = new WeakMap();
 export function ownToolArgs(name, args) {
   if (!args || typeof args !== "object") return args;

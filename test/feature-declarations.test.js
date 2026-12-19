@@ -30,7 +30,7 @@ test("the core approval, subagent, schedule and desktop modules name no Windows 
     for (const definition of feature.definitions ?? []) names.add(definition.function.name);
     for (const kind of Object.keys(feature.jobKinds ?? {})) names.add(kind);
   }
-  assert.ok(names.has("run_remote") && names.has("script_run") && names.has("health"));
+  assert.ok(names.has("run_remote") && names.has("check_script") && names.has("health"));
   for (const file of ["src/ui-helpers.js", "src/approvals.js", "src/agent/subagents.js", "src/schedule.js", "src/desktop/data.js"]) {
     const text = readFileSync(join(root, file), "utf8");
     for (const name of names) assert.doesNotMatch(text, new RegExp(`\\b${name}\\b`), `${file} names ${name}`);
@@ -67,12 +67,6 @@ test("pack tools keep their approval text, now declared by their features", { sk
     "$ Get-Service\n  cwd: C:\\x\n  timeout: 5000ms");
   assert.equal(formatToolApproval({ name: "run_remote", args: { hosts: ["web01", "web02"], command: "uptime", timeout_ms: 1000, parallel: 2 } }),
     "Targets: web01, web02\n\n$ uptime\n  timeout per host: 1000ms\n  parallel: 2");
-  assert.equal(formatToolApproval({ name: "script_run", args: { name: "Get-Disk" }, details: { version: 2, parameters: { Drive: "C" } } }),
-    "Run saved script: Get-Disk v2\n  -Drive \"C\"");
-  assert.equal(formatToolApproval({ name: "script_test", args: { name: "Get-Disk" }, details: { tests_file: "Get-Disk.Tests.ps1" } }),
-    "Test saved script: Get-Disk (Pester tests may run it)\n  Pester runs tests/Get-Disk.Tests.ps1; its risks are listed with the script's");
-  // A save with text has no import details: the generic text.
-  assert.equal(formatToolApproval({ name: "script_save", args: { name: "X", text: "Get-Date" } }), "script_save\n  name: X\n  text: Get-Date");
 });
 
 test("subagents never get the tools features mark subagents: false", () => {
@@ -83,7 +77,7 @@ test("subagents never get the tools features mark subagents: false", () => {
   }
   const marked = TOOL_DEFINITIONS.filter((definition) => definition.subagents === false).map((definition) => definition.function.name);
   for (const name of ["schedule_task", "update_scheduled_task", "cancel_scheduled_task", "bot_create", "batch_export", "update_skill"]) assert.ok(marked.includes(name), name);
-  if (windows) for (const name of ["shell_session", "run_shell_elevated", "admin_session", "host_credential_set", "script_save", "health_schedule"]) assert.ok(marked.includes(name), name);
+  if (windows) for (const name of ["shell_session", "run_shell_elevated", "admin_session", "host_credential_set", "health_schedule"]) assert.ok(marked.includes(name), name);
   // Built-in tools are still left out by name.
   assert.equal(availableToSubagents({ function: { name: "memory_save" } }), false);
   assert.equal(availableToSubagents({ function: { name: "web_fetch" } }), true);

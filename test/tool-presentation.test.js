@@ -24,7 +24,7 @@ test("no built-in or feature tool's step shows its raw tool name", () => {
 
 test("src/repl-style.js names no feature tool: features label their own steps", () => {
   const source = readFileSync(new URL("../src/repl-style.js", import.meta.url), "utf8");
-  for (const name of [...featureToolNames(), "graph_request", "bot_create", "script_run", "host_add", "update_skill"]) {
+  for (const name of [...featureToolNames(), "graph_request", "bot_create", "check_script", "host_add", "update_skill"]) {
     assert.doesNotMatch(source, new RegExp(`\\b${name}\\b`), name);
   }
   assert.doesNotMatch(source, /BROWSER_LABELS|graphTarget/);
@@ -38,7 +38,7 @@ test("labels kept their targets after moving into the features", () => {
   assert.equal(describeTool({ name: "delegate_task", args: { agent: "researcher" } }), "Subagent researcher");
   if (featureToolNames().includes("run_remote")) {
     assert.equal(describeTool({ name: "run_remote", args: { hosts: ["a", "b"], command: "secret" } }), "Running on hosts · a, b");
-    assert.equal(describeTool({ name: "script_run", args: { name: "cleanup" } }), "Running saved script · cleanup");
+    assert.equal(describeTool({ name: "check_script", args: {} }), "Checking script");
   }
 });
 

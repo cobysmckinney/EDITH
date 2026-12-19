@@ -23,10 +23,8 @@ const { readProviders } = await import("../src/providers.js");
 const { readApprovalRules } = await import("../src/approvals.js");
 const { createBookmarkStore, BOOKMARKS_PATH } = await import("../src/browser/bookmarks.js");
 const { readHosts, readFacts, HOSTS_PATH, factsPath } = await import("../src/hosts.js");
-const { readScriptMeta, scriptFiles } = await import("../src/scripts.js");
 const { readSubagentSettings, subagentSettingsPath } = await import("../src/subagents/settings.js");
 const health = await import("../src/health.js");
-const { loadRecord, recordDir } = await import("../src/change-records.js");
 const { createTokenStore, GRAPH_DIR } = await import("../src/graph/token-store.js");
 const { SCHEDULE_PATH, MEMORY_DIR, SKILLS_DIR, BOTS_DIR, USAGE_PATH, SESSION_DIR } = await import("../src/constants.js");
 const { readJobs } = await import("../src/schedule.js");
@@ -237,16 +235,12 @@ const STORES = [
     good: JSON.stringify({ hosts: [{ name: "web01", address: "web01.example", transport: "ssh", os: "linux", auth: "key", tags: [] }] }) },
   { name: "host facts", file: factsPath("web01"), read: () => readFacts("web01"),
     good: JSON.stringify({ host: "web01", observed_at: null, facts: {}, notes: [{ note: "Patched on Fridays", provenance: "user-explicit" }], history: [] }) },
-  { name: "script metadata", file: scriptFiles("Get-Report").meta, read: () => readScriptMeta("Get-Report"),
-    good: JSON.stringify({ name: "Get-Report", description: "A report", version: 3, runs: 2 }) },
   { name: "subagent settings", file: subagentSettingsPath(SUBAGENTS_DIR), read: () => readSubagentSettings().settings,
     good: JSON.stringify({ enabled: false, profiles: {} }) },
   { name: "health checks", file: join(health.HEALTH_DIR, "checks.json"), read: () => health.readCustomChecks(),
     good: JSON.stringify({ checks: [{ name: "disk", command: "Get-PSDrive C" }] }) },
   { name: "health baseline", file: health.BASELINE_PATH, read: () => health.readBaseline(),
     good: JSON.stringify({ created_at: "2026-01-01T00:00:00.000Z", checks: { disk: { status: "ok" } } }) },
-  { name: "change record", file: join(recordDir("CHG-20260101-001"), "change.json"), read: () => loadRecord("CHG-20260101-001"),
-    good: JSON.stringify({ id: "CHG-20260101-001", title: "Set a value", status: "applied", history: [] }) },
   { name: "Microsoft 365 account summary", file: join(GRAPH_DIR, "account.json"), record: true, read: () => tokenStore.readAccount(),
     good: JSON.stringify({ username: "user@example.com", name: "User", cloud: "Global", tenant: "common", permissions: [], signed_in_at: "" }),
     setup: () => { mkdirSync(GRAPH_DIR, { recursive: true }); writeFileSync(join(GRAPH_DIR, "token.bin"), "sealed"); } },
@@ -627,7 +621,6 @@ const WHOLE_FILE_WRITERS = new Map([
   ["graph/token-store.js", "the sign-in's stamp"],
   ["learning/skill-store.js", "a skill version kept in history"],
   ["learning/session-index-store.js", "the search index, a cache rebuilt from the sessions"],
-  ["scripts.js", "a script's text"],
   ["session-listing-store.js", "the History listing, a cache rebuilt from the sessions"],
 ]);
 
