@@ -46,7 +46,7 @@
 // (scripts/release-sign.js). Node.js built-ins and src/update only.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { argument, isMain } from "./cli.js";
 import { assetReference, assetUrl, DEFAULT_CONTENT_URL, envelopeText, parseEnvelope, RELEASE_ASSET_URL } from "../src/update/release-envelope.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
@@ -294,11 +294,6 @@ export async function bridgeTarget(state, bytes, signature, { keepDays = BRIDGE_
 
 // --- Command line ------------------------------------------------------------
 
-function argument(argv, name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] ?? "" : null;
-}
-
 function channelsArg(value) {
   const channels = [...new Set(String(value ?? "stable,beta").split(",").map((item) => item.trim()).filter(Boolean))];
   if (!channels.length || channels.some((channel) => !CHANNELS.includes(channel))) throw new Error("Name the channels: stable, beta or stable,beta.");
@@ -339,6 +334,6 @@ export async function main(argv = process.argv.slice(2), { env = process.env } =
   throw new Error(USAGE);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main().catch((error) => { console.error(`release-state: ${error.message}`); process.exitCode = 1; });
 }

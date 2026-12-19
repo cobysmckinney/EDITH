@@ -35,8 +35,8 @@
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { argument, isMain } from "./cli.js";
 import { assetReference, assetUrl, DEFAULT_CONTENT_URL, parseEnvelope, RELEASE_ASSET_URL } from "../src/update/release-envelope.js";
 import { hasValidSignature, needsSignature } from "./code-signing.js";
 import { readInstalledRelease, sameCommit } from "./verify-install.js";
@@ -143,11 +143,6 @@ export function unsignedScripts(directory, verify) {
   return files(directory).filter((path) => needsSignature(path) && !verify(path));
 }
 
-function argument(argv, name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] ?? "" : null;
-}
-
 async function main(argv = process.argv.slice(2)) {
   const [command] = argv;
   if (command === "serve") {
@@ -183,6 +178,6 @@ async function main(argv = process.argv.slice(2)) {
   throw new Error("Usage: node scripts/release-candidate.js serve|check-active|bridge-test|check-signatures ...");
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main().catch((error) => { console.error(`release-candidate: ${error.message}`); process.exitCode = 1; });
 }

@@ -19,6 +19,7 @@ import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { argument, isMain } from "./cli.js";
 import { displayVersion } from "../src/update/version-scheme.js";
 
 const COMMIT = /^[0-9a-f]{7,40}$/;
@@ -109,11 +110,6 @@ function repositoryRoot() {
   return fileURLToPath(new URL("../", import.meta.url));
 }
 
-function argument(argv, name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] ?? "" : null;
-}
-
 // GitHub Actions shows ::warning:: lines on the run's summary page.
 const warn = (message) => console.log(process.env.GITHUB_ACTIONS ? `::warning::${message}` : `Warning: ${message}`);
 
@@ -137,7 +133,7 @@ export async function main(argv = process.argv.slice(2), steps = {}) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main().catch((error) => {
     console.error(process.env.GITHUB_ACTIONS ? `::error::${error.message.split("\n")[0]}` : `Verification failed: ${error.message}`);
     if (process.env.GITHUB_ACTIONS) console.error(error.message);

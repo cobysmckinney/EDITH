@@ -48,6 +48,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { argument, isMain } from "./cli.js";
 import { readTar, sourceArchive } from "./release-build.js";
 import { datedManifest, signReleaseFolder } from "./release-sign.js";
 import { signManifest } from "./release-manifests.js";
@@ -646,11 +647,6 @@ export function summaryMarkdown(report) {
   return `${lines.join("\n")}\n`;
 }
 
-function argument(argv, name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] ?? "" : null;
-}
-
 async function main(argv = process.argv.slice(2)) {
   const mode = argument(argv, "--mode");
   const work = resolve(argument(argv, "--work") ?? join(process.env.RUNNER_TEMP ?? ".", `upgrade-e2e-${mode}`));
@@ -669,6 +665,6 @@ async function main(argv = process.argv.slice(2)) {
   if (!report.ok) process.exitCode = 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main().catch((error) => { console.error(`upgrade-e2e: ${error.message}`); process.exitCode = 1; });
 }

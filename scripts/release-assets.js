@@ -30,7 +30,7 @@ import { removeTreeSync } from "../src/core/remove-tree.js";
 import { join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
-import { fileURLToPath } from "node:url";
+import { argument, isMain } from "./cli.js";
 
 // Where the files are served now: the address installed copies use.
 export const CONTENT_URL = "https://agent.ascii.computer/content/";
@@ -262,20 +262,15 @@ export async function syncReleases({ which, work, target = null, repo = REPOSITO
   return results;
 }
 
-function option(argv, name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] ?? "" : null;
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2);
-  const work = option(argv, "--work");
+  const work = argument(argv, "--work");
   if (!work) {
     console.error("Usage: node scripts/release-assets.js --which runtime|model|both --work <folder> [--target <commit>] [--repo <owner/name>] [--dry-run]");
     process.exit(2);
   }
-  syncReleases({ which: option(argv, "--which") ?? "both", work: resolve(work), target: option(argv, "--target"),
-    repo: option(argv, "--repo") || REPOSITORY, dryRun: argv.includes("--dry-run") })
+  syncReleases({ which: argument(argv, "--which") ?? "both", work: resolve(work), target: argument(argv, "--target"),
+    repo: argument(argv, "--repo") || REPOSITORY, dryRun: argv.includes("--dry-run") })
     .then(() => removeTreeSync(resolve(work)))
     .catch((error) => { console.error(error.message); process.exitCode = 1; });
 }
