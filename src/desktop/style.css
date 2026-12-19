@@ -604,7 +604,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .continuing-text, .folder-name, .model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .continuing-chip .link-button { flex-shrink: 0; padding: 0; border: 0; background: none; color: var(--attention); font-size: var(--t-small); text-decoration: underline; cursor: pointer; }
 
-/* A Done chat opened from History. */
+/* A completed conversation opened again. */
 .done-banner { gap: 12px; margin: 0 0 20px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 
 #composer { position: relative; z-index: 3; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 20px; background: var(--panel); box-shadow: 0 2px 6px var(--shadow), 0 12px 30px -12px var(--shadow); }
@@ -839,9 +839,6 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .search-field input { border: 0; min-height: 0; padding: 0; background: transparent; font-size: var(--t-ui); }
 .search-field input:focus-visible { outline: 0; }
 .browser-bookmark-detail, .browser-download-detail, .artifact-detail { font-size: var(--t-small); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The searched words: in History's rows, and in a chat opened from a search
-   (the CSS Custom Highlight API; see history-search.js). */
-::highlight(search-hit) { background-color: var(--attention-tint); color: var(--ink); }
 
 .rows { display: flex; flex-direction: column; }
 .rows > .row + .row, .settings-card > * + :where(:not(.load-error)) { border-top: 1px solid var(--line); }

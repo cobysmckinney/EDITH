@@ -1,5 +1,5 @@
 // Where things show in the window: the chat in view, the place open over it
-// (Settings, History...: one at a time), the right panel with the chat's
+// (Settings, Usage...: one at a time), the right panel with the chat's
 // browser or its files beside it or with the whole place (solo), and the
 // sidebar, which gives way to the panel when the window is narrow. The
 // rules live in panel-view.js and workspace-view.js.
@@ -90,7 +90,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   // The place open over the chat (a page id: 'settings', 'history'...), or null.
   const [place, showPlace] = useState(null);
   // An IPC reply from an earlier choice must not reopen a bot over a
-  // different bot, History or an editor, even on the same page.
+  // different bot, Usage or an editor, even on the same page.
   const [visits] = useState(latestOnly);
   const setPlace = next => { visits.start(); finishFind(); showPlace(next); };
   const placeRef = useLatest(place);

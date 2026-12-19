@@ -28,7 +28,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     const draft = drafts.current.get(chatId);
     return draft?.text || draft?.attachments?.length ? draft : storeRef.current.chats[chatId]?.restoreInput ?? draft;
   }, [store.draftRevision]);
-  const [workspacePrompt, setWorkspacePrompt] = useState(null); // { sessionId, query }: resuming it asks first
+  const [workspacePrompt, setWorkspacePrompt] = useState(null); // { sessionId }: resuming it asks first
   // Discard only after a confirmed close, including a removed specialist.
   useEffect(() => {
     for (const map of [drafts.current, scrolls.current]) {
@@ -42,7 +42,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     dispatch({ type: 'restore-unsent', chatId, text, attachments, nonce: Date.now() });
   }, []);
   const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(error => report(error, chatId)); }, []);
-  // "<title>" is Done and in History, with Undo (board M2): { chatId, title,
+  // "<title>" is Done, with Undo (board M2): { chatId, title,
   // byOrion } or null. byOrion: Orion marked it Done (#748).
   const [doneNotice, setDoneNotice] = useState(null);
   useEffect(() => {
@@ -50,7 +50,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     const timer = setTimeout(() => setDoneNotice(null), DONE_NOTICE_MS);
     return () => clearTimeout(timer);
   }, [doneNotice]);
-  // Done (settled true) moves the chat to History and Orion shows a new
+  // Done (settled true) saves the conversation and Orion shows a new
   // chat, which the main process picks; false brings it back. From the
   // sidebar's menu and the chat's header.
   const settle = useCallback((chatId, settled) => {
@@ -84,20 +84,18 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     api.chats.close(chatId).catch(error => report(error, chatId));
   }, []);
 
-  // query: the words a History search found it by; the chat opens at them.
-  const resume = useCallback(async (sessionId, here = false, query = '') => {
+  const resume = useCallback(async (sessionId, here = false) => {
     const stillHere = beginVisit();
     const current = reusableChat(storeRef.current, savedDraft(storeRef.current.selectedChatId));
     try {
       const chatId = current ? (await api.chats.resume(current.id, sessionId, here)).chatId : (await api.chats.openSession(sessionId, here)).id;
       if (!stillHere()) return;
       setWorkspacePrompt(null);
-      pages.revealIn(chatId, query);
       showChat(chatId, false);
     } catch (error) {
       // A session from another workspace asks before resuming here.
       if (!here && error.message.includes('different workspace')) {
-        if (stillHere()) setWorkspacePrompt({ sessionId, query });
+        if (stillHere()) setWorkspacePrompt({ sessionId });
       } else report(error);
     }
   }, []);
@@ -212,7 +210,6 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     },
     saveScroll: (chatId, value) => scrolls.current.set(chatId, value),
     consumeCompose: pages.consumeCompose,
-    consumeReveal: pages.consumeReveal,
     inputRestored: (chatId, nonce) => dispatch({ type: 'input-restored', chatId, nonce }),
     // View or Undo on a "learned" notice in a chat.
     // A bot's notebook update (kind 'notebook', name: the bot's id) opens

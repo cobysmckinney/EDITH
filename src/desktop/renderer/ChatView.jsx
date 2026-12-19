@@ -26,7 +26,6 @@ import { useChatActions } from './chat-actions.js';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
 import { findAnchor, scrollToAnchor, followsAfterScroll } from './scroll-anchor.js';
-import { searchWords, bestMatch, revealMatch, highlightFor } from './history-search.js';
 
 const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
 // After Stop, how long to wait before offering to force quit.
@@ -155,39 +154,6 @@ function ContinuingChip({ continuation, onNewTask }) {
   </div>;
 }
 
-// A chat opened from History's search scrolls to the message with the most
-// of the searched words and highlights them for a while. A resumed
-// conversation arrives a moment after its chat opens, so this waits for the
-// messages to stop arriving (and gives up after REVEAL_WAIT_MS).
-const REVEAL_SETTLE_MS = 150;
-const REVEAL_WAIT_MS = 10_000;
-const REVEAL_HIGHLIGHT_MS = 6_000;
-function useSearchReveal(request, groups, conversation, { onReveal, onDone }) {
-  useEffect(() => {
-    if (!request) return undefined;
-    const expire = setTimeout(() => onDone(request.nonce), REVEAL_WAIT_MS);
-    return () => clearTimeout(expire);
-  }, [request]);
-  useEffect(() => {
-    if (!request) return undefined;
-    const timer = setTimeout(() => {
-      const scroller = conversation.current;
-      const list = scroller?.querySelector('#messages');
-      if (!list?.children.length) return;
-      const words = searchWords(request.query);
-      const index = bestMatch([...list.children].map(item => item.textContent), words);
-      onDone(request.nonce);
-      if (index < 0) return;
-      onReveal();
-      const shown = revealMatch(scroller, list, index, words);
-      if (!shown) return;
-      requestAnimationFrame(() => requestAnimationFrame(shown.release));
-      highlightFor(shown.ranges, REVEAL_HIGHLIGHT_MS);
-    }, REVEAL_SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [request, groups]);
-}
-
 // Which providers this chat's requests use (balancing, a provider off after
 // a usage limit), refreshed when its model or the provider list changes.
 function useRouting(chatId, selection, providers) {
@@ -311,7 +277,7 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
 // bot: set when this is the chat with one of the user's bots (bots view entry).
 // Its controls act through the window's chat actions (chat-actions.js).
 export const ChatView = memo(function ChatView({ chat, summary, bot = null, profiles, mainBot = orion, providers, overview, setupRequired, onGuidedSetup, tourOffer = null, activityOpen, browserOpen, artifactOpen, savedDraft, savedScroll,
-  composeRequest, attachRequest, revealRequest = null }) {
+  composeRequest, attachRequest }) {
   const actions = useChatActions();
   const conversation = useRef(null);
   const input = useRef(null);
@@ -407,10 +373,6 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prof
   // enables the message box again: the box gets focus back by the same rule,
   // so a follow-up can be typed without reaching for the mouse.
   useChange(Boolean(chat.prompt), shown => { if (!shown && mayTakeFocus(document.activeElement, { ownField: input.current })) input.current?.focus(); });
-  useSearchReveal(revealRequest, chat.groups, conversation, {
-    onReveal: () => { following.current = false; setAtBottom(false); },
-    onDone: nonce => actions.consumeReveal(nonce),
-  });
 
   const onScroll = event => {
     const node = event.currentTarget;
@@ -478,7 +440,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prof
         {/* A reply that cannot be shown leaves the composer and the prompt working (#771). */}
         <ErrorBoundary area="conversation">
         <SpeakingBot.Provider value={bot?.id}>
-        <Conversation key={chat.hydrated} latest={atBottom && !revealRequest}
+        <Conversation key={chat.hydrated} latest={atBottom}
           groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
           needsUser={Boolean(chat.prompt || summary?.browserWait || summary?.browserPaused)} onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} author={bot?.name}
           onRetry={busy || waiting ? null : retry} onHelp={onHelp} />

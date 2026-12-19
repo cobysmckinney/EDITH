@@ -1,6 +1,6 @@
 // Dates and times in the user's locale, with one Intl.DateTimeFormat per set
 // of options. toLocaleTimeString(undefined, options) builds a new formatter on
-// every call, which a list of hundreds of rows (the Activity log, History)
+// every call, which a list of hundreds of rows (the Activity log, Usage)
 // paid on every render.
 
 const formatters = new Map();

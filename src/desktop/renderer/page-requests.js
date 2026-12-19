@@ -34,7 +34,6 @@ export function usePageRequests({ page, report, openPage, closeSidebarIfNarrow, 
   const [configWarnings, setConfigWarnings] = useState([]);
   useEffect(() => { if (settings) setConfigWarnings(warningList(settings.configWarnings)); }, [settings]);
   const [composeRequest, setComposeRequest] = useState(null);
-  const [revealRequest, setRevealRequest] = useState(null); // { chatId, query, nonce }: a chat opened from History's search, shown at its match
   const [attachRequest, setAttachRequest] = useState(null);
   const newBotDraft = useRef(null); // Only this window, never an existing profile or a duplicate.
   const [botFocus, setBotFocus] = useState(null); // { target, section, taskId, nonce }
@@ -103,9 +102,6 @@ export function usePageRequests({ page, report, openPage, closeSidebarIfNarrow, 
     openPage('chat');
   }, []);
   const consumeCompose = useCallback(request => setComposeRequest(current => current === request ? null : current), []);
-  // query: the words a History search found the chat by; it opens at them.
-  const revealIn = useCallback((chatId, query) => setRevealRequest(query ? { chatId, query, nonce: Date.now() } : null), []);
-  const consumeReveal = useCallback(nonce => setRevealRequest(current => (current?.nonce === nonce ? null : current)), []);
   const requestAttach = useCallback(chatId => setAttachRequest({ chatId, nonce: Date.now() }), []);
 
   const showBots = useStableCallback((target, section = 'profile', taskId = null) => {
@@ -141,7 +137,7 @@ export function usePageRequests({ page, report, openPage, closeSidebarIfNarrow, 
   return {
     navigate, loads, displayed, settingsError, settingsSaved, configWarnings, saving: pendingSettings.length > 0,
     settingsTarget, setSettingsTab, saveSettings, savePreferences, setTextSize, chooseTextSize,
-    composeRequest, compose, consumeCompose, revealRequest, revealIn, consumeReveal, attachRequest, requestAttach,
+    composeRequest, compose, consumeCompose, attachRequest, requestAttach,
     botFocus, showBots, memoryFocus, showMemory, helpRequest, showHelp,
   };
 }
