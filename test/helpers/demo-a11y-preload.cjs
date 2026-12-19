@@ -52,26 +52,20 @@ window.a11yDemo = {
       return result;
     };
   },
-  holdCreation(kind) {
-    const host = kind === 'bot' ? api.bots : api;
-    const method = { bot: 'create', task: 'createScheduledTask', memory: 'saveMemory' }[kind];
+  holdRequests(kind) {
+    const [host, method] = {
+      bot: [api.bots, 'create'], task: [api, 'createScheduledTask'], memory: [api, 'saveMemory'],
+      history: [api.browser, 'history'], provider: [api, 'checkProvider'],
+    }[kind];
     const original = host[method];
-    const saves = window.a11yDemo.saves = [];
-    host[method] = fields => {
-      saves.last = fields;
+    const calls = window.a11yDemo.calls = [];
+    host[method] = value => {
+      calls.last = value;
       const { promise, resolve, reject } = Promise.withResolvers();
-      saves.push(result => result ? resolve(result) : reject(new Error('Sample refusal')));
+      calls.push(result => result ? resolve(result) : reject(new Error('Sample refusal')));
       return promise;
     };
-    saves.restore = () => { host[method] = original; };
-  },
-  holdProviderCheck() {
-    const { checkProvider } = api;
-    api.checkProvider = () => {
-      api.checkProvider = checkProvider;
-      window.a11yDemo.connection = Promise.withResolvers();
-      return window.a11yDemo.connection.promise;
-    };
+    calls.restore = () => { host[method] = original; };
   },
   // Resolve one edit at a time without writing a settings file.
   async holdSettings() {

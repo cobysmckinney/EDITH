@@ -694,14 +694,17 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   assert.doesNotMatch(chatView, /onError=\{actions\.report\}/);
 });
 
-test("useLoader reloads on its refresh and key only, never on the fetcher's identity (#521, #576)", async () => {
-  const ui = await rendererSource("ui.jsx");
-  const loader = componentBody(ui, "useLoader");
-  assert.match(ui, /export function useLoader\(fetcher, refresh, key\)/);
-  assert.match(loader, /const latest = useLatest\(fetcher\);/);
-  assert.match(loader, /\}, \[\]\);\n\s+useEffect\(\(\) => \{ reload\(\); \}, \[refresh, key\]\);/);
+test("useLoader tracks refresh, key and delay without reloading for a new fetcher (#521, #576)", async () => {
+  const loader = componentBody(await rendererSource("ui.jsx"), "useLoader");
+  assert.match(loader, /function useLoader\(fetcher, refresh, key, delay = 0\)/);
+  assert.match(loader, /const latest = useLatest\(\{ key, fetcher \}\);/);
+  assert.match(loader, /const reload = useCallback\([^]*?const \{ fetcher \} = latest\.current;[^]*?\n  \}, \[key\]\);/);
+  assert.match(loader, /useEffect\(\(\) => \{\n\s+if \(!delay\) \{ reload\(\); return; \}\n\s+const timer = setTimeout\(reload, delay\);\n\s+return \(\) => clearTimeout\(timer\);\n  \}, \[delay, refresh, reload\]\);/);
+  assert.match(loader, /const data = state\.key === key \? state\.data : null;/);
+  assert.match(loader, /const error = state\.key === key \? state\.error : '';/);
   // What a fetcher used to vary on is now the key.
   const keyed = [
+    ["BrowserPanel.jsx", /api\.browser\.history\(query, limit, chatId\)\.then\(visitsOf\),\s+null, JSON\.stringify\(\[chatId, query\]\), query \? delay : 0\)/],
     ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.context\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
     ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.usage\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
     ["UsageSettings.jsx", /useLoader\(\(\) => api\.usageReport\(period\), refresh, period\)/],

@@ -481,12 +481,42 @@ async function checkAttachments() {
 }
 
 // Holding the save open catches duplicate submissions before React disables the button.
+// Each title also matches the next query. Filtering the previous result a
+// second time would still show it while waiting for this bot's history.
+async function checkAddressSuggestions() {
+  const field = "document.getElementById('browser-address')";
+  const calls = 'window.a11yDemo.calls';
+  const results = "document.getElementById('browser-suggest')?.textContent";
+  const search = async text => {
+    await js(`${field}.focus(); ${field}.select()`);
+    await window.webContents.insertText(text);
+    await until(`${calls}.last === '${text}'`, 'history for ' + text);
+  };
+  const answer = (index, title) => js(`${calls}[${index}]([{ title: '${title}', url: 'https://example.invalid/${index}', at: new Date().toISOString() }])`);
+  await js("window.a11yDemo.holdRequests('history')");
+  try {
+    await search('jan');
+    await search('feb');
+    await answer(1, 'feb report');
+    await until(`${results}?.includes('feb report')`, 'new suggestions');
+    await answer(0, 'jan feb report');
+    await check('browser suggestions', { keys: false });
+    if (!await js(`${results}?.includes('feb report') && !${results}?.includes('jan feb report')`)) throw new Error('A late result replaced the current suggestion.');
+    await search('report');
+    if (await js(`${results}?.includes('feb report') || ${calls}.length !== 3`)) throw new Error('Previous suggestions survived the query change or reloaded on a redraw.');
+    await answer(2, 'Latest report');
+    await until(`${results}?.includes('Latest report')`, 'last suggestion');
+    await press('Escape', 27);
+    await until(`!${results}`, 'Escape dismisses suggestions');
+  } finally { await js(`${calls}.restore()`); }
+}
+
 async function checkCreation(kind) {
-  const saves = 'window.a11yDemo.saves';
+  const saves = 'window.a11yDemo.calls';
   const selector = { task: '.task-dialog[open] .bot-editor', bot: '.bot-editor', memory: 'form[aria-label="Add a memory"]' }[kind];
   const form = `document.querySelector(${JSON.stringify(selector)})`;
   const name = `${form}.querySelector('input')`;
-  await js(`window.a11yDemo.holdCreation(${JSON.stringify(kind)}); ${name}.focus(); ${name}.select()`);
+  await js(`window.a11yDemo.holdRequests(${JSON.stringify(kind)}); ${name}.focus(); ${name}.select()`);
   await window.webContents.insertText('Morning review');
   try {
     for (const attempt of [1, 2]) {
@@ -585,9 +615,9 @@ async function checkBotProfiles() {
   // Leave a creation pending, then save Orion’s own look first. Both
   // choices must survive, even when the two completions arrive out of order.
   await click('.bots-page .page-actions button');
-  const saves = 'window.a11yDemo.saves';
+  const saves = 'window.a11yDemo.calls';
   const looks = "JSON.parse(localStorage.getItem('orion.botLooks'))";
-  await js("window.a11yDemo.holdCreation('bot')");
+  await js("window.a11yDemo.holdRequests('bot')");
   try {
     await click('.bot-starters button:first-child');
     await until("document.querySelector('.bot-editor input').value === 'Inbox'", 'Inbox template');
@@ -628,12 +658,12 @@ async function checkProviderEdit() {
   await until(`!!${resource}`, 'Azure resource');
   await js(`${resource}.focus()`);
   await window.webContents.insertText('first');
-  await js("window.a11yDemo.holdProviderCheck(); document.querySelector('.editor .check-row button').click()");
+  await js("window.a11yDemo.holdRequests('provider'); document.querySelector('.editor .check-row button').click()");
   await until("!!document.querySelector('.editor .check-result')", 'the check is running');
   await js(`${resource}.focus(); ${resource}.select()`);
   await window.webContents.insertText('second');
   await until(`${resource}.value === 'second' && !document.querySelector('.editor .check-result')`, 'the address changed');
-  await js("window.a11yDemo.connection.resolve({ message: 'Earlier reply', models: ['earlier-model'] })");
+  await js("window.a11yDemo.calls[0]({ message: 'Earlier reply', models: ['earlier-model'] }); window.a11yDemo.calls.restore()");
   await settle();
   if (await js("!!document.querySelector('.editor .check-result, .editor .model-choices')")) failures.push('an earlier provider check reached the edited address');
 }
@@ -805,6 +835,7 @@ async function run() {
   })()`);
   await until("!!document.getElementById('browser-attention')", 'the offscreen tab requests help');
   await check('browser waiting tab', { required: ['#browser-attention', '#browser-more-tabs', '#browser-library-toggle'] });
+  await checkAddressSuggestions();
   await js("window.a11yDemo.deliver({type:'browser-state', view:{tabs:[]}})");
   await js("document.getElementById('browser-toggle').click()");
   await until("!document.getElementById('browser-panel')", 'the Browser panel closes');
