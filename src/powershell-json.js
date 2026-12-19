@@ -74,15 +74,15 @@ function ConvertFrom-EdithJson([string]$Json) {
 // Windows PowerShell 5.1.
 export const PS_PLAIN_TEXT = "if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }";
 
-
-export function powerShellJsonScript(body, { params = {}, directory }) {
+// The local and remote collectors use the same JSON conversion, private
+// result file and error format. Only the inputs and cleanup differ.
+function resultProgram(setup, body) {
   return [
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
     PS_PLAIN_TEXT,
     PS_JSON_READER,
-    `$EdithDir = ${psEmbeddedText(directory)}`,
-    `$params = ConvertFrom-EdithJson (${psEmbeddedText(JSON.stringify(params))})`,
+    ...setup,
     "$__resultPath = Join-Path $EdithDir 'result.json'",
     "function Write-EdithResult($value) {",
     "  $json = ConvertTo-Json -InputObject $value -Depth 8 -Compress",
@@ -94,8 +94,15 @@ export function powerShellJsonScript(body, { params = {}, directory }) {
     "  $denied = ($_.Exception -is [System.UnauthorizedAccessException]) -or ($_.Exception.Message -match 'unauthorized|access is denied|0x80070005')",
     "  Write-EdithResult @{ __error = $_.Exception.Message; __error_id = [string]$_.FullyQualifiedErrorId; __denied = [bool]$denied }",
     "}",
-    "Write-Output 'edith-done'",
-  ].join("\n");
+  ];
+}
+
+export function powerShellJsonScript(body, { params = {}, directory }) {
+  const program = resultProgram([
+    `$EdithDir = ${psEmbeddedText(directory)}`,
+    `$params = ConvertFrom-EdithJson (${psEmbeddedText(JSON.stringify(params))})`,
+  ], body);
+  return [...program, "Write-Output 'edith-done'"].join("\n");
 }
 
 function readOptional(path) {
@@ -111,30 +118,16 @@ function readOptional(path) {
 // it never prints anything. A session it opened ($__connectSession) is
 // closed here.
 export function remotePowerShellBody(body, { params = {}, files = [], connect }) {
-  const remote = [
-    "param($__edithParams, $__edithFiles)",
-    "$ErrorActionPreference = 'Stop'",
-    "$ProgressPreference = 'SilentlyContinue'",
-    PS_PLAIN_TEXT,
-    PS_JSON_READER,
+  // Dot-source in the collector's scope, dropping stray output so the
+  // caller receives only $__out.
+  const program = resultProgram([
     "$params = ConvertFrom-EdithJson $__edithParams",
     "$EdithDir = Join-Path ([System.IO.Path]::GetTempPath()) ('orion-' + [guid]::NewGuid().ToString('N'))",
     "New-Item -ItemType Directory -Path $EdithDir -Force | Out-Null",
-    "$__resultPath = Join-Path $EdithDir 'result.json'",
-    "function Write-EdithResult($value) {",
-    "  $json = ConvertTo-Json -InputObject $value -Depth 8 -Compress",
-    "  [System.IO.File]::WriteAllText($__resultPath, $json, (New-Object System.Text.UTF8Encoding $false))",
-    "}",
-    // Dot-sourced so the body keeps this scope; its stray output is dropped
-    // so the only object returned is $__out.
-    "try {",
-    ". {",
-    body,
-    "} | Out-Null",
-    "} catch {",
-    "  $denied = ($_.Exception -is [System.UnauthorizedAccessException]) -or ($_.Exception.Message -match 'unauthorized|access is denied|0x80070005')",
-    "  Write-EdithResult @{ __error = $_.Exception.Message; __error_id = [string]$_.FullyQualifiedErrorId; __denied = [bool]$denied }",
-    "}",
+  ], `. {\n${body}\n} | Out-Null`);
+  const remote = [
+    "param($__edithParams, $__edithFiles)",
+    ...program,
     "$__out = @{ result = $null; files = @{} }",
     "try {",
     "  if (Test-Path -LiteralPath $__resultPath) { $__out.result = [System.IO.File]::ReadAllText($__resultPath) }",
