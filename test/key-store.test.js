@@ -373,7 +373,7 @@ test("DPAPI: keys cross to PowerShell on stdin, never on its command line", () =
   assert.equal(request.items[0].path, join(fixture, "dpapi", "config-API_KEY.bin"));
   assert.equal(Buffer.from(request.items[0].data, "base64").toString("utf8"), "sk-dpapi-fixture");
   assert.match(runs[0].script, /Protect\(\$plain, \$entropy, \[Security\.Cryptography\.DataProtectionScope\]::CurrentUser\)/);
-  assert.match(runs[0].script, /Protect-EdithPath \$request\.directory \$true/);
+  assert.match(runs[0].script, /Protect-StorePath \$request\.directory \$true/);
   // A failure names no key.
   const failing = backends.dpapiBackend({ directory: join(fixture, "dpapi"), run: () => ({ code: 1, stdout: "", stderr: "bad sk-dpapi-fixture" }) });
   assert.throws(() => failing.put([{ name: "config:API_KEY", value: "sk-dpapi-fixture" }]), (error) => !error.message.includes("sk-dpapi-fixture"));

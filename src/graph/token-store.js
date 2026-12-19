@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { defineStore, writeWholeFile } from "../core/store.js";
 import { renameWithRetry, withStoreLockAsync } from "../store-file.js";
 import { CONFIG_DIR } from "../constants.js";
-import { ACL_FUNCTION, PROTECTED_DATA_FUNCTION, asciiJson, runWithStdin } from "../protected-store.js";
+import { STORED_MARKER, writeSecretScript, readSecretScript, asciiJson, runWithStdin } from "../protected-store.js";
 import { systemSecretBackend } from "../key-backends.js";
 import { CLOUD_NAMES } from "./clouds.js";
 
@@ -42,48 +42,24 @@ const DATA_MARKER = "edith-data:";
 // Reads { path, directory, data (base64), entropy } as JSON from stdin and
 // writes the sealed record to path, a new file beside token.bin that Orion
 // then moves into place under the lock.
-const PROTECT_SCRIPT = String.raw`
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-${ACL_FUNCTION}
-${PROTECTED_DATA_FUNCTION}
-$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-try {
-  Import-EdithProtectedData
-  if (-not (Test-Path -LiteralPath $request.directory)) { New-Item -ItemType Directory -Path $request.directory -Force | Out-Null }
-  Protect-EdithPath $request.directory $true
+const PROTECT_SCRIPT = writeSecretScript(String.raw`
   $plain = [Convert]::FromBase64String([string]$request.data)
   $request.data = $null
   $entropy = [Text.Encoding]::UTF8.GetBytes([string]$request.entropy)
   $sealed = [Security.Cryptography.ProtectedData]::Protect($plain, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
   [Array]::Clear($plain, 0, $plain.Length)
   [IO.File]::WriteAllBytes($request.path, $sealed)
-  Protect-EdithPath $request.path $false
-  [Console]::Out.Write('edith-stored')
-} catch {
-  [Console]::Error.Write($_.Exception.Message)
-  exit 1
-}
-`;
+  Protect-StorePath $request.path $false
+`, { direct: true });
 
 // Reads { path, entropy } from stdin; writes the marker and base64 plaintext.
-const UNPROTECT_SCRIPT = String.raw`
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-${PROTECTED_DATA_FUNCTION}
-$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-try {
-  Import-EdithProtectedData
+const UNPROTECT_SCRIPT = readSecretScript(String.raw`
   $sealed = [IO.File]::ReadAllBytes([string]$request.path)
   $entropy = [Text.Encoding]::UTF8.GetBytes([string]$request.entropy)
   $plain = [Security.Cryptography.ProtectedData]::Unprotect($sealed, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
   [Console]::Out.Write('${DATA_MARKER}' + [Convert]::ToBase64String($plain))
   [Array]::Clear($plain, 0, $plain.Length)
-} catch {
-  [Console]::Error.Write($_.Exception.Message)
-  exit 1
-}
-`;
+`);
 
 const text = (value, limit = 256) => typeof value === "string" ? value.slice(0, limit) : "";
 
@@ -244,7 +220,7 @@ export function createTokenStore({ directory = GRAPH_DIR, platform = process.pla
       try {
         const input = asciiJson({ path: sealed, directory, data: Buffer.from(plain, "utf8").toString("base64"), entropy: ENTROPY });
         const result = await runWithStdin(PROTECT_SCRIPT, input, { spawnProcess });
-        if (result.code !== 0 || !result.stdout.includes("edith-stored")) throw failure("The Microsoft 365 sign-in could not be saved", result);
+        if (result.code !== 0 || !result.stdout.includes(STORED_MARKER)) throw failure("The Microsoft 365 sign-in could not be saved", result);
         return await saveLocked(tokenPath, version, options, () => {
           renameWithRetry(sealed, tokenPath);
           writeAccountFile(accountPath, record);

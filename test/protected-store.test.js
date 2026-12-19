@@ -57,7 +57,7 @@ test("the Microsoft 365 store loads ProtectedData in either edition, with the sa
   for (const text of [
     "Add-Type -AssemblyName System.Security.Cryptography.ProtectedData",
     "Add-Type -AssemblyName System.Security }",
-    "Import-EdithProtectedData\n",
+    "Import-StoreProtection\n",
     "[Security.Cryptography.ProtectedData]::Protect($plain, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)",
   ]) assert.ok(protect.includes(text), text);
   // Only after the PowerShell 7 assembly is not found is 5.1's tried.
