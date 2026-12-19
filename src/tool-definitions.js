@@ -248,7 +248,10 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
 // Keep retired names reserved on every platform, even when no group is loaded.
 const RESERVED_TOOL_NAMES = new Set([
   ...TOOL_DEFINITIONS.map((tool) => tool.function.name),
-  "microsoft_graph",
+  // During a bot conversation or a subagent report the engine adds these
+  // names to the active frame. A custom tool must never replace them.
+  "ask_bot", "submit_report",
+  "microsoft_graph", "open_remote_desktop", "propose_plan",
   "script_save", "script_list", "script_show", "script_run", "script_test", "script_generate_tests", "script_delete", "script_export",
   "change_plan", "change_snapshot", "change_preview", "change_apply", "change_verify", "change_rollback", "change_log",
 ]);

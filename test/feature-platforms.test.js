@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const features = await import("../src/features/index.js");
 const toolsets = await import("../src/toolsets.js");
-const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
+const { TOOL_DEFINITIONS, isReservedToolName } = await import("../src/tool-definitions.js");
 const pack = await import("../src/features/windows-admin.js");
 const { default: shellSession } = await import("../src/features/shell-session.js");
 const { default: bots } = await import("../src/features/bots.js");
@@ -49,14 +49,15 @@ test("this platform's catalog, tools and handlers agree with the platform filter
   const states = features.createFeatureStates("platform-test");
   const handlers = features.bindFeatureHandlers(states, "platform-test");
   assert.equal(typeof handlers.health_check_run === "function", windows);
-  for (const name of ["script_save", "script_list", "script_show", "script_run", "script_test", "script_generate_tests", "script_delete", "script_export",
+  for (const name of ["open_remote_desktop", "script_save", "script_list", "script_show", "script_run", "script_test", "script_generate_tests", "script_delete", "script_export",
     "change_plan", "change_snapshot", "change_preview", "change_apply", "change_verify", "change_rollback", "change_log"]) {
     assert.equal(names.has(name), false, name);
     assert.equal(Object.hasOwn(handlers, name), false, name);
+    assert.equal(isReservedToolName(name), true, name);
   }
   await features.disposeFeatureStates(states);
   // Saved sessions from another platform keep loading; unknown ids drop out.
-  assert.deepEqual(toolsets.normalizeToolGroups(["health", "bots"]), windows ? ["health", "bots"] : ["bots"]);
+  assert.deepEqual(toolsets.normalizeToolGroups(["scripts", "health", "changes", "bots"]), windows ? ["health", "bots"] : ["bots"]);
 });
 
 test("the Windows admin pack loads only on win32, and every pack feature says so", async () => {

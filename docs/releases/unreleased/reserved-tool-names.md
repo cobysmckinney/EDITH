@@ -1,0 +1,1 @@
+Orion now rejects custom tools that reuse the name of a retired tool or a built-in bot handoff. This prevents an old approval from authorizing a different tool. Give the custom tool a unique name to load it again.
