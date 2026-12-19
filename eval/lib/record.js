@@ -72,7 +72,7 @@ const words = (text) => (String(text).toLowerCase().match(/[a-z0-9]+/g) ?? []).f
 // (calls, then results it made up, then an answer) has done none of it.
 // Counted: tags of tool-use markup (function_calls, invoke, parameter,
 // function_results, tool_use, tool_result, tool_call, tool_response; opening
-// or closing, with a namespace or without), and lines that open a Orion
+// or closing, with a namespace or without), and lines that open an Orion
 // host request or host result.
 const TOOL_MARKUP = /<\/?(?:[a-z][a-z0-9_-]*:)?(?:function_calls|function_results|invoke|parameter|tool_use|tool_result|tool_call|tool_response)\b[^<>\n]*>/gi;
 

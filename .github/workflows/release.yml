@@ -1,6 +1,6 @@
 name: Release
 
-# Builds, signs and publishes a Orion release on GitHub Releases
+# Builds, signs and publishes an Orion release on GitHub Releases
 # (docs/github-releases-plan.md, 3.2): a nightly beta from next every night,
 # and stable from master by hand. The scheduled beta follows the nightly
 # (nightly.yml: the whole Windows suite, three runs on each PowerShell edition,

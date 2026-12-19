@@ -11,7 +11,7 @@
 // (https://agent.ascii.computer/content/), checked against its pin's size
 // and SHA-256, and only then uploaded. The bytes are never rebuilt, re-signed
 // or repacked (#827). The releases are pre-releases and never "Latest", so
-// nothing takes them for a Orion release.
+// nothing takes them for an Orion release.
 //
 // Running it again is safe: a release whose assets all match is left as it
 // is, missing assets are added, and an asset that differs from its pin (or
@@ -71,7 +71,7 @@ export function runtimeRelease(runtime = runtimePin()) {
     title: `Desktop runtime: Electron ${runtime.version} ${runtime.platform}-${runtime.arch}, signed`,
     notes: [
       `The signed Electron ${runtime.version} archive that Orion's desktop runs on (src/desktop/electron-runtime.json).`,
-      "Not a Orion release. Orion checks this file's size and SHA-256 before it uses it.",
+      "Desktop runtime only. Orion verifies the file size and SHA-256 before use.",
       "",
       `- ${runtime.archive}: ${runtime.size} bytes, SHA-256 ${runtime.sha256}`,
     ].join("\n"),
@@ -91,7 +91,7 @@ export function modelRelease(model = modelPin()) {
       `The files of ${model.name} (${model.id}) that Orion's dictation downloads (src/dictation/parakeet-model.json).`,
       `${model.license}: ${model.licenseUrl}`,
       `Taken unchanged from ${model.source}`,
-      "Not a Orion release. Orion checks every file's size and SHA-256 before it uses it.",
+      "Dictation model only. Orion verifies the size and SHA-256 of each file before use.",
       "",
       ...model.files.map((file) => `- ${file.file}: ${file.size} bytes, SHA-256 ${file.sha256}`),
     ].join("\n"),
