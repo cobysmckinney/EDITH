@@ -33,10 +33,11 @@ test("a new command or config key makes the generated reference stale", () => {
   assert.notEqual(withZebra, read("docs/configuration.md"));
   assert.match(withZebra, /\| ZEBRA_MODE \| 0 \| 1 or 0 \|/);
   assert.match(withZebra, /### ZEBRA_MODE\n\nZebras\.\n\n\*Default: 0 · Values: 1 or 0\*/);
-  // The registry's facts: an older name, an environment override, the Settings tab.
+  // The reference follows the registry's defaults, overrides and Settings tabs.
   const reference = configurationReference();
-  assert.match(reference, /### AGENTS_ENABLED\n[\s\S]*?Old name, still read: NOTES_ENABLED[\s\S]*?Changed in: Settings, Bots and tasks/);
-  assert.match(reference, /### KEEP_AWAKE\n[\s\S]*?Overridden by the environment variable ORION_KEEP_AWAKE/);
+  assert.match(reference, /### MAX_WORKING_CHATS\n[^\n]*\n[^\n]*\n\n\*Default: 8 · .*Changed in: Settings, Behavior\*/);
+  assert.match(reference, /### API_URL\n[\s\S]*?Overridden by the environment variable API_URL/);
+  assert.doesNotMatch(reference, /^### (?:AGENTS_ENABLED|KEEP_AWAKE|RECOVERY_ENABLED|CONFIRM_TOOLS|CONFIRM_TOOLS_SKIP)$/m);
   assert.throws(() => settingDocs([{ key: "ZEBRA_MODE", type: "boolean", default: () => true, group: "Learning", docs: "Zebras." }]), /needs docsDefault/);
   // The text around the markers is kept; losing a marker is an error.
   const page = `# Configuration\n\nIntro.\n\n${BEGIN_MARK}\nold\n${END_MARK}\n\nAfter.\n`;

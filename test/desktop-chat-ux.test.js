@@ -46,8 +46,10 @@ test("the desktop command list has every command, everyday ones first, terminal-
   const marked = DESKTOP_COMMAND_DETAILS.filter((item) => item.desktop === false).map((item) => item.command);
   for (const command of ["/update", "/attach", "/exit"]) assert(marked.includes(command), command);
   // Subcommands follow their command.
-  const modeAt = names(DESKTOP_COMMAND_DETAILS).indexOf("/mode");
-  assert.deepEqual(names(DESKTOP_COMMAND_DETAILS).slice(modeAt, modeAt + 4), ["/mode", "/mode ask", "/mode auto", "/mode plan"]);
+  const commands = names(DESKTOP_COMMAND_DETAILS);
+  const skillsAt = commands.indexOf("/skills");
+  assert.deepEqual(commands.slice(skillsAt, skillsAt + 4), ["/skills", "/skills list", "/skills show", "/skills run"]);
+  assert.ok(!commands.some(command => /^\/(?:mode|agents|notes)(?: |$)/.test(command)));
   assert.ok(DESKTOP_COMMAND_DETAILS.every((item) => typeof item.usage === "string"));
 });
 
@@ -56,11 +58,11 @@ test("typing / lists every desktop command, and more text finds commands by pref
   const topLevel = COMMANDS.filter((entry) => entry.description && entry.desktop !== false).map((entry) => entry.name);
   assert.deepEqual(names(all).sort(), topLevel.sort(), "every desktop command, no cap and no subcommands");
   for (const hidden of ["/exit", "/update", "/attach"]) assert(!names(all).includes(hidden), hidden);
-  for (const everyday of ["/skills", "/mode", "/schedule", "/usage", "/context"]) assert(names(all).indexOf(everyday) < 12, `${everyday} is near the top`);
+  for (const everyday of ["/skills", "/model", "/schedule", "/usage", "/context"]) assert(names(all).slice(0, 12).includes(everyday), `${everyday} is near the top`);
   assert.equal(names(commandSuggestions("/sch", DESKTOP_COMMAND_DETAILS, false))[0], "/schedule");
   assert.equal(names(commandSuggestions("/usage", DESKTOP_COMMAND_DETAILS, false))[0], "/usage");
   assert(names(commandSuggestions("/token", DESKTOP_COMMAND_DETAILS, false)).includes("/usage"), "found by its description");
-  assert.deepEqual(names(commandSuggestions("/mode", DESKTOP_COMMAND_DETAILS, false)), ["/mode", "/mode ask", "/mode auto", "/mode plan", "/model", "/models"]);
+  assert.deepEqual(names(commandSuggestions("/mode", DESKTOP_COMMAND_DETAILS, false)), ["/model", "/models"]);
   assert.equal(commandSuggestions("/schedule", DESKTOP_COMMAND_DETAILS, false)[0].usage, "[list|pause|resume|run|remove] [id]", "usage travels with the entry");
   assert.deepEqual(names(commandSuggestions("/", DESKTOP_COMMAND_DETAILS, true)).sort(), ["/btw", "/stop"], "while busy only /stop and /btw");
   assert.deepEqual(commandSuggestions("/ex", DESKTOP_COMMAND_DETAILS, false).filter((item) => item.command === "/exit"), []);
