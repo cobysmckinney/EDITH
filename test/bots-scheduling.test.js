@@ -481,7 +481,7 @@ test("the scheduler notice says which process runs tasks and what happens while 
     view.schedulerNotice({ enabled: true, running: true }),
   ].map((notice) => notice.text);
   for (const text of notices) assert.doesNotMatch(text, /npm/);
-  assert.match(notices[0], /This window runs scheduled tasks[\s\S]*turn on Run when Orion is closed/);
+  assert.match(notices[0], /This window runs scheduled tasks[\s\S]*turn on Run scheduled tasks when Orion is closed/);
   assert.match(notices[1], /background scheduler runs scheduled tasks, also while this window is open[\s\S]*starts when you sign in/);
   assert.match(notices[2], /switched off in the system's startup apps/);
   assert.match(notices[4], /Another Orion window or terminal/);
@@ -507,8 +507,8 @@ test("with a tray the scheduler notice, the offer and the switch describe Orion 
   assert.match(view.backgroundOfferText({ tray: place }), /^Start Orion in the tray when you sign in\?/);
   assert.match(view.backgroundOfferText({ tray: null }), /^Run scheduled tasks when Orion is closed\?/);
   assert.deepEqual(view.backgroundSwitchText({ supported: true, enabled: false, tray: place }), { label: "Start Orion in the tray at sign-in",
-    description: "Orion starts in the notification area with no window when you sign in, and runs your scheduled tasks and bots. Off: they wait until you open Orion." });
-  assert.equal(view.backgroundSwitchText({ supported: true, enabled: false, tray: null }).label, "Run scheduled tasks and bots when Orion is closed");
+    description: "Orion starts in the notification area when you sign in so scheduled tasks can run before you open the window." });
+  assert.equal(view.backgroundSwitchText({ supported: true, enabled: false, tray: null }).label, "Run scheduled tasks when Orion is closed");
   assert.match(view.backgroundSwitchText({ supported: true, enabled: true, switchedOffElsewhere: true, tray: place }).description, /startup apps/);
   assert.equal(view.backgroundSwitchText({ supported: false, reason: "Start Orion from its shortcut.", tray: place }).description, "Start Orion from its shortcut.");
   assert.equal(view.backgroundSwitchText(null).description, "");

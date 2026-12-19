@@ -36,15 +36,17 @@ test("the theme goes to nativeTheme.themeSource, and the window's background fol
 test("Appearance shows the theme and text size chosen, as pressed buttons", () => {
   const html = markup(Appearance, { preferences, onPreferences: NOOP, textSize: textSizeView(1), onTextSize: NOOP, onError: NOOP });
   assert.match(html, /<h3 id="group-appearance-title">Appearance<\/h3>/);
-  assert.match(html, /<strong>Theme<\/strong><small>Follows your computer’s light or dark setting\.<\/small>/);
-  assert.match(html, /<span class="setting-steps" role="group" aria-label="Theme"><button type="button" aria-pressed="true">System<\/button><button type="button" aria-pressed="false">Light<\/button><button type="button" aria-pressed="false">Dark<\/button><\/span>/);
+  assert.match(html, /<p>Follows your computer’s light or dark setting\.<\/p>/);
+  const themes = markup => [...markup.matchAll(/<button type="button" aria-pressed="(true|false)"><svg class="bot-avatar [^]*?<\/svg>(\w+)<\/button>/g)].map(([, pressed, name]) => [name, pressed === "true"]);
+  assert.match(html, /role="group" aria-label="Theme"/);
+  assert.deepEqual(themes(html), [["System", true], ["Light", false], ["Dark", false]]);
   assert.match(html, /<strong>Text size<\/strong><small>Also Ctrl\+= and Ctrl\+-\.<\/small>/);
   assert.match(html, /aria-label="Text size"><button type="button" aria-pressed="false">Small<\/button><button type="button" aria-pressed="false">Default<\/button><button type="button" aria-pressed="true">Large<\/button><button type="button" aria-pressed="false">Larger<\/button>/);
   // Between steps (Ctrl+=), none is pressed and the percent is said.
   const between = markup(Appearance, { preferences: { ...preferences, theme: "dark" }, onPreferences: NOOP, textSize: textSizeView(0.5), onTextSize: NOOP });
   assert.match(between, /<small>Also Ctrl\+= and Ctrl\+-\. Now 110%\.<\/small>/);
   assert.doesNotMatch(between, /aria-label="Text size">[^]*aria-pressed="true"/);
-  assert.match(between, /<button type="button" aria-pressed="true">Dark<\/button>/);
+  assert.deepEqual(themes(between), [["System", false], ["Light", false], ["Dark", true]]);
   assert.doesNotMatch(between, /Follows your computer/);
 });
 

@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
-import { useBotProfiles } from './BotAvatar.jsx';
+import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { Icon, IconButton } from './Icons.jsx';
 import { EditorForm, useFields } from './EditorForm.jsx';
-import { Button, FormError, Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow, SettingSelect } from './ui.jsx';
+import { Button, FormError, Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow, SettingSelect, SearchField, onMenuKeys } from './ui.jsx';
 import { ContextWindowSettings, ProvidersSettings } from './ProvidersSettings.jsx';
 import { UpdatesSettings } from './UpdatesSettings.jsx';
 import { UsageSettings } from './UsageSettings.jsx';
@@ -12,7 +12,7 @@ import { DictationSettings } from './Dictation.jsx';
 import { CustomToolsSettings } from './CustomToolsSettings.jsx';
 import { DataTransferSettings } from './DataTransferSettings.jsx';
 import { LEARNING_MODE_LABELS } from './learning-view.js';
-import { SETTINGS_TABS, settingsTab, tabAfterKey } from './settings-tabs.js';
+import { SETTINGS_TABS, settingsTab, tabAfterKey, findSettings } from './settings-tabs.js';
 import { backgroundSwitchText } from './schedule-view.js';
 import { byteLabel } from './text-format.js';
 import { MODE_NAMES } from '../../approval-wording.js';
@@ -20,43 +20,70 @@ import { FIRST_RUN_MODES, modeSettings } from './first-run-view.js';
 
 const api = window.orion;
 
-// Five plain tabs, then Advanced (./settings-tabs.js, board M6); only the
-// chosen one is shown. Every change saves as it is made: toggles and choices
-// at once, typed values when the field is left.
-
-// The rail: two tab lists, the plain one and Advanced under a divider. The
-// arrow keys, Home and End move along both as one (tabAfterKey).
+// Search only the index of destinations. Typing keeps the current form mounted.
 function SettingsTabs({ tab, onTab }) {
-  const rail = useRef(null);
-  const [orientation, setOrientation] = useState('vertical');
-  // The rail becomes a horizontal strip in a narrow pane. Keep the current
-  // section in sight after a resize without scrolling the settings form.
+  const [query, setQuery] = useState('');
+  const field = useRef(null);
+  const advanced = useRef(null);
+  const results = findSettings(query);
+  const searching = Boolean(query.trim());
   useLayoutEffect(() => {
-    const nav = rail.current;
-    const observer = new ResizeObserver(() => {
-      setOrientation(getComputedStyle(nav.firstElementChild).flexDirection === 'row' ? 'horizontal' : 'vertical');
-      nav.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
-    });
-    observer.observe(nav);
-    return () => observer.disconnect();
+    if (settingsTab(tab)[3] === 'advanced') advanced.current.open = true;
+    document.getElementById(`settings-tab-${tab}`)?.scrollIntoView({ block: 'nearest', container: 'nearest' });
+    setQuery('');
   }, [tab]);
-  const select = id => () => onTab(id);
-  const move = event => {
-    const next = tabAfterKey(tab, event.key);
-    if (!next) return;
-    event.preventDefault();
-    onTab(next);
-    document.getElementById(`settings-tab-${next}`)?.focus();
+  const pick = ([id, anchor]) => { setQuery(''); onTab(id, anchor); };
+  const keys = event => {
+    if (event.isComposing || event.nativeEvent.isComposing) return;
+    if (event.target.getAttribute('role') === 'tab') {
+      const next = tabAfterKey(event.target.value, event.key);
+      if (!next) return;
+      event.preventDefault();
+      if (settingsTab(next)[3] === 'advanced') advanced.current.open = true;
+      onTab(next);
+      document.getElementById(`settings-tab-${next}`)?.focus({ preventScroll: true });
+    } else if (searching) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setQuery('');
+        field.current.focus();
+      } else if (event.key === 'Enter' && event.target === field.current && results[0]) {
+        event.preventDefault();
+        pick(results[0]);
+      } else if (event.target !== field.current || ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+        onMenuKeys(event, { selector: '.settings-results button' });
+      }
+    }
   };
   const tabs = group => SETTINGS_TABS.filter(entry => entry[3] === group).map(([id, label, icon]) =>
-    <button key={id} id={`settings-tab-${id}`} type="button" role="tab"
-      aria-selected={tab === id} aria-controls={`settings-panel-${id}`} tabIndex={tab === id ? 0 : -1} onClick={select(id)}>
-      <Icon name={icon} size={15} /> {label}
+    <button key={id} id={`settings-tab-${id}`} type="button" value={id} role="tab"
+      aria-selected={tab === id} aria-controls={`settings-panel-${id}`} tabIndex={tab === id ? 0 : -1} onClick={() => onTab(id)}>
+      <Icon name={icon} size={16} />{label}
     </button>);
-  return <nav ref={rail} className="settings-tabs" aria-label="Settings sections" onKeyDown={move}>
-    <div role="tablist" aria-orientation={orientation} aria-label="Settings">{tabs('plain')}</div>
-    <div className="settings-rail-sep" aria-hidden="true">Advanced</div>
-    <div role="tablist" aria-orientation={orientation} aria-label="Advanced settings">{tabs('advanced')}</div>
+  return <nav className="settings-tabs" aria-label="Settings sections" onKeyDown={keys}>
+    <SearchField inputRef={field} placeholder="Find a setting" label="Find a setting" maxLength={100} value={query} onChange={setQuery} />
+    <div className="settings-choices" hidden={searching}>
+      <div role="tablist" aria-orientation="vertical" aria-label="Settings">{tabs('plain')}</div>
+      <details ref={advanced}>
+        <summary>Advanced<Icon name="chevron" size={15} /></summary>
+        <div role="tablist" aria-orientation="vertical" aria-label="Advanced settings">{tabs('advanced')}</div>
+      </details>
+    </div>
+    <select className="settings-compact" hidden={searching} value={tab} aria-label="Settings section" onChange={event => onTab(event.target.value)}>
+      {['plain', 'advanced'].map(group => <optgroup key={group} label={group === 'plain' ? 'Settings' : 'Advanced'}>
+        {SETTINGS_TABS.filter(entry => entry[3] === group).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </optgroup>)}
+    </select>
+    {searching && <div className="settings-results">
+      <span className="caption" role="status">{results.length ? `${results.length} ${results.length === 1 ? 'match' : 'matches'}` : 'No settings found'}</span>
+      {results.map(item => {
+        const [id, anchor, label] = item;
+        const section = settingsTab(id)[1];
+        return <button type="button" key={anchor || id} onClick={() => pick(item)}>
+          {label}{section !== label && <span className="caption">{section}</span>}
+        </button>;
+      })}
+    </div>}
   </nav>;
 }
 
@@ -84,7 +111,7 @@ function TextSetting({ value, saved, onCommit, secret = false, ...input }) {
   };
   return <input {...input} type={secret ? 'password' : input.type ?? 'text'} value={draft} autoComplete="off"
     onChange={event => setDraft(event.target.value)} onBlur={commit}
-    onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commit(); } }} />;
+    onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur(); } }} />;
 }
 
 // "Start Orion in the tray at sign-in" (Windows, macOS) or "Run when
@@ -98,7 +125,7 @@ function BackgroundToggle() {
   if (!status && !error) return null;
   const { label, description } = backgroundSwitchText(status);
   return <>
-    <Toggle label={label} description={description}
+    <Toggle label={label} description={description} disabled={!status?.supported}
       checked={Boolean(status?.enabled)} onChange={change} />
     <FormError>{error}</FormError>
   </>;
@@ -122,7 +149,7 @@ function SafetySettings({ values, commit, onTab }) {
     <SettingsGroup title="How much Orion asks">
       <NewChatMode confirmTools={values.confirmTools} commit={commit} />
     </SettingsGroup>
-    <SettingsGroup title="Things you always allowed" description="Rules saved with Always allow in an approval, and any you added. Risky commands and Administrator actions still ask.">
+    <SettingsGroup title="Saved approval rules" description="Review rules you added or saved with Always allow. Risky commands and administrator actions still ask.">
       <SettingRow label={count === null ? 'Saved rules' : count === 1 ? '1 saved rule' : `${count} saved rules`}>
         <Button small onClick={() => onTab('permissions')}>Open Rules</Button>
       </SettingRow>
@@ -130,30 +157,45 @@ function SafetySettings({ values, commit, onTab }) {
   </>;
 }
 
-// Window preferences and settings for working with a bot.
-function WorkSettings({ values, commit, preferences, onPreferences, onError, onEditGuidance }) {
-  const save = changes => { onPreferences(changes).catch(onError); };
-  const windowPreferences = Boolean(preferences && onPreferences);
-  return <SettingsGroup title="Messages and History">
-    {windowPreferences && <>
-      <SettingSelect id="auto-done-days" label="Mark idle work Done" description="Move idle work to History. Pinned work, running tasks and requests waiting for you stay open."
-        value={preferences.autoDoneDays} onChange={days => save({ autoDoneDays: Number(days) })} choices={AUTO_DONE_LABELS} />
-      <Toggle id="model-done" label="Let Orion mark finished work Done" description="After you read the reply and leave, Orion can move completed work to History. Pinned work stays open."
-        checked={preferences.modelDone !== false} onChange={value => save({ modelDone: value })} />
-      <Toggle label="Show usage and cost" description="Show totals under replies and in the bot menu. The full report stays in Usage."
-        checked={preferences.showUsage} onChange={value => save({ showUsage: value })} />
-    </>}
-    <Toggle setting="AGENTS_ENABLED" label="Follow this folder's instruction file" description="Read the folder’s AGENTS.md for instructions when present."
-      checked={values.agentsEnabled} onChange={value => commit({ agentsEnabled: value })} />
-    <SettingRow label="Instruction file" description="Edit this folder’s AGENTS.md with the selected bot.">
-      <Button small icon="pencil" onClick={onEditGuidance}> Edit</Button>
-    </SettingRow>
-    <Toggle setting="RECOVERY_ENABLED" label="Save progress so interrupted work can continue" description="Resume from a checkpoint after a crash or restart."
-      checked={values.recoveryEnabled} onChange={value => commit({ recoveryEnabled: value })} />
-    {values.maxWorkingChats !== undefined && <SettingSelect setting="MAX_WORKING_CHATS" label="Concurrent tasks"
-      description="Limit how many requests your bots can work on at once. Each uses the model and may use the computer."
-      value={values.maxWorkingChats} onChange={count => commit({ maxWorkingChats: Number(count) })} choices={MAX_WORKING_CHOICES} />}
-  </SettingsGroup>;
+// These links edit one profile. The switches underneath affect every bot.
+function BotSettings({ bot, onManageBot, values, commit, preferences, onPreferences, onError, onEditGuidance }) {
+  const save = changes => onPreferences(changes).catch(onError);
+  return <>
+    {bot && onManageBot && <section className="settings-bot" id="settings-current-bot" aria-labelledby="settings-current-bot-title">
+      <BotAvatar id={bot.id} size={40} />
+      <div><p className="caption">Selected bot</p><h3 id="settings-current-bot-title">{bot.name}</h3></div>
+      <div className="wrap-row">
+        {['Profile', 'Tasks', 'Computer'].map(name => <Button key={name} small onClick={() => onManageBot(bot.id, name.toLowerCase())}>{name}</Button>)}
+      </div>
+    </section>}
+    <SettingsGroup id="settings-scheduling" title="All bots">
+      <Toggle setting="SCHEDULER_ENABLED" label="Run scheduled tasks" disabled={values.runsDisabled}
+        description={values.runsDisabled ? 'Paused by your administrator. Your schedule is saved.' : 'Turn off to pause every schedule. You can still message your bots.'}
+        checked={!values.runsDisabled && values.schedulerEnabled} onChange={value => commit({ schedulerEnabled: value })} />
+      {values.maxWorkingChats !== undefined && <SettingSelect setting="MAX_WORKING_CHATS" label="Concurrent tasks"
+        description="How many requests your bots can work on at once."
+        value={values.maxWorkingChats} onChange={count => commit({ maxWorkingChats: Number(count) })} choices={MAX_WORKING_CHOICES} />}
+    </SettingsGroup>
+    <SettingsGroup id="settings-history" title="Messages and History">
+      {preferences && onPreferences && <>
+        <SettingSelect id="auto-done-days" label="Move idle work to History" description="For the main bot only. Pinned, unread and active work stays open."
+          value={preferences.autoDoneDays} onChange={days => save({ autoDoneDays: Number(days) })} choices={AUTO_DONE_LABELS} />
+        <Toggle id="model-done" label="Let Orion mark work Done" description="After you read the main bot’s reply and leave, move finished work to History. Pinned work stays open."
+          checked={preferences.modelDone !== false} onChange={value => save({ modelDone: value })} />
+        <Toggle label="Show usage and cost" description="Show totals under replies and in the bot menu."
+          checked={preferences.showUsage} onChange={value => save({ showUsage: value })} />
+      </>}
+      <Toggle setting="RECOVERY_ENABLED" label="Save progress automatically" description="Resume interrupted work from a checkpoint after a crash or restart."
+        checked={values.recoveryEnabled} onChange={value => commit({ recoveryEnabled: value })} />
+    </SettingsGroup>
+    <SettingsGroup id="settings-instructions" title="Folder instructions">
+      <Toggle setting="AGENTS_ENABLED" label="Follow folder instructions" description="Include AGENTS.md from the working folder and its parent folders in model requests."
+        checked={values.agentsEnabled} onChange={value => commit({ agentsEnabled: value })} />
+      <SettingRow label="Edit this folder’s AGENTS.md" description={bot ? `Opens with ${bot.name}.` : 'Opens with the selected bot.'}>
+        <Button small icon="pencil" onClick={onEditGuidance}> Edit</Button>
+      </SettingRow>
+    </SettingsGroup>
+  </>;
 }
 
 const ON_CLOSE_LABELS = [['ask', 'Ask each time'], ['background', 'Keep working in the background'], ['stop', 'Stop work and quit']];
@@ -161,30 +203,16 @@ const ON_CLOSE_LABELS = [['ask', 'Ask each time'], ['background', 'Keep working 
 // The window: what closing it does, notifications, sleep and sign-in.
 // These also change while chats are working.
 function WindowSettings({ values, commit }) {
-  return <SettingsGroup title="Window">
-    <SettingSelect setting="ON_CLOSE" label="When you close the window during a task"
-      description="Choose whether bots keep working in the background when you close Orion."
+  return <SettingsGroup id="settings-window" title="Window and notifications">
+    <SettingSelect setting="ON_CLOSE" label="When I close the window during a task"
       value={values.onClose} onChange={onClose => commit({ onClose })} choices={ON_CLOSE_LABELS} />
-    <Toggle setting="NOTIFY_CHATS" label="Tell me when a bot finishes or needs me" description="When Orion is in the background, flash the taskbar and show a notification."
+    <Toggle setting="NOTIFY_CHATS" label="Bot notifications" description="Let me know when a bot finishes or needs me while Orion is in the background."
       checked={values.notifyChats} onChange={value => commit({ notifyChats: value })} />
-    <Toggle setting="KEEP_AWAKE" label="Keep the PC awake during tasks" disabled={values.keepAwakeFromEnvironment}
-      description={values.keepAwakeFromEnvironment ? `Set by ${values.keepAwakeVariable || 'ORION_KEEP_AWAKE'} in the environment Orion was started with.` : 'Prevents sleep during active and scheduled tasks. The screen may still turn off and lock.'}
+    <Toggle setting="KEEP_AWAKE" label="Stay awake while bots work" disabled={values.keepAwakeFromEnvironment}
+      description={values.keepAwakeFromEnvironment ? `Set by ${values.keepAwakeVariable || 'ORION_KEEP_AWAKE'} in the environment Orion was started with.` : 'Keep this computer awake during tasks. The screen can still lock.'}
       checked={values.keepAwake} onChange={value => commit({ keepAwake: value })} />
     <BackgroundToggle />
   </SettingsGroup>;
-}
-
-// General (board M6): appearance, chats, the window, bots and dictation.
-function GeneralSettings({ values, commit, onEditGuidance, preferences, onPreferences, onError }) {
-  return <>
-    <WorkSettings values={values} commit={commit} preferences={preferences} onPreferences={onPreferences} onError={onError} onEditGuidance={onEditGuidance} />
-    {values.onClose !== undefined && <WindowSettings values={values} commit={commit} />}
-    <SettingsGroup title="Bots and scheduled tasks">
-      <Toggle setting="SCHEDULER_ENABLED" label="Run scheduled tasks and bots" disabled={values.runsDisabled}
-        description={values.runsDisabled ? 'Paused by your administrator. Your schedule is saved.' : 'Turn off to pause them all, also while Orion is closed.'}
-        checked={!values.runsDisabled && values.schedulerEnabled} onChange={value => commit({ schedulerEnabled: value })} />
-    </SettingsGroup>
-  </>;
 }
 
 // Advanced, Learning details: whether Orion learns from finished work.
@@ -201,23 +229,24 @@ const THEMES = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
 const TEXT_SIZES = [['small', 'Small'], ['default', 'Default'], ['large', 'Large'], ['larger', 'Larger']];
 
 // Buttons of which one is pressed: a small segmented choice.
-function Steps({ label, choices, value, onChoose }) {
+function Steps({ label, choices, value, onChoose, preview }) {
   return <span className="setting-steps" role="group" aria-label={label}>
-    {choices.map(([id, name]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => value !== id && onChoose(id)}>{name}</button>)}
+    {choices.map(([id, name]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => value !== id && onChoose(id)}>{preview}{name}</button>)}
   </span>;
 }
 
 // Appearance (#747, board M6): the theme, saved with the window's
 // preferences, and the text size, which is the window's zoom level.
-export function Appearance({ preferences, onPreferences, textSize, onTextSize, onError }) {
+export function Appearance({ preferences, onPreferences, textSize, onTextSize, onError, bot }) {
   const { animate, setAnimate } = useBotProfiles();
   if (!preferences || !onPreferences) return null;
   const between = textSize && !textSize.size ? ` Now ${textSize.percent}%.` : '';
-  return <SettingsGroup title="Appearance">
-    <SettingRow label="Theme" description={preferences.theme === 'system' ? 'Follows your computer’s light or dark setting.' : ''}>
-      <Steps label="Theme" choices={THEMES} value={preferences.theme ?? 'system'} onChoose={theme => onPreferences({ theme }).catch(onError)} />
-    </SettingRow>
-    <Toggle id="animate-bots" label="Animate bot avatars" description="Eyes move while bots work. Reduced motion on your computer keeps them still."
+  return <SettingsGroup title="Appearance" description={preferences.theme === 'system' ? 'Follows your computer’s light or dark setting.' : ''}>
+    <div id="setting-theme">
+      <Steps label="Theme" choices={THEMES} preview={<BotAvatar id={bot?.id} size={19} />} value={preferences.theme ?? 'system'} onChoose={theme => onPreferences({ theme }).catch(onError)} />
+    </div>
+    <Toggle id="animate-bots" label={<span className="motion-label inline-row">Animate bot avatars <BotAvatar id={bot?.id} state="working" size={26} /></span>}
+      description="Eyes move while bots work. Reduced motion keeps them still."
       checked={animate} onChange={setAnimate} />
     {onTextSize && <SettingRow label="Text size" description={`Also Ctrl+= and Ctrl+-.${between}`}>
       <Steps label="Text size" choices={TEXT_SIZES} value={textSize?.size ?? ''} onChoose={size => onTextSize(size).catch(onError)} />
@@ -241,7 +270,7 @@ function ContextSettings({ values, saved, commit }) {
           onCommit={value => commit({ contextTokens: value })} placeholder="200000" aria-label="Context window" />
       </SettingRow>
     </SettingsGroup>
-    <SettingsGroup title="Usage and cost" description="Only used for the totals and estimates in Activity and Usage.">
+    <SettingsGroup id="settings-prices" title="Usage and cost" description="Only used for the totals and estimates in Activity and Usage.">
       <Toggle setting="STREAM_USAGE" label="Ask for token counts" description="Needed for usage totals on most providers. Turn off if your gateway rejects stream_options."
         checked={values.streamUsage} onChange={value => commit({ streamUsage: value })} />
       <SettingRow setting="PRICE_INPUT_PER_MTOK PRICE_CACHED_INPUT_PER_MTOK PRICE_OUTPUT_PER_MTOK" label="Prices" description="Dollars per million tokens: input, cached input, output.">
@@ -363,11 +392,11 @@ function Storage({ onError }) {
   const open = name => api.openFolder(name).catch(onError);
   const logSize = data ? `${(data.logs.bytes / 1_048_576).toFixed(1)} MB in ${data.logs.files} ${data.logs.files === 1 ? 'file' : 'files'}` : '';
   return <SettingsGroup id="settings-storage" title="Storage"
-    description={`Everything Orion keeps lives in ${data?.dataFolder ?? 'your Orion data folder'}. The event log and debug packs hold metadata only: no conversation text, arguments or keys.`}>
+    description={`Orion stores its data in ${data?.dataFolder ?? 'your Orion data folder'}. Logs and debug packs exclude messages, tool arguments and keys.`}>
     <div className="folder-list">
       {FOLDERS.map(([name, label]) => <Button key={name} small icon="folder" onClick={() => open(name)}> {label}</Button>)}
     </div>
-    {data && <p className="settings-empty">Event log: {logSize}, kept for 30 days. Debug packs: {data.packs.length} saved; Orion adds one whenever something goes wrong.</p>}
+    {data && <p className="settings-empty">Orion keeps 30 days of event logs ({logSize}) and has saved {data.packs.length} debug {data.packs.length === 1 ? 'pack' : 'packs'}.</p>}
     <HistoryBudget />
   </SettingsGroup>;
 }
@@ -379,8 +408,8 @@ function HistoryBudget() {
   if (!data) return null;
   const { conversations, kept, bytes, limits } = data;
   return <p id="history-budget" className="settings-empty">
-    History: {conversations.toLocaleString()} of {limits.conversations.toLocaleString()} conversations ({kept.toLocaleString()} kept), {byteLabel(bytes)} of {byteLabel(limits.bytes)}.
-    {' '}Every conversation stays until you delete it; past either limit the oldest that are not kept are removed. Kept ones never are.
+    History uses {byteLabel(bytes)} of {byteLabel(limits.bytes)} and {conversations.toLocaleString()} of {limits.conversations.toLocaleString()} entries ({kept.toLocaleString()} kept).
+    {' '}At either limit, Orion clears the oldest eligible entries first. Active bot messages and anything marked Keep stay.
   </p>;
 }
 
@@ -391,27 +420,52 @@ function SaveStatus({ saving, error, saved }) {
   </p>;
 }
 
-export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, onBeforeRestart, updateStatus, onUpdateStatus, pending = [], error, onError, refresh,
+export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTab, onSave, bot, onManageBot, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, onBeforeRestart, updateStatus, onUpdateStatus, pending = [], error, onError, refresh,
   preferences = null, onPreferences = null, unknownWindows = [], textSize = null, onTextSize = null, configWarnings = [] }) {
   // Removing a rejected edit reveals the last saved value for that field.
   const saving = pending.length > 0;
   const values = initial && saving ? Object.assign({}, initial, ...pending) : initial;
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(null);
   useEffect(() => {
     if (saving || !saved) return undefined;
-    const timer = setTimeout(() => setSaved(false), 2500);
+    const timer = setTimeout(() => setSaved(null), 2500);
     return () => clearTimeout(timer);
   }, [saving, saved]);
   const commit = async changes => {
-    setSaved(false);
-    setSaved(await onSave(changes) !== false);
+    setSaved(null);
+    if (await onSave(changes) !== false) setSaved({ tab: id });
   };
-  const [id, label] = settingsTab(tab) ?? SETTINGS_TABS[0];
+  const [id, label] = settingsTab(target.tab) ?? SETTINGS_TABS[0];
   const page = useRef(null);
   useLayoutEffect(() => { page.current.scrollTop = 0; }, [id]);
+  useLayoutEffect(() => {
+    if (target.anchor === undefined) return;
+    const panel = page.current.querySelector('.settings-panel');
+    const title = panel.querySelector('.settings-panel-title');
+    const find = () => document.getElementById(`settings-${target.anchor}-title`) ?? document.getElementById(`group-${target.anchor}-title`)
+      ?? (target.anchor.startsWith('update-') ? document.getElementById('settings-update-details-title') : null);
+    const reveal = heading => {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+      const far = heading.getBoundingClientRect().top > page.current.clientHeight / 2;
+      heading.scrollIntoView({ block: far ? 'start' : 'nearest', container: 'nearest' });
+    };
+    const heading = find();
+    reveal(heading ?? title);
+    // Some groups load on demand. Never move focus again if the user moved on.
+    if (heading || !target.anchor) return;
+    const observer = new MutationObserver(() => {
+      const loaded = find();
+      if (loaded && document.activeElement === title) reveal(loaded);
+    });
+    const stop = () => observer.disconnect();
+    title.addEventListener('blur', stop, { once: true });
+    observer.observe(panel, { childList: true, subtree: true });
+    return () => { stop(); title.removeEventListener('blur', stop); };
+  }, [target]);
   const settingsReady = Boolean(values);
   // The tabs whose settings come from the config (getSettings).
-  const needsValues = ['general', 'safety', 'model-details', 'web', 'learning'].includes(id);
+  const needsValues = ['general', 'bots', 'safety', 'model-details', 'web', 'learning'].includes(id);
 
   return <main ref={page} className="page settings-page" aria-label="Settings">
     <div className="settings-layout">
@@ -419,26 +473,28 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, 
       <div id={`settings-panel-${id}`} className="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${id}`}>
         <div className="settings-heading spread">
           <h2 className="settings-panel-title">{label}</h2>
-          <SaveStatus saving={saving} error={error} saved={saved} />
+          <SaveStatus saving={saving} error={error} saved={saved?.tab === id} />
         </div>
         <ConfigWarnings warnings={configWarnings} />
-        {id === 'general' && <Appearance preferences={preferences} onPreferences={onPreferences} textSize={textSize} onTextSize={onTextSize} onError={onError} />}
+        {id === 'general' && <Appearance bot={bot} preferences={preferences} onPreferences={onPreferences} textSize={textSize} onTextSize={onTextSize} onError={onError} />}
         {id === 'models' && <ProvidersSettings view={providers} onChanged={onProvidersChanged} onUse={onUseModel} onError={onError} />}
-        {id === 'models' && <ContextWindowSettings unknown={unknownWindows} view={providers} onChanged={onProvidersChanged} onError={onError} />}
+        {id === 'models' && <ContextWindowSettings requested={target.anchor === 'context-window'} unknown={unknownWindows} view={providers} onChanged={onProvidersChanged} onError={onError} />}
         {id === 'connections' && <ConnectionsSettings onError={onError} />}
-        {id === 'updates' && <UpdatesSettings status={updateStatus} onStatus={onUpdateStatus} onError={onError} onStartTour={onStartTour} onBeforeRestart={onBeforeRestart} />}
+        {id === 'updates' && <UpdatesSettings target={target} status={updateStatus} onStatus={onUpdateStatus} onError={onError} onStartTour={onStartTour} onBeforeRestart={onBeforeRestart} />}
         {id === 'subagents' && <SubagentsSettings providers={providers} onError={onError} />}
         {id === 'permissions' && <Permissions onError={onError} />}
         {id === 'system' && <><Storage onError={onError} /><DataTransferSettings onError={onError} /><CustomToolsSettings onError={onError} /></>}
         {id === 'usage' && <UsageSettings refresh={refresh} />}
         {needsValues && (!settingsReady ? <p className="page-note">Loading settings…</p> : <>
-          {id === 'general' && <GeneralSettings values={values} commit={commit} onEditGuidance={onEditGuidance} preferences={preferences} onPreferences={onPreferences} onError={onError} />}
+          {id === 'general' && values.onClose !== undefined && <WindowSettings values={values} commit={commit} />}
+          {id === 'bots' && <BotSettings bot={bot} onManageBot={onManageBot} values={values} commit={commit}
+            onEditGuidance={onEditGuidance} preferences={preferences} onPreferences={onPreferences} onError={onError} />}
           {id === 'safety' && <SafetySettings values={values} commit={commit} onTab={onTab} />}
           {id === 'model-details' && <ContextSettings values={values} saved={initial} commit={commit} />}
           {id === 'web' && <WebSettings values={values} saved={initial} commit={commit} />}
           {id === 'learning' && <LearningSettings values={values} commit={commit} />}
         </>)}
-        {id === 'general' && settingsReady && <DictationSettings onError={onError} />}
+        {id === 'general' && settingsReady && <DictationSettings onError={onError} requested={target.anchor === 'dictation'} />}
       </div>
     </div>
   </main>;

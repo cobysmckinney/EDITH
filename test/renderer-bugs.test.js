@@ -776,18 +776,23 @@ test("Microsoft 365 sign-in options outlive a failed or cancelled attempt (#672a
   assert.match(componentBody(source, "ConnectionsSettings"), /useState\(SIGN_IN_DEFAULTS\)/);
 });
 
-test("the background offer appears as soon as there is a task or bot to run (#672c)", async () => {
+test("the background offer appears only with active scheduled work (#672c)", async () => {
   const line = componentBody(await rendererSource("ScheduleParts.jsx"), "SchedulerLine");
   // Only the dismissal is state: whether there is something to offer is read on each render.
   assert.doesNotMatch(line, /useState\(\(\) => offerBackground/);
   assert.match(line, /const \[dismissed, setDismissed\] = useState\(\(\) => backgroundOfferDismissed\(\)\);/);
-  assert.match(line, /\{!scheduler\?\.runsDisabled && !dismissed && offerBackground\(background, count\) && </);
+  assert.match(line, /\{!dismissed && offerBackground\(background, count\) && </);
   const { markup } = await import("./fixtures/renderer-components.js");
   const { SchedulerLine } = await import("../src/desktop/renderer/ScheduleParts.jsx");
   const options = { background: { supported: true, enabled: false }, count: 1, scheduler: { enabled: true } };
   assert.match(markup(SchedulerLine, options), /background-offer/);
   assert.doesNotMatch(markup(SchedulerLine, { ...options, count: 0 }), /background-offer/);
-  assert.doesNotMatch(markup(SchedulerLine, { ...options, scheduler: { runsDisabled: true } }), /background-offer/);
+  for (const scheduler of [{ runsDisabled: true }, { enabled: false }, { enabled: true, blocked: true }, null]) {
+    assert.doesNotMatch(markup(SchedulerLine, { ...options, scheduler }), /background-offer/);
+  }
+  const paused = markup(SchedulerLine, { ...options, scheduler: { enabled: false } });
+  assert.match(paused, /Settings, Bots and tasks/);
+  assert.match(paused, /can still message/);
 });
 
 test("a failed search inside conversations says so instead of reading as no match (#672d)", async () => {

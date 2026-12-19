@@ -77,7 +77,7 @@ function unknownKey(key) {
 // Saves one setting; returns what /config says. busy: this chat is working.
 function change(entry, value, config, env, { busy, onSaved }) {
   if (entry.scope === "provider") return `${entry.key} is part of the model connection. ${SCOPE_NOTES.provider}`;
-  if (entry.type === "secret") return `${entry.key} is a secret, so it is not typed into a chat. Set it in Settings, General.`;
+  if (entry.type === "secret") return `${entry.key} is a secret. Set it in ${entry.changedIn || "Settings"} instead of typing it in a message.`;
   if (busy) return "This chat is working. Change settings once its task has finished.";
   const cleared = /^default$/i.test(value.trim());
   let text;

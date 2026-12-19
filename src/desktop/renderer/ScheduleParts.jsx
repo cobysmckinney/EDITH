@@ -2,7 +2,7 @@
 // schedule controls, the scheduler line and a run in a run list.
 import React, { useEffect, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
-import { Button, ConfirmButton, Field, Toggle, useMinute, whenLabel, LineDiff } from './ui.jsx';
+import { Button, ConfirmButton, Field, Toggle, useMinute, whenLabel, LineDiff, SettingsLink } from './ui.jsx';
 import { IconButton } from './Icons.jsx';
 import { schedulerNotice, offerBackground, backgroundOfferText, backgroundOfferDismissed, dismissBackgroundOffer, DAYS,
   scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from './schedule-view.js';
@@ -60,19 +60,21 @@ export function ScheduleFileNotice({ notice }) {
   </div>;
 }
 
-// The scheduler line under the Bots page's list (rename: botsPageNotice).
-export function SchedulerLine({ scheduler, background, count = 0, rename = text => text }) {
+// Only schedules need a background host. A message-only bot does not.
+export function SchedulerLine({ scheduler, background, count = 0 }) {
   const notice = schedulerNotice(scheduler, background);
-  // Only the dismissal is state: the first task or bot may be created while
-  // this line is shown.
   const [dismissed, setDismissed] = useState(() => backgroundOfferDismissed());
   const [error, setError] = useState('');
   const close = () => { dismissBackgroundOffer(); setDismissed(true); };
   const turnOn = () => api.autostart.set(true).then(close, problem => setError(problem.message));
+  if (!scheduler) return null;
+  if (scheduler.blocked || scheduler.runsDisabled) return <p className="page-warning" role="status">{notice.text}</p>;
+  if (!scheduler.enabled) return <p className="page-note">{notice.text} <SettingsLink tab="bots" /></p>;
+  if (!count) return null;
   return <>
-    {notice.tone === 'warning' ? <p className="page-warning" role="status">{rename(notice.text)}</p> : <p className="page-note">{rename(notice.text)}</p>}
-    {!scheduler?.runsDisabled && !dismissed && offerBackground(background, count) && <div className="background-offer wrap-row" role="status">
-      <span>{rename(backgroundOfferText(background))}</span>
+    <p className="page-note">{notice.text}</p>
+    {!dismissed && offerBackground(background, count) && <div className="background-offer wrap-row" role="status">
+      <span>{backgroundOfferText(background)}</span>
       <Button variant="primary" small onClick={turnOn}>Turn on</Button>
       <Button small onClick={close}>Not now</Button>
       {error && <span className="form-error" role="alert">{error}</span>}

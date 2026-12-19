@@ -5,6 +5,7 @@
 // search match to reveal. Each request is { ..., nonce } and lasts one visit.
 import { useCallback, useEffect, useState } from 'react';
 import { useStableCallback } from './ui.jsx';
+import { latestOnly } from './latest-only.js';
 import { USAGE_SETTINGS_TAB, SCHEDULE_PLACE } from './nav-view.js';
 
 const api = window.orion;
@@ -15,9 +16,11 @@ const warningList = value => (Array.isArray(value) ? value.filter(item => typeof
 // closeSidebarIfNarrow makes room for it; storeRef: the chat store, current.
 export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef }) {
   const [settings, setSettings] = useState(null);
+  const [settingsReads] = useState(latestOnly);
   const [settingsError, setSettingsError] = useState('');
   const [pendingSettings, setPendingSettings] = useState([]);
-  const [settingsTab, setSettingsTab] = useState('general');
+  const [settingsTarget, setSettingsTarget] = useState({ tab: 'general' });
+  const setSettingsTab = useCallback((tab, anchor) => setSettingsTarget(previous => ({ tab: tab ?? previous.tab, anchor })), []);
   // Problems in the settings file (#756): from the settings Orion read
   // last, or from a chat's request that found them. The sidebar marks Settings.
   const [configWarnings, setConfigWarnings] = useState([]);
@@ -31,20 +34,24 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   const [historySearch, setHistorySearch] = useState(0); // changes when History's search should take the keyboard
 
   // navigate(place) opens a place in the main area (useWorkspaceLayout).
-  // navigate('settings', tab) opens a Settings tab; without one, the last
+  // navigate('settings', tab, anchor) opens a Settings section; without one, the last
   // tab shown. Until setup is done Settings opens on Models (providers).
   // Usage, a page before Orion 27, is Settings, Usage; Schedule is the
   // Bots page's Upcoming view.
-  const navigate = useCallback(async (requested, requestedTab) => {
+  const navigate = useCallback(async (requested, requestedTab, anchor) => {
     if (requested === SCHEDULE_PLACE) { showBots(null, 'upcoming'); return; }
     if (requested === 'bots') { showBots(null); return; }
     const [target, tab] = requested === 'usage' ? ['settings', USAGE_SETTINGS_TAB] : [requested, requestedTab];
     openPage(target);
     closeSidebarIfNarrow();
     if (target !== 'settings') return;
-    if (tab || storeRef.current.setupRequired) setSettingsTab(tab ?? 'models');
+    setSettingsTab(tab ?? (storeRef.current.setupRequired ? 'models' : undefined), anchor);
     setSettingsError('');
-    try { receiveSettings(await api.getSettings()); } catch (error) { setSettingsError(error.message); }
+    const current = settingsReads.start();
+    try {
+      const view = await api.getSettings();
+      if (current()) receiveSettings(view);
+    } catch (error) { if (current()) setSettingsError(error.message); }
   }, []);
   const saveSettings = useStableCallback(async values => {
     // Each response is a snapshot. Overlay the remaining edits until their
@@ -54,7 +61,9 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
     setPendingSettings(pending => [...pending, preview]);
     setSettingsError('');
     try {
-      receiveSettings(await api.saveSettings(values));
+      const view = await api.saveSettings(values);
+      settingsReads.start(); // A read from reopening Settings may still be on its way.
+      receiveSettings(view);
       return true;
     } catch (error) { setSettingsError(error.message); return false; }
     finally { setPendingSettings(pending => pending.filter(edit => edit !== preview)); }
@@ -77,7 +86,8 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   const showBots = useStableCallback((target, view = 'all', section) => {
     const editing = botFocus?.section || botFocus?.target === 'new';
     const fromList = page === 'bots' && (editing ? botFocus.fromList : botFocus?.view ?? 'all');
-    setBotFocus({ target, view, section, fromList, nonce: Date.now() });
+    const fromSettings = page === 'settings' || Boolean(editing && botFocus.fromSettings);
+    setBotFocus({ target, view, section, fromList, fromSettings, nonce: Date.now() });
     openPage('bots');
     closeSidebarIfNarrow();
   });
@@ -93,7 +103,10 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   useEffect(() => { if (page !== 'memory') setMemoryFocus(null); }, [page]);
   // /help and /docs in the shown chat open Help instead of filling the
   // conversation; /schedule opens the Bots page's Upcoming view.
-  useEffect(() => { api.getSettings().then(view => setConfigWarnings(warningList(view?.configWarnings)), () => {}); }, []);
+  useEffect(() => {
+    const current = settingsReads.start();
+    api.getSettings().then(view => { if (current()) setConfigWarnings(warningList(view?.configWarnings)); }, () => {});
+  }, []);
   useEffect(() => api.chats.onEvent(event => {
     if (event?.type === 'config-warnings') { setConfigWarnings(warningList(event.warnings)); return; }
     if (event?.type === 'open-schedule' && event.chatId === storeRef.current.selectedChatId) { showBots(null, 'upcoming'); return; }
@@ -102,7 +115,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   }), []);
 
   return {
-    navigate, settings, settingsError, configWarnings, pendingSettings, settingsTab, setSettingsTab, saveSettings,
+    navigate, settings, settingsError, configWarnings, pendingSettings, settingsTarget, setSettingsTab, saveSettings,
     composeRequest, compose, consumeCompose, revealRequest, revealIn, consumeReveal, attachRequest, requestAttach,
     botFocus, showBots, memoryFocus, showMemory, helpRequest, showHelp, historySearch, searchHistory,
   };

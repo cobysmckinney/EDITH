@@ -28,7 +28,7 @@ export const TOUR_STEPS = [
   { id: 'desktop-control', since: '27.1.0', newsOnly: true, area: 'chat', target: '#composer', title: 'Orion no longer controls desktop apps',
     body: 'Orion no longer clicks and types in the apps on your screen, so it needs no extra driver that your organization would have to approve. Websites still work in Orion\'s own browser, and files, documents, commands, Microsoft 365 and the clipboard work as before. A bot or scheduled task that used desktop apps says so in its report.' },
   { id: 'settings-regrouped', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Settings, regrouped',
-    body: 'Settings has five tabs for everyday choices: General, Asking and safety, AI model, Accounts and Updates. Everything else is under Advanced: model details, subagents, web search, rules, tools and folders, usage and learning. No setting is gone.' },
+    body: 'Search for a setting or open Advanced for more options. In Bots and tasks, change a single profile or set limits for all bots.' },
   { id: 'update-line', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Updates wait for you',
     body: 'Click Restart when you’re ready to update. Your running tasks continue in the background. The new window opens on your bot with your draft.' },
   { id: 'composer', since: BASELINE, area: 'chat', target: '#composer', title: 'Tell Orion what you need',

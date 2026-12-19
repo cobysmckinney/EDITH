@@ -18,7 +18,7 @@ const NOTHING = () => {};
 
 // The place's page: Memory, Bots (with the scheduled tasks), Skills, Scripts and Changes
 // (Windows admin pack), History, Help or Settings; null for the chat.
-function placeContent({ page, refresh, featurePacks, sessions, requests, handlers, onError, directory, timetable, list, onMain, onBack,
+function placeContent({ page, bot, refresh, featurePacks, sessions, requests, handlers, onError, directory, timetable, list, onMain, onBack,
   providers, onProvidersChanged, updateStatus, onUpdateStatus, onStartTour, onBeforeRestart, preferences, onPreferences, unknownWindows, textSize, onTextSize }) {
   const windowsAdmin = featurePacks?.windowsAdmin === true;
   switch (page) {
@@ -31,8 +31,8 @@ function placeContent({ page, refresh, featurePacks, sessions, requests, handler
     case 'history': return <HistoryPage sessions={sessions} list={list} bots={directory.data?.bots} savedDraft={handlers.savedDraft} onResume={handlers.resumeFromHistory} onDelete={handlers.deleteSession}
       onRename={handlers.renameSession} onKeep={handlers.keepSession} onSearch={handlers.searchSessions} focusSearch={requests.historySearch} />;
     case 'help': return <HelpPage request={requests.helpRequest} onError={onError} />;
-    case 'settings': return <SettingsPanel initial={requests.settings} tab={requests.settingsTab} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}
-      onEditGuidance={handlers.editGuidance} refresh={refresh} configWarnings={requests.configWarnings}
+    case 'settings': return <SettingsPanel initial={requests.settings} target={requests.settingsTarget} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}
+      bot={bot} onManageBot={handlers.manageBot} onEditGuidance={handlers.editGuidance} refresh={refresh} configWarnings={requests.configWarnings}
       providers={providers} onProvidersChanged={onProvidersChanged} onUseModel={handlers.switchModel} onStartTour={onStartTour} onBeforeRestart={onBeforeRestart}
       updateStatus={updateStatus} onUpdateStatus={onUpdateStatus} pending={requests.pendingSettings} error={requests.settingsError}
       preferences={preferences} onPreferences={onPreferences} unknownWindows={unknownWindows} textSize={textSize} onTextSize={onTextSize} />;
@@ -63,7 +63,9 @@ export function SectionPage(props) {
   const creating = focus?.target === 'new' || focus?.section === 'duplicate';
   const editing = creating || focus?.section;
   const returnToList = editing && focus.fromList;
-  const onBack = returnToList ? () => props.requests.showBots(null, returnToList) : props.onBack;
+  const returnToSettings = editing && focus.fromSettings;
+  const onBack = returnToList ? () => props.requests.showBots(null, returnToList)
+    : returnToSettings ? () => props.requests.navigate('settings') : props.onBack;
   const title = creating ? 'New bot' : focus?.section === 'appearance' ? 'Bot appearance' : editing ? 'Manage bot' : placeTitle(props.page);
   const content = placeContent({ ...props, onBack });
   useEscapeBack(Boolean(content), onBack);
@@ -71,7 +73,7 @@ export function SectionPage(props) {
   return <div className="place" data-place={props.page}>
     <header className="place-nav hstack">
       <SidebarOpener />
-      <IconButton id="place-back" icon="back" size={18} label={returnToList ? 'Back to bots' : 'Back to bot'} onClick={onBack} title="Back (Esc)" />
+      <IconButton id="place-back" icon="back" size={18} label={returnToList ? 'Back to bots' : returnToSettings ? 'Back to Settings' : 'Back to bot'} onClick={onBack} title="Back (Esc)" />
       <h1>{title}</h1>
     </header>
     {content}

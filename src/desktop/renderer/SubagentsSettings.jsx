@@ -119,11 +119,11 @@ export function SubagentsSettings({ providers, onError }) {
   return <>
     <SettingsGroup title="Delegation">
       <Toggle label="Let Orion use subagents" checked={data.enabled}
-        description="Orion can hand self-contained work to a subagent with its own context, tools and budget. Your bot gets the report."
+        description="Your bot can assign a specific job to a helper and use its report. You can also invite your own bots by typing @ in a message."
         onChange={enabled => report(save({ ...settingsFrom(data), enabled }))} />
     </SettingsGroup>
     <SettingsGroup id="settings-subagents" title="Subagents" action={newButton}
-      description="Switch one off and Orion stops delegating to it. Changes a subagent makes still go through your usual approvals.">
+      description="Choose which helpers your bots can use. Your usual approvals apply.">
       {creating && <SubagentCreator onCreated={view => { setData(view); setCreating(false); }} onCancel={() => setCreating(false)} />}
       {data.profiles.map(profile => <SubagentRow key={profile.name} profile={profile} limits={data.limits}
         expanded={expanded === profile.name} onExpand={() => toggleRow(profile.name)}
@@ -131,7 +131,7 @@ export function SubagentsSettings({ providers, onError }) {
         onSave={change => save(settingsFrom(data, profile.name, change)).then(() => setExpanded(null))}
         onDelete={() => report(api.subagents.remove(profile.name).then(view => { setData(view); setExpanded(null); }))} />)}
     </SettingsGroup>
-    {!data.enabled && <p className="page-warning">Delegation is off, so Orion works on everything itself. The subagents above keep their settings.</p>}
+    {!data.enabled && <p className="page-warning">Automatic delegation is off. You can still invite bots with @.</p>}
     {data.warnings.map(warning => <p key={warning} className="page-warning">{warning}</p>)}
     <p className="page-note">Personal subagents are Markdown files in your subagents folder; edit them there to change their instructions or tools.{' '}
       <button type="button" onClick={() => api.openFolder('subagents').catch(onError)}>Open the folder</button></p>

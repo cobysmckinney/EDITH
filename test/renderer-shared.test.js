@@ -19,11 +19,11 @@ import { botStatus, botListEntries, filterEntries } from "../src/desktop/rendere
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 test("a Settings pointer names a tab by its id", () => {
-  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "safety", "models", "connections", "updates",
+  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "bots", "safety", "models", "connections", "updates",
     "model-details", "subagents", "web", "permissions", "system", "usage", "learning"]);
-  // Five plain tabs, then Advanced (#756, board M6).
+  // Everyday sections, followed by Advanced.
   assert.deepEqual(SETTINGS_TABS.filter((entry) => entry[3] === "plain").map(([, label]) => label),
-    ["General", "Asking and safety", "AI model", "Accounts", "Updates"]);
+    ["General", "Bots and tasks", "Asking and safety", "AI model", "Accounts", "Updates"]);
   assert.equal(settingsPointer("connections"), "Settings, Accounts");
   assert.equal(settingsPointer("permissions"), "Settings, Rules");
   assert.equal(settingsPointer("models"), "Settings, AI model");
@@ -32,7 +32,7 @@ test("a Settings pointer names a tab by its id", () => {
   assert.throws(() => settingsPointer("providers"), /Unknown Settings tab/);
   // The panel shows the same list.
   const panel = readFileSync(join(root, "src/desktop/renderer/SettingsPanel.jsx"), "utf8");
-  assert.match(panel, /import \{ SETTINGS_TABS, settingsTab, tabAfterKey \} from '\.\/settings-tabs\.js';/);
+  assert.match(panel, /import \{ SETTINGS_TABS, settingsTab, tabAfterKey, findSettings \} from '\.\/settings-tabs\.js';/);
 });
 
 test("remembered flags are '1' or '0', and survive storage that is missing or throws", () => {

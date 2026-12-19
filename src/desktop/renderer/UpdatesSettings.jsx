@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Button, SettingsGroup, useLoader } from './ui.jsx';
-import { whatsNewTitle } from './whats-new-view.js';
+import { whatsNewLines, whatsNewTitle } from './whats-new-view.js';
 import { fullTour, latestNews } from './tour-steps.js';
 import { automaticUpdates, updateStatus, progressPercent, progressText, releaseDetails, releaseName } from './updates-view.js';
 import { displayVersion } from '../../update/version-scheme.js';
@@ -13,7 +13,7 @@ const time = iso => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric
 const shortCommit = commit => (commit ? commit.slice(0, 7) : '');
 const CHANNELS = [
   ['stable', 'Stable', 'Tested releases. Recommended for everyday work.'],
-  ['beta', 'Beta', 'New features first; may have rough edges.'],
+  ['beta', 'Beta', 'Try new features early. Some may still change.'],
 ];
 
 // A bar while a release downloads; without a known size it only moves.
@@ -33,20 +33,20 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
   const status = updateStatus(view);
   const { current } = view;
   const notes = status.notes;
+  const channel = current.channel ?? (view.channel && `Tracks ${view.channel}`);
+  const detail = status.state === 'current' ? view.nodeNotice : status.detail;
   return <section id="settings-updates" className={`update-hero tone-${status.tone}`} data-state={status.state} aria-labelledby="settings-updates-title">
     <div className="update-hero-main">
       <span className="update-hero-icon" aria-hidden="true">
         {status.state === 'checking' ? <span className="spinner" /> : <Icon name={status.icon} size={20} />}
       </span>
       <div className="update-hero-copy">
-        <h3 id="settings-updates-title">{status.title}</h3>
+        <h3 id="settings-updates-title">{status.state === 'unchecked' ? 'No check yet' : status.title}</h3>
         <p className="update-hero-running wrap-row subtext"><span>Running: {releaseName(current)}</span>
-          {releaseDetails(current, view.channel) && <code className="update-hero-details">{releaseDetails(current, view.channel)}</code>}
-          {current.releasedAt && <span>Released {day(current.releasedAt)}</span>}
-          {current.checkout && <span className="tag">git checkout</span>}
+          {channel && <span className="tag">{channel}</span>}
         </p>
-        {status.detail && <p className={status.state === 'error' ? 'form-error update-hero-detail subtext' : 'update-hero-detail subtext'}
-          role={status.state === 'error' ? 'alert' : undefined}>{status.detail}</p>}
+        {detail && <p className={status.state === 'error' ? 'form-error update-hero-detail subtext' : 'update-hero-detail subtext'}
+          role={status.state === 'error' ? 'alert' : undefined}>{detail}</p>}
       </div>
       <div className="update-hero-action vstack">
         {status.state === 'ready'
@@ -73,7 +73,7 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
 // does not download again.
 function ChannelChoice({ view, disabled, onChoose }) {
   return <SettingsGroup id="settings-update-channel" title="Release channel"
-    description="Each channel keeps its own release on this computer, so switching back does not download it again.">
+    description="Orion keeps both versions on this computer so you can switch back.">
     <div className="channel-choice" role="radiogroup" aria-label="Release channel">
       {CHANNELS.map(([value, label, hint]) =>
         <label key={value} className={`channel-option${view.channel === value ? ' selected' : ''}${disabled ? ' disabled' : ''}`}>
@@ -100,10 +100,12 @@ function AutomaticUpdates({ view, working, onTurnOn }) {
 
 // Where releases come from, and how the last one went.
 function UpdateDetails({ view }) {
-  const { last } = view;
+  const { current, last } = view;
   return <SettingsGroup id="settings-update-details" title="How updates work"
-    description="Orion checks every few hours and downloads newer releases in the background. Only releases signed by the Orion release key are installed, and every file is checked against the signed list before it is used.">
+    description={view.blocker || 'Orion checks every few hours and downloads updates in the background. It verifies the release signature and each file before installing.'}>
     <dl className="update-facts">
+      <div><dt>Build</dt><dd><code>{releaseDetails(current, view.channel)}</code>{current.checkout && ' (git checkout)'}</dd></div>
+      {current.releasedAt && <div><dt>Released</dt><dd>{day(current.releasedAt)}</dd></div>}
       <div><dt>Release server</dt><dd><code>{view.server}</code></dd></div>
       <div><dt>Last checked</dt><dd>{view.checkedAt ? `${day(view.checkedAt)}, ${time(view.checkedAt)}` : 'Not yet since Orion started'}</dd></div>
       {last && <div><dt>Last update</dt><dd>{last.ok
@@ -115,12 +117,22 @@ function UpdateDetails({ view }) {
 
 // The notes of the release running now, as its update carried them
 // (tour.status().notes): where the What's new card's "All release notes" goes.
-function RunningNotes({ version }) {
-  const { data } = useLoader(api.tour.status);
+function RunningNotes({ version, target }) {
+  const { data, error } = useLoader(api.tour.status);
+  const requested = target?.anchor === 'release-notes';
+  const [full, setFull] = useState(requested);
+  useEffect(() => { if (requested) setFull(true); }, [target]);
   const notes = typeof data?.notes === 'string' ? data.notes.trim() : '';
-  if (!notes) return null;
-  return <SettingsGroup id="settings-release-notes" title={whatsNewTitle(version)}>
-    <p className="update-notes subtext update-notes-running">{notes}</p>
+  if (!notes && !requested) return null;
+  const lines = notes.length > 360 ? whatsNewLines(notes, 3) : [];
+  const action = lines.length > 0 && <Button small aria-expanded={full} aria-controls="release-copy" onClick={() => setFull(value => !value)}>
+    {full ? 'Highlights' : 'Full notes'}</Button>;
+  return <SettingsGroup id="settings-release-notes" title={whatsNewTitle(version)} action={action}>
+    {action && !full
+      ? <ul id="release-copy" className="update-highlights subtext">{lines.map((line, index) => <li key={index}>{line}</li>)}</ul>
+      : <p id="release-copy" className="update-notes subtext update-notes-running">
+        {notes || error || (data ? 'This build has no release notes.' : 'Loading release notes…')}
+      </p>}
   </SettingsGroup>;
 }
 
@@ -139,7 +151,7 @@ function TourButtons({ version, onStart }) {
 // downloads that are ready after a restart.
 // status: the app's update view (store.updateStatus, kept current by main's
 // update-status events); onStatus(view) hands it a view a request returned.
-export function UpdatesSettings({ status, onStatus, onError, onStartTour, onBeforeRestart }) {
+export function UpdatesSettings({ target, status, onStatus, onError, onStartTour, onBeforeRestart }) {
   // What a click changed, shown until the next view arrives.
   const [pending, setPending] = useState(null);
   const [restarting, setRestarting] = useState(false);
@@ -163,7 +175,7 @@ export function UpdatesSettings({ status, onStatus, onError, onStartTour, onBefo
     <StatusCard view={view} working={working} onCheck={check} onRestart={restart} onRetry={retry} onInstall={install} restarting={restarting} />
     <AutomaticUpdates view={view} working={working} onTurnOn={turnOn} />
     {!view.blocker && <ChannelChoice view={view} disabled={working} onChoose={choose} />}
-    <RunningNotes version={view.current.version} />
+    <RunningNotes version={view.current.version} target={target} />
     <UpdateDetails view={view} />
     {onStartTour && <TourButtons version={view.current.version} onStart={onStartTour} />}
   </>;

@@ -1,0 +1,1 @@
+Find settings by name or keyword, including options under Advanced. Preview themes and bot motion in General. Open Bots and tasks to edit the selected bot, manage schedules for all bots and adjust History. Updates shows highlights with the full release notes one click away. A bot without scheduled work no longer prompts you to turn on background startup.

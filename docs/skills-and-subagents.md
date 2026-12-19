@@ -27,7 +27,7 @@ Orion learns from its own work. After a finished task with at least five tool ca
 
 Learned skills carry their origin, version and usage counts in front matter; earlier versions stay in `~/.orion/skills/.history`. Skills containing secrets, approval bypasses or Orion settings are rejected; built-in skills are never changed. `/skills undo <name>` restores a skill's previous version. `/skills curate` merges near-duplicate learned skills and archives those unused for 60 days in `~/.orion/skills/.archive` (nothing is deleted). A merge is written from the full text of the skills it replaces; when they are too long together to send in one pass, the merge is queued for review on the Skills page instead of applied.
 
-`LEARNING` (auto, suggest or off; in the desktop app, Settings, General, which the Skills page links to) and the `LEARNING_*` keys in [Configuration](configuration.md#learning) set how much it learns. `session_search` lets Orion recall earlier conversations by keyword (its index is in `~/.orion/index`, brought up to date at each search; a deleted or pruned session leaves it at once).
+`LEARNING` (auto, suggest or off in Settings, Learning details) and the `LEARNING_*` keys in [Configuration](configuration.md#learning) set how much it learns. `session_search` lets Orion recall earlier conversations by keyword (its index is in `~/.orion/index`, brought up to date at each search; a deleted or pruned session leaves it at once).
 
 ## Learning from documents: /learn
 
@@ -57,9 +57,9 @@ The brief has fields, each in its own section of the subagent's first message: `
 
 Built-in subagents:
 
-- **researcher**: read-only (web search and pages, local files and documents, saved memory). Every finding must cite a source it actually read; a finding without one is dropped and reported as a gap.
-- **verifier**: read-only, including observing the desktop. Independently checks claims or expected results and reports what it observed.
-- **worker**: can make changes with Orion's tools (files, shell, browser and desktop). Every change is approved exactly as Orion's own would be; the approval names the subagent that asked.
+- The **researcher** reads public web sources, local files, documents and saved memory. Each finding must cite a source it actually read. Orion flags any finding without a source as a gap.
+- The **verifier** checks files, settings and web sources without changing them. It reports the evidence and any checks it could not complete.
+- The **worker** can make changes with available tools for files, shell commands and Orion's browser. Your usual approvals apply. Each approval names the subagent that asked.
 
 A subagent finishes with `submit_report`: status (complete, partial or blocked), a summary, findings with sources, and gaps. Orion checks the report before the conversation sees it: cited sources must be ones this subagent read, conflicting findings are flagged, and the list of changes comes from Orion's own task evidence, never from the model. A report that ends without `submit_report`, past its budget (its replies, its tool calls or the request's time budget), or after a failure is marked partial, stopped or failed; one with a change Orion refused because a matching earlier change has an unknown effect is partial. A task with a report that is not complete ends Partial at best, the same in the terminal, the desktop chat and a scheduled run's report.
 

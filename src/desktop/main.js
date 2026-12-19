@@ -37,7 +37,7 @@ import { reportUncleanExit } from './unclean-exit.js';
 import { createBackgroundRegistry } from './background.js';
 import { machineRuntimeDirectory, prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
 import { loadModelSdk } from '../api.js';
-import { desktopSettingsSnapshot, desktopSettingsChanges, changesNeedIdleChats } from './settings.js';
+import { desktopSettingsSnapshot, desktopSettingsChanges, changesNeedIdleChats, orderedSettingsWriter } from './settings.js';
 import { withSearchKeyOwner } from '../search-key.js';
 import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from './task-update.js';
 import { useClipboard } from '../clipboard.js';
@@ -397,7 +397,7 @@ const attention = createAttentionNotifier({
 // The window's own preferences (./preferences.js): automatic Done and
 // whether usage figures show.
 const preferences = createPreferences();
-// How often idle chats are checked for automatic Done (Settings, General).
+// How often idle chats are checked for automatic Done (Settings, Bots and tasks).
 const AUTO_DONE_CHECK_MS = 60 * 60 * 1000;
 let autoDoneTimer = null;
 
@@ -676,7 +676,7 @@ function installSettingsHandlers() {
   };
   handle('get-settings', settingsSnapshot);
   // Endpoint, key and tool mode belong to providers (provider-save/use-model).
-  handle('save-settings', async values => {
+  handle('save-settings', orderedSettingsWriter(async values => {
     const changes = desktopSettingsChanges(values);
     // The window's own settings (chats at once, keep awake, notifications,
     // closing) also change while chats work: raising the limit is how a
@@ -689,7 +689,7 @@ function installSettingsHandlers() {
     else if (changes.MODEL) process.env.MODEL = changes.MODEL;
     chats.afterSettingsChange();
     return settingsSnapshot();
-  });
+  }));
   // Providers, load balancing and the model in use (./providers-controller.js).
   const providers = createProvidersController({ chats });
   handle('providers', () => providers.view());

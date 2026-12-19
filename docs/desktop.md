@@ -16,7 +16,14 @@ Start by messaging **Orion**. You can use this one bot for everything. If you wa
 - **History** keeps your earlier work. **Tools** opens search (Ctrl+K), **Upcoming**, [Skills](skills-and-subagents.md), [Memory](web-and-memory.md) and, on Windows, **Scripts** and **Changes**.
 - **Help** and **Settings** sit above the update notice. Use the back arrow, Escape or Ctrl+W to return.
 
-**Settings** has five tabs for everyday choices. **General** covers appearance, messages, the window, bots and dictation. **Asking and safety** sets the default approval mode and lists rules saved with Always allow. **AI model** manages providers, the default model, Claude Code and context windows Orion cannot detect. **Accounts** connects Microsoft 365. **Updates** shows the running release, notes, channel and automatic updates.
+Use **Find a setting** in **Settings**. Try “notifications”, “schedule”, “backup” or a key such as `MAX_WORKING_CHATS`. Press Enter for the first match, use the arrow keys to pick another or press Escape to clear your search. Results include Advanced settings. The search uses a built-in list of names and terms. Saved values stay out of the search.
+
+- **General** changes the theme, avatar motion, text size, notifications, dictation and what happens when you close the window.
+- **Bots and tasks** starts with the selected bot. **Profile**, **Tasks** and **Computer** open that bot’s settings. Go back to return here. **All bots** controls scheduled runs and how many requests can run at once. You can still send messages when schedules are paused. Further down, choose how work moves to History, whether to show cost and usage, how to save progress and whether to include folder instructions.
+- **Asking and safety** sets the default approval mode and links to saved rules.
+- **AI model** manages providers, the default model, Claude Code and context windows Orion cannot detect.
+- **Accounts** connects Microsoft 365.
+- **Updates** shows the running release, notes, channel and automatic updates.
 
 Under **Advanced** you'll find **Model details** (long conversations, context windows, token counts and prices), **Subagents**, **Web search**, **Rules**, **Tools and folders** (storage, moving to another computer and custom tools), **Usage** (tokens used by each session, helper and scheduled run) and **Learning details**.
 
@@ -44,7 +51,7 @@ Use **Done** when Orion has finished a request. Your work stays in **History** a
 
 Each saved entry shows its folder, model and message count when available. A clock marks scheduled runs. Resuming the same work keeps one entry and deleting it removes all its recovery records. Only the bot on screen loads its messages at launch. The others load when you open or use them.
 
-In Settings, General, **Messages and History**, change **Mark idle work Done** (seven days by default) or turn it off. **Let Orion mark finished work Done** lets Orion mark a request complete after you read the reply in the focused window and leave it. Sending a message before you leave cancels that. The notice offers Undo, and History records **Done by Orion**.
+In Settings, Bots and tasks, **Messages and History**, change **Move idle work to History** (seven days by default) or turn it off. **Let Orion mark work Done** lets Orion mark a request complete after you read the reply in the focused window and leave it. Sending a message before you leave cancels that. The notice offers Undo, and History records **Done by Orion**.
 
 Neither setting moves a specialist's messages, pinned work, work on screen, a running request, an unread result or anything waiting for you.
 
@@ -86,7 +93,7 @@ A reply whose tools created, changed, moved, copied or downloaded files lists th
 
 Activity and diagnostics, in the bot's ⋯ menu, opens a drawer: what Orion did (the live log) first, then how full the context window is, token usage for the conversation, today and recent days, and debug packs. "Show reasoning in replies" there (or `/thinking`) opens reasoning by default. Debug packs save themselves when something fails; Save snapshot adds one now and Open shows `~/.orion/debug` (see [Troubleshooting](troubleshooting.md)).
 
-**Show usage and cost** (Settings, General, Messages and History) adds token figures to each finished reply's summary line and to Usage in the bot's ⋯ menu. It is off in a new installation and on in one that had Orion before; when it is off, token and cost figures appear only in Settings and the Activity drawer. `/usage` shows tokens for the last request, the conversation, today and the last 7 and 30 days, with the cached share and cost estimates when the `PRICE_*` keys are set. Daily totals are kept in `~/.orion/usage.json`.
+**Show usage and cost** (Settings, Bots and tasks, Messages and History) adds token figures to each finished reply's summary line and to Usage in the bot's ⋯ menu. It is off in a new installation and on in one that had Orion before; when it is off, token and cost figures appear only in Settings and the Activity drawer. `/usage` shows tokens for the last request, the conversation, today and the last 7 and 30 days, with the cached share and cost estimates when the `PRICE_*` keys are set. Daily totals are kept in `~/.orion/usage.json`.
 
 ## Orion's browser
 

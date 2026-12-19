@@ -2486,27 +2486,58 @@ try {
   // Settings: one tab at a time; changes save as they are made.
   await js("document.getElementById('settings').click()");
   await js("document.getElementById('settings-tab-general').click()");
-  await until("document.querySelectorAll('#settings-panel-general .setting-toggle').length >= 4");
+  await until("!!document.querySelector('#settings-panel-general [data-setting=ON_CLOSE]')");
   await shot('settings');
+  const searchSettings = '.settings-tabs input[type=search]';
+  const settingsField = "document.querySelector('.settings-tabs input[type=search]')";
+  const tabKey = async (tab, name) => {
+    const control = "document.getElementById('settings-tab-" + tab + "')";
+    await js(control + '.focus()');
+    await key({ key: name }, control);
+  };
+  assert.equal(await js("[...document.querySelectorAll('.settings-tabs [role=tablist]')].map(list => list.querySelectorAll('[role=tab]').length).join()"), '6,7');
+  await tabKey('general', 'ArrowDown');
+  await until("document.activeElement?.id === 'settings-tab-bots' && !!document.querySelector('#settings-panel-bots [data-setting=RECOVERY_ENABLED]')");
+  await shot('settings-bots');
+  await js("document.querySelector('#settings-current-bot button:last-child').click()");
+  await until("!!document.querySelector('#bot-computer') && document.getElementById('place-back')?.getAttribute('aria-label') === 'Back to Settings'");
+  await js("document.getElementById('place-back').click()");
+  await until("!!document.querySelector('#settings-panel-bots')");
   const recovery = await js("window.orion.getSettings().then(value => value.recoveryEnabled)");
-  const toggleRecovery = "[...document.querySelectorAll('#settings-panel-general .setting-toggle')].find(toggle => toggle.textContent.includes('Save progress so interrupted work can continue')).click()";
+  const toggleRecovery = "document.querySelector('#settings-panel-bots [data-setting=RECOVERY_ENABLED] input').click()";
   await js(toggleRecovery);
   await until(`window.orion.getSettings().then(value => value.recoveryEnabled === ${!recovery})`);
   await until("document.querySelector('.settings-status')?.textContent.includes('Saved')");
   await js(toggleRecovery);
   await until(`window.orion.getSettings().then(value => value.recoveryEnabled === ${recovery})`);
-  // Five plain tabs, then Advanced (#756); the arrow keys move along both.
-  assert.equal(await js("[...document.querySelectorAll('.settings-tabs [role=tablist]')].map(list => list.querySelectorAll('[role=tab]').length).join()"), '5,7');
-  await js("document.getElementById('settings-tab-general').focus(); document.getElementById('settings-tab-general').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))");
+  // Search also reaches folded sections. Escape clears it and leaves the form intact.
+  await js(settingsField + '.focus()');
+  await fill(searchSettings, 'token price');
+  await until("document.querySelector('.settings-results button')?.textContent.includes('Token prices')");
+  await shot('settings-search');
+  await key({ key: 'Escape' }, settingsField);
+  await until(settingsField + ".value === '' && !!document.getElementById('settings-panel-bots')");
+  await fill(searchSettings, 'token price');
+  await key({ key: 'Enter' }, settingsField);
+  await until("document.activeElement?.id === 'settings-prices-title' && document.querySelector('.settings-tabs details').open");
+  await tabKey('bots', 'ArrowDown');
   await until("document.getElementById('settings-tab-safety')?.getAttribute('aria-selected') === 'true' && document.activeElement?.id === 'settings-tab-safety'");
   await until("!!document.querySelector('#settings-panel-safety [data-setting=CONFIRM_TOOLS]')");
   await js("document.getElementById('settings-tab-updates').click()");
   await until("document.getElementById('settings-tab-updates')?.getAttribute('aria-selected') === 'true'");
-  await js("document.getElementById('settings-tab-updates').focus(); document.getElementById('settings-tab-updates').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))");
+  await js("document.querySelector('.settings-tabs details').open = false");
+  await tabKey('updates', 'ArrowDown');
   await until("document.getElementById('settings-tab-model-details')?.getAttribute('aria-selected') === 'true'");
   await until("!!document.querySelector('#settings-panel-model-details [data-setting=COMPACTION]') && !!document.querySelector('#settings-panel-model-details [data-setting~=PRICE_INPUT_PER_MTOK]')");
   await js("document.getElementById('settings-tab-learning').click()");
   await until("!!document.querySelector('#settings-panel-learning [data-setting=LEARNING]')");
+  // Dictation explains the missing module even on a machine without it.
+  await fill(searchSettings, 'microphone');
+  await key({ key: 'Enter' }, settingsField);
+  await until("document.activeElement.id === 'settings-dictation-title'");
+  if (!await js("window.orion.dictation.status().then(view => view.supported)")) {
+    await until("document.querySelector('#settings-dictation')?.textContent.includes('unavailable')");
+  }
   await js("document.getElementById('settings-tab-general').click()");
   await until("!!document.querySelector('#settings-panel-general .settings-group h3')");
   // Appearance (#747), first in General: Text size steps the window's zoom
@@ -2584,6 +2615,14 @@ try {
   await until("['ready', 'blocked', 'current', 'error'].includes(document.querySelector('#settings-updates')?.dataset.state)", 1600);
   assert.equal(await js("!!document.querySelector('#settings-updates .primary-button')"), false);
   await shot('settings-updates');
+  assert.ok(await js("document.querySelector('#settings-update-details code')?.textContent.includes(' · ')"));
+  await fill(searchSettings, 'release notes');
+  await key({ key: 'Enter' }, settingsField);
+  await until("document.activeElement.id === 'settings-release-notes-title' && !!document.querySelector('#release-copy.update-notes-running')");
+  if (await js("!!document.querySelector('[aria-controls=release-copy]')")) {
+    await js("document.querySelector('[aria-controls=release-copy]').click()");
+    await until("!!document.querySelector('#release-copy.update-highlights li')");
+  }
   // The tour can be taken again from Settings; Escape skips it.
   await js("document.querySelector('#settings-tour .tour-replay').click()");
   await until("document.querySelector('.tour-card')?.dataset.step === 'composer' && !!document.getElementById('conversation')");
@@ -2687,14 +2726,15 @@ try {
     await clickBot('#bots-view-all');
     await until(`${rowNames} === 'Orion|Supplier portal bot|Price watch bot'`);
   }
+  assert.equal(await js(`document.querySelectorAll('${botsPage} > .page-note, ${botsPage} > .background-offer').length`), 0, 'the roster does not prompt for background scheduling');
   await clickBot('#bots-view-tasks');
   await until(`${rowNames} === 'Morning inbox summary'`);
   await clickBot(botsPage + ' .row[data-task-id=f1f1f1f1] .row-head');
   await until(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
   assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-sub').textContent`), /^Orion · Weekdays at /);
-  // One footnote about running while Orion is closed, for both.
+  // Scheduled work explains what happens when the window closes.
   assert.equal(await js(`document.querySelectorAll('${botsPage} > .page-note, ${botsPage} > .page-warning').length`), 1);
-  assert.match(await js(`document.querySelector('${botsPage} > .page-note, ${botsPage} > .page-warning').textContent`), /[Bb]ots and scheduled tasks/);
+  assert.match(await js(`document.querySelector('${botsPage} > .page-note, ${botsPage} > .page-warning').textContent`), /[Ss]cheduled tasks/);
   // Upcoming, under the bots in the sidebar (the Schedule page before): what
   // runs next, by day. The on-demand bots have no next run.
   await openPlace('upcoming');

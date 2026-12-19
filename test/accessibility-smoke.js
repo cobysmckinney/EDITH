@@ -624,10 +624,17 @@ async function checkSaving() {
     if (!await js(`${status}.textContent.includes('Saving') && ${recovery}.checked === ${!prior}`)) failures.push('the first save lost the pending change');
     await js(`${edits}[1].reject(new Error('Sample refusal'))`);
     await until(`${status}.role === 'alert' && ${recovery}.checked === ${prior} && Number(${limit}.value) === ${next}`, 'the refused change alone reverts');
+    await js(`${edits}.holdRead(); document.getElementById('nav-help').click()`);
+    await until("!document.querySelector('.settings-panel')", 'leaving Settings');
+    await js("document.getElementById('settings').click()");
+    await until(`${edits}.read && Number(${limit}?.value) === ${next}`, 'returning to the same tab during a delayed refresh');
     await js(changeLimit(original));
     await until(`${edits}.length === 3`, 'restoring the chat limit');
     await js(`${edits}[2].save()`);
     await until(`${status}.textContent.includes('Saved') && Number(${limit}.value) === ${original}`, 'the next save clears the error');
+    await js(`${edits}.release()`);
+    await settle();
+    if (!await js(`Number(${limit}.value) === ${original}`)) failures.push('an old Settings snapshot reversed the latest save');
   } finally {
     await js(`${edits}.restore()`);
   }
@@ -813,10 +820,8 @@ async function run() {
       await js(`document.getElementById(${JSON.stringify(tab)}).click()`);
       await until(`document.getElementById(${JSON.stringify(tab)})?.getAttribute('aria-selected') === 'true'`, `${tab} opens`);
       await check(`settings: ${tab.replace(/^settings-tab-/, '')}`);
-      if (tab === 'settings-tab-general') {
-        await checkForcedColors('.setting-toggle input');
-        await checkSaving();
-      }
+      if (tab === 'settings-tab-general') await checkForcedColors('.setting-toggle input');
+      if (tab === 'settings-tab-bots') await checkSaving();
       if (tab === 'settings-tab-models') await checkProviderEdit();
       if (tab === 'settings-tab-updates') await checkForcedColors('.channel-option input');
       if (tab === 'settings-tab-usage') await checkUsageKeys();

@@ -15,13 +15,13 @@ const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(second
 // until known, and always null where the app has no dictation (the website
 // demo) or this computer cannot run it.
 function useDictationStatus(onError) {
-  const [view, setView] = useState(null);
+  const [view, setView] = useState();
   const reportError = useLatest(onError);
-  const refresh = useCallback(() => (api.dictation ? api.dictation.status().then(setView, error => reportError.current(error)) : Promise.resolve()), []);
+  const refresh = useCallback(() => (api.dictation ? api.dictation.status().then(setView, error => { setView(null); reportError.current(error); }) : Promise.resolve()), []);
   useEffect(() => { refresh(); }, [refresh]);
   usePoll(view?.phase === 'downloading', refresh, POLL_MS);
   const act = action => () => api.dictation[action]().then(setView, error => { onError(error); refresh(); });
-  return { view: view?.supported ? view : null, download: act('download'), cancel: act('cancel'), remove: act('remove') };
+  return { checking: api.dictation && view === undefined, view: view?.supported ? view : null, download: act('download'), cancel: act('cancel'), remove: act('remove') };
 }
 
 // What dictation needs and the download's progress (the composer's prompt
@@ -50,9 +50,11 @@ function DictationSetup({ view, onDownload, onCancel, onRemove }) {
 
 // Settings, General: download or remove the model, and once it is
 // installed, the microphone, filler words and the pause that ends dictation.
-export function DictationSettings({ onError }) {
-  const { view, download, cancel, remove } = useDictationStatus(onError);
-  if (!view) return null;
+export function DictationSettings({ onError, requested }) {
+  const { view, checking, download, cancel, remove } = useDictationStatus(onError);
+  if (!view) return requested ? <SettingsGroup id="settings-dictation" title="Dictation">
+    <p className="subtext" role="status">{checking ? 'Checking speech support…' : 'Dictation needs a local speech module, which is unavailable in this copy of Orion.'}</p>
+  </SettingsGroup> : null;
   return <SettingsGroup id="settings-dictation" title="Dictation" description="The microphone button beside the message box.">
     <DictationSetup view={view} onDownload={download} onCancel={cancel} onRemove={remove} />
     {view.installed && <DictationOptions />}

@@ -42,10 +42,10 @@ export const BUILT_IN_SUBAGENTS = Object.freeze([
   },
   {
     name: "verifier",
-    description: "Independently checks whether something is true or was done (files, settings, pages, app state on screen). Read-only. Reports what it observed.",
+    description: "Independently checks files, settings and web sources. Read-only. Reports evidence and any checks it could not complete.",
     instructions:
       "Independently check the claims or expected results you were given. Inspect each exact target yourself " +
-      "(read the file, open the page, observe the window) and compare it with the expected result. You cannot " +
+      "(read the file, check the setting or fetch the page) and compare it with the expected result. You cannot " +
       "change anything, so never try to fix what you find. Report each check as a finding: the claim as the key, " +
       "and 'verified: ...' or 'not verified: ...' with what you observed as the value. A check you could not " +
       "perform is a gap, never a success.",
@@ -53,7 +53,7 @@ export const BUILT_IN_SUBAGENTS = Object.freeze([
   },
   {
     name: "worker",
-    description: "Carries out a self-contained task end to end with Orion's tools (files, shell, browser and desktop). Can make changes; every change goes through the user's usual approvals.",
+    description: "Carries out a specific task with available tools for files, shell commands and Orion’s browser. Changes follow the user’s approval settings.",
     instructions:
       "Carry out the delegated task end to end: act, then check the result of each change before moving on. " +
       "Stay strictly inside the task's scope. If the task needs a decision only the user can make, or an " +

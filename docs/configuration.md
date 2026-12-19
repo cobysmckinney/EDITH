@@ -192,7 +192,7 @@ Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory
 
 1 sends the AGENTS.md guidance of the working folder and the folders above it with each request. NOTES_ENABLED, its old name, is still read when AGENTS_ENABLED is not set.
 
-*Default: 1 · Values: 1 or 0 · Old name, still read: NOTES_ENABLED · Changed in: Settings, General; /agents on|off*
+*Default: 1 · Values: 1 or 0 · Old name, still read: NOTES_ENABLED · Changed in: Settings, Bots and tasks; /agents on|off*
 
 ### ADMIN_IDLE_MINUTES
 
@@ -224,7 +224,7 @@ Time budget of one request: every model round and tool of one message. Time spen
 
 1 writes private automatic recovery checkpoints. Set 0 before sensitive work to stop future automatic writes; existing records stay until you delete them, and /save still works.
 
-*Default: 1 · Values: 1 or 0 · Changed in: Settings, General*
+*Default: 1 · Values: 1 or 0 · Changed in: Settings, Bots and tasks*
 
 ### MAX_CONTEXT_CHARS
 
@@ -278,7 +278,7 @@ Retries of a model call after a transient failure. The SDK's own retries are off
 
 How many requests your bots can work on at once in the desktop app. Changes apply to the next message.
 
-*Default: 4 · Values: a whole number of at least 1 (above 16 counts as 16) · Changed in: Settings, General*
+*Default: 4 · Values: a whole number of at least 1 (above 16 counts as 16) · Changed in: Settings, Bots and tasks*
 
 ### KEEP_AWAKE
 
@@ -304,7 +304,7 @@ What closing the window does while tasks are running. Choose ask (the question h
 
 0 pauses every scheduled task and bot, in every Orion process.
 
-*Default: 1 · Values: 1 or 0 · Changed in: Settings, General*
+*Default: 1 · Values: 1 or 0 · Changed in: Settings, Bots and tasks*
 
 ## Learning
 

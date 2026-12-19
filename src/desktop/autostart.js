@@ -1,5 +1,5 @@
 // The sign-in entry: "Start Orion in the tray at sign-in" on Windows and
-// macOS, "Run scheduled tasks and bots when Orion is closed" on Linux. Off
+// macOS, "Run scheduled tasks when Orion is closed" on Linux. Off
 // by default. On Windows and macOS it starts the desktop with no window
 // (`src/main.js desktop --hidden`): Orion waits in the tray and runs the
 // scheduler there (src/desktop/tray-host.js, #776). On Linux it starts the
@@ -143,7 +143,7 @@ const desktopArgument = (part) => `"${part.replace(/[\\"`$]/g, (character) => `\
 
 export function desktopEntryText(command) {
   return ["[Desktop Entry]", "Type=Application", `Name=${ENTRY_NAME}`,
-    "Comment=Runs Orion's scheduled tasks and bots while Orion is closed",
+    "Comment=Runs Orion's scheduled tasks while Orion is closed",
     `Exec=${command.map(desktopArgument).join(" ")}`, "Terminal=false", "NoDisplay=true", "X-GNOME-Autostart-enabled=true", ""].join("\n");
 }
 

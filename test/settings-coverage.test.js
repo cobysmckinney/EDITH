@@ -1,4 +1,4 @@
-// Settings regrouped into five plain tabs and Advanced (#756): every setting
+// Settings grouped by task and Advanced (#756): every setting
 // in src/settings-registry.js that the desktop changes is on the tab its
 // changedIn names, so the regroup lost none, and the keyboard and the old tab
 // ids still reach every tab.
@@ -8,13 +8,13 @@ import { readFileSync } from "node:fs";
 import { markup } from "./fixtures/renderer-components.js";
 import { SETTINGS } from "../src/settings-registry.js";
 import { FIRST_RUN_MODES, modeSettings } from "../src/desktop/renderer/first-run-view.js";
-import { SETTINGS_TABS, settingsTab, settingsPointer, tabAfterKey } from "../src/desktop/renderer/settings-tabs.js";
+import { SETTINGS_TABS, settingsTab, settingsPointer, tabAfterKey, findSettings } from "../src/desktop/renderer/settings-tabs.js";
 
 const { SettingsPanel } = await import("../src/desktop/renderer/SettingsPanel.jsx");
 const settings = await window.orion.getSettings();
 const noop = () => {};
 
-const render = (tab, values = settings, props = {}) => markup(SettingsPanel, { initial: values, tab, onTab: noop, onSave: noop,
+const render = (tab, values = settings, props = {}) => markup(SettingsPanel, { initial: values, target: { tab }, onTab: noop, onSave: noop,
   onError: noop, error: "", providers: null, updateStatus: null, preferences: {}, onPreferences: noop, ...props });
 const shown = (html) => new Set([...html.matchAll(/data-setting="([^"]+)"/g)].flatMap((match) => match[1].split(" ")));
 
@@ -80,30 +80,34 @@ test("Default approval mode offers the setup modes and selects the saved choice"
 });
 
 test("the renamed rows say what they do", () => {
-  const general = render("general");
-  assert.match(general, /Follow this folder&#x27;s instruction file/);
-  assert.match(general, /Save progress so interrupted work can continue/);
-  assert.doesNotMatch(general, /Use AGENTS\.md|Session recovery/);
+  const bots = render("bots");
+  assert.match(bots, /Follow folder instructions/);
+  assert.match(bots, /Save progress automatically/);
+  assert.match(bots, /You can still message your bots/);
+  assert.doesNotMatch(bots, /Use AGENTS\.md|Session recovery/);
   const accounts = readFileSync(new URL("../src/desktop/renderer/ConnectionsSettings.jsx", import.meta.url), "utf8");
   assert.match(accounts, /label="Organization \(tenant\)"/);
   assert.doesNotMatch(accounts, /label="Tenant"/);
 });
 
-test("five plain tabs, then Advanced, each a tab of one tab list per group", () => {
+test("six everyday sections plus Advanced, available in both the rail and compact menu", () => {
   const html = render("general");
   const plain = /<div role="tablist"[^>]*aria-label="Settings">(.*?)<\/div>/.exec(html)?.[1] ?? "";
   const advanced = /<div role="tablist"[^>]*aria-label="Advanced settings">(.*?)<\/div>/.exec(html)?.[1] ?? "";
   const labels = (part) => [...part.matchAll(/id="settings-tab-([^"]+)"/g)].map((match) => settingsTab(match[1])[1]);
-  assert.deepEqual(labels(plain), ["General", "Asking and safety", "AI model", "Accounts", "Updates"]);
+  assert.deepEqual(labels(plain), ["General", "Bots and tasks", "Asking and safety", "AI model", "Accounts", "Updates"]);
   assert.deepEqual(labels(advanced), ["Model details", "Subagents", "Web search", "Rules", "Tools and folders", "Usage", "Learning details"]);
-  assert.match(html, /class="settings-rail-sep" aria-hidden="true">Advanced</);
+  assert.match(html, /<details><summary>Advanced/);
+  const menu = /<select class="settings-compact"[^>]*>(.*?)<\/select>/.exec(html)?.[1] ?? "";
+  assert.deepEqual([...menu.matchAll(/<option value="([^"]+)"/g)].map(m => m[1]), SETTINGS_TABS.map(([id]) => id));
   // Only the chosen tab takes Tab; the arrows move between the rest.
   assert.equal([...html.matchAll(/role="tab"[^>]*tabindex="0"/g)].length, 1);
   assert.match(html, /id="settings-tab-general"[^>]*aria-selected="true"/);
 });
 
 test("the arrow keys, Home and End move along both groups and wrap", () => {
-  assert.equal(tabAfterKey("general", "ArrowDown"), "safety");
+  assert.equal(tabAfterKey("general", "ArrowDown"), "bots");
+  assert.equal(tabAfterKey("bots", "ArrowDown"), "safety");
   assert.equal(tabAfterKey("updates", "ArrowDown"), "model-details", "from the last plain tab into Advanced");
   assert.equal(tabAfterKey("model-details", "ArrowUp"), "updates");
   assert.equal(tabAfterKey("learning", "ArrowRight"), "general", "wraps");
@@ -111,6 +115,43 @@ test("the arrow keys, Home and End move along both groups and wrap", () => {
   assert.equal(tabAfterKey("usage", "Home"), "general");
   assert.equal(tabAfterKey("general", "End"), "learning");
   assert.equal(tabAfterKey("general", "Enter"), null);
+});
+
+test("a settings search favors direct matches and includes folded sections and configuration keys", () => {
+  assert.deepEqual(findSettings("  "), []);
+  assert.deepEqual(findSettings("unavailable-key"), []);
+  for (const [query, tab, anchor] of [
+    ["model", "models", "providers"], ["API key", "models", "providers"], ["Web Search", "web", ""],
+    ["Usage", "usage", ""], ["folder instructions", "bots", "instructions"], ["pause all", "bots", "scheduling"],
+    ["max_working_chats", "bots", "scheduling"], ["backup", "system", "transfer"], ["text SIZE", "general", "appearance"],
+    ["Microsoft", "connections", ""], ["KEY SEARCH", "web", ""], ["dictation", "general", "dictation"],
+  ]) assert.deepEqual(findSettings(query)[0]?.slice(0, 2), [tab, anchor], query);
+  for (const [id, label] of SETTINGS_TABS) {
+    assert.ok(findSettings(label).some(([dest]) => dest === id), label);
+  }
+});
+
+test("the active bot is clearly separate from settings for all bots", () => {
+  const bot = { id: 'research', name: 'Research <notes>' };
+  const markup = render("bots", settings, { bot, onManageBot: noop });
+  const current = markup.match(/<section class="settings-bot"[^]*?<\/section>/)?.[0];
+  assert.match(current, /Selected bot[\s\S]*Research &lt;notes&gt;/);
+  for (const label of ["Profile", "Tasks", "Computer"]) assert.ok(current.includes(label), label);
+  assert.doesNotMatch(current, /data-setting/);
+  assert.match(markup, /All bots[\s\S]+SCHEDULER_ENABLED/);
+  assert.doesNotMatch(render("general"), /SCHEDULER_ENABLED|MAX_WORKING_CHATS/);
+});
+
+test("a search for a conditional setting explains an unavailable control at the destination", () => {
+  const search = (tab, anchor, props = {}) => render(tab, settings, { target: { tab, anchor }, ...props });
+  assert.match(search("general", "dictation"), /id="settings-dictation-title"/);
+  assert.doesNotMatch(render("models"), /settings-context-window/);
+  assert.match(search("models", "context-window"), /No models need a window size/);
+  const updateStatus = { current: { version: "6.1.1" }, channel: "stable", blocker: "Use your source checkout." };
+  const release = search("updates", "release-notes", { updateStatus });
+  assert.match(release, /id="settings-release-notes-title"/);
+  assert.match(release, /id="settings-update-details-title"[\s\S]*Use your source checkout/);
+  assert.doesNotMatch(release, /Orion checks every few hours/);
 });
 
 // Links in approvals, notices and docs name a tab by an id kept from before

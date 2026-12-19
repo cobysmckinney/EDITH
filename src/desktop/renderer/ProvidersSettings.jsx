@@ -412,11 +412,12 @@ function WindowRow({ item, onChanged, onError }) {
 // Context window (#742, board M6): the models the open chats found without a
 // reported window. Never a message in the chat; the model picker marks them
 // and links here.
-export function ContextWindowSettings({ unknown = [], view, onChanged, onError }) {
+export function ContextWindowSettings({ unknown = [], view, onChanged, onError, requested }) {
   const open = unknown.filter(item => !savedWindow(view, item));
-  if (!open.length) return null;
+  if (!open.length && !requested) return null;
   return <SettingsGroup id="settings-context-window" title="Context window"
     description="How many tokens a model takes. A larger window lets Orion keep more of your message history before it needs to shorten it.">
+    {!open.length && <p className="subtext">No models need a window size right now. If a model doesn’t report its limit, you can enter it here.</p>}
     {open.map(item => <WindowRow key={`${item.providerId}\n${item.model}`} item={item} onChanged={onChanged} onError={onError} />)}
   </SettingsGroup>;
 }

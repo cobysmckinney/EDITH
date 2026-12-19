@@ -178,7 +178,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
   useEffect(() => api.chats.onEvent(event => {
     if (event?.type === 'open-run') openRun({ bot: event.botId, jobId: event.botId || event.jobId, session: event.sessionId });
   }), []);
-  // Settings, General: the instruction file opens for editing in the shown chat.
+  // Settings, Bots and tasks: the instruction file opens for editing in the shown chat.
   const editGuidance = useCallback(() => {
     const chatId = storeRef.current.selectedChatId;
     if (!chatId) return;

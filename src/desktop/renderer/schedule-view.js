@@ -124,13 +124,13 @@ export const TRAY_SWITCH_LABEL = 'Start Orion in the tray at sign-in';
 export function backgroundSwitchText(status) {
   const state = status && typeof status === 'object' ? status : {};
   const place = trayPlace(state);
-  const label = place ? TRAY_SWITCH_LABEL : 'Run scheduled tasks and bots when Orion is closed';
+  const label = place ? TRAY_SWITCH_LABEL : 'Run scheduled tasks when Orion is closed';
   if (!status) return { label, description: '' };
   if (!state.supported) return { label, description: text(state.reason) || 'Not available here.' };
   if (state.enabled && state.switchedOffElsewhere) return { label, description: 'Switched off in the system\'s startup apps; turn it on there, or off and on here.' };
   return { label, description: place
-    ? `Orion starts in ${place} with no window when you sign in, and runs your scheduled tasks and bots. Off: they wait until you open Orion.`
-    : 'Starts a background scheduler when you sign in and when you close Orion. Off: tasks and bots wait until Orion is open.' };
+    ? `Orion starts in ${place} when you sign in so scheduled tasks can run before you open the window.`
+    : 'Start the scheduler when you sign in or close Orion. Otherwise scheduled tasks wait until you open Orion.' };
 }
 
 // The offer beside a list of tasks or bots (offerBackground).
@@ -153,7 +153,7 @@ function whileClosed(background) {
   }
   if (state.enabled && state.switchedOffElsewhere) return 'Run when Orion is closed is on, but its sign-in entry is switched off in the system\'s startup apps, so they wait until Orion opens.';
   if (state.enabled) return 'While Orion is closed, its background scheduler runs them (it starts when you sign in).';
-  return 'While Orion is closed they wait, and a missed one runs once when it opens. To run them anyway, turn on Run when Orion is closed (Settings, General).';
+  return 'While Orion is closed they wait, and a missed one runs once when it opens. To run them anyway, turn on Run scheduled tasks when Orion is closed (Settings, General).';
 }
 
 // One line about whether scheduled tasks will run, with a tone for styling.
@@ -166,7 +166,7 @@ export function schedulerNotice(scheduler, background = null) {
     return { tone: 'warning', text: `Scheduled tasks can't run right now${reason ? `: ${reason}` : '.'}` };
   }
   if (!state.enabled) {
-    return { tone: 'note', text: 'Scheduled tasks are turned off (Settings, General, Scheduled tasks).' };
+    return { tone: 'note', text: 'Scheduled tasks are paused. You can still message your bots.' };
   }
   const closed = whileClosed(background);
   if (state.running) {

@@ -140,15 +140,6 @@ export function upcomingDays(entries, now = Date.now()) {
   return days;
 }
 
-// The scheduler line and the background offer (schedule-view.js) as the
-// Bots page shows them, under bots and tasks alike: "Scheduled tasks run
-// while Orion is open" names both. The Settings group's name ("Settings,
-// General, Scheduled tasks") stays as it is.
-export function botsPageNotice(text) {
-  return String(text ?? '').replace(/Scheduled tasks(?!\))/g, 'Bots and scheduled tasks')
-    .replace(/\b(runs?|Run) scheduled tasks(?! and bots)/g, '$1 bots and scheduled tasks');
-}
-
 const SIDEBAR_TONE = { Running: 'working', Paused: 'paused', Queued: 'idle' };
 
 function runStatusLine(item, status, when, empty) {

@@ -639,7 +639,7 @@ export function scheduleTaskTool(args = {}, context = {}) {
       approvalMode: jobModeFromChat(context.approvalMode?.()) });
     return { action: "task_scheduled", id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at,
       ...(job.ownerBotId ? { bot_id: job.ownerBotId } : {}),
-      note: "Runs while Orion is open, or while it is closed when Settings, General has \"Run scheduled tasks and bots when Orion is closed\" on. Results are saved as sessions and announced with a notification." };
+      note: "Orion runs scheduled tasks while open. Check Settings, General for background startup options. Each run saves a report and sends a notification." };
   } catch (error) { return { error: error.message }; }
 }
 

@@ -25,7 +25,7 @@ const registry = await import("../src/settings-registry.js");
 const { readTunables, readSavedConfig, guidanceSharingEnabled, freshConfigWarnings } = await import("../src/config.js");
 const { readLearningConfig } = await import("../src/learning/state.js");
 const { normalizeMaxWorking } = await import("../src/desktop/chats.js");
-const { desktopSettingsChanges, changesNeedIdleChats, desktopSettingsSnapshot } = await import("../src/desktop/settings.js");
+const { desktopSettingsChanges, changesNeedIdleChats, desktopSettingsSnapshot, orderedSettingsWriter } = await import("../src/desktop/settings.js");
 const { safeConfig } = await import("../src/debug.js");
 const { configCommandText } = await import("../src/agent/config-command.js");
 const { HELP_TEXT } = await import("../src/agent/command-catalog.js");
@@ -209,6 +209,25 @@ test("/config SEARCH_PROVIDER leaves a saved key with the provider it was used w
   assert.equal(readTunables().warnings.length, 0, "the record is a known setting");
   assert.match(configCommandText("SEARCH_PROVIDER brave"), /saved: brave/);
   assert.equal(readSavedConfig().SEARCH_KEY_PROVIDER, "brave");
+});
+
+test("a busy config file cannot put earlier settings changes after newer ones", async () => {
+  const saved = [];
+  const lock = Promise.withResolvers();
+  const write = orderedSettingsWriter(async value => {
+    if (value === "first") await lock.promise;
+    if (value === "invalid") throw new Error("Invalid edit");
+    saved.push(value);
+    return value;
+  });
+  const first = write("first");
+  const invalid = assert.rejects(write("invalid"), /Invalid edit/);
+  const last = write("last");
+  await Promise.resolve();
+  assert.deepEqual(saved, []);
+  lock.resolve();
+  assert.deepEqual(await Promise.all([first, invalid, last]), ["first", undefined, "last"]);
+  assert.deepEqual(saved, ["first", "last"]);
 });
 
 test("desktop Settings checks its fields against the registry", () => {

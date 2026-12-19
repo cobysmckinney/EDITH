@@ -5,7 +5,18 @@ import { configWarningList } from './config-warnings.js';
 
 const text = value => value === null || value === undefined ? '' : String(value);
 
-// The settings General shows and saves (src/settings-registry.js, `field`),
+// Another process can hold the config lock. Apply edits in arrival order
+// even then, and let the next edit through if the last one was rejected.
+export function orderedSettingsWriter(save) {
+  let pending = Promise.resolve();
+  return values => {
+    const write = () => save(values);
+    pending = pending.then(write, write);
+    return pending;
+  };
+}
+
+// The settings the desktop shows and saves (src/settings-registry.js, `field`),
 // by how a value travels: booleans as true/false, choices and optional
 // numbers as text ('' clears an optional number), whole numbers as numbers.
 const FIELDS = SETTINGS.filter(entry => entry.field);

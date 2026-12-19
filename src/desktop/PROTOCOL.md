@@ -856,8 +856,8 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
 ## Limits and process-wide resources
 
 - Working chats: `MAX_WORKING_CHATS` in `~/.orion/config` (default 4, 1-16;
-  Settings, General). Submitting past it is refused with a message that says
-  so and names Settings, General.
+  Settings, Bots and tasks). Submitting past it is refused with a message that says
+  so and names Settings, Bots and tasks.
 - The clipboard tools use Electron's clipboard in this process
   (`src/clipboard.js`); each call reads or writes at once.
 - `/exit` in any chat closes the window as its close button does (see Closing

@@ -9,7 +9,7 @@ import { RunControls, ScheduleReports, SchedulerLine, NotebookDiff, ScheduleFile
 import { ScheduleRow } from './ScheduleRow.jsx';
 import { scheduleLoadError, describeSchedule, isHealthJob } from './schedule-view.js';
 import { notebookAuthorText, diffCountText, filterEntries, orion, botChatOf, botPresence,
-  upcomingDays, botsPageNotice, botChatAfterSave, taskCountText } from './bots-view.js';
+  upcomingDays, botChatAfterSave, taskCountText } from './bots-view.js';
 
 const api = window.orion;
 
@@ -229,9 +229,11 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
     } catch (problem) { onError(problem); }
   };
   const limits = bots.data?.limits;
+  const scheduled = entries.filter(row => row.type === 'task' || row.item.schedule);
+  const scheduleStatus = owner => data && <SchedulerLine scheduler={data.scheduler} background={data.background}
+    count={scheduled.filter(row => (!owner || owner === row.owner) && row.item.enabled).length} />;
   const taskList = owner => {
-    const scheduled = entries.filter(row => (row.type === 'task' || row.item.schedule) && (!owner || row.owner === owner));
-    const rows = owner ? scheduled : filterEntries(scheduled, query, describeSchedule);
+    const rows = owner ? scheduled.filter(row => row.owner === owner) : filterEntries(scheduled, query, describeSchedule);
     if (!rows.length) return <Empty title={owner || !query ? 'No scheduled tasks' : 'Nothing matches'}>
       {owner || !query ? 'Add a one-time or repeating task. Choose how much the bot may do on its own.' : 'Try other words.'}
     </Empty>;
@@ -255,6 +257,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
     return <BotDetails bot={profile} section={section} profile={form} onComputer={act} onEditTask={editTask} onAction={quietAct}
       onOpenSession={onOpenSession} notebook={!main && <Notebook bot={profile} limits={limits} onAction={act} />}>
       {taskList(profile)}
+      {scheduleStatus(profile)}
     </BotDetails>;
   };
   const shown = filterEntries(profiles.map(item => ({ type: 'bot', item })), query, describeSchedule);
@@ -285,7 +288,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
             chat={botChatOf(list, item.id)} onChat={item.id === orion.id ? onMain : onChat} onEdit={onEdit}
             onTeach={onTeach} onRemove={setRemoving} />)}
         </div> : <Empty title="Nothing matches">Try other words.</Empty>}
-      {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={entries.length} rename={botsPageNotice} />}
+      {view !== 'all' && scheduleStatus()}
     </>}
     {review && <DeleteBotDialog bot={review} onDelete={removeBot} onCancel={() => setRemoving(null)} />}
     {draft && <EditorDialog key={draft.number} className="task-dialog" label={draft.entry ? 'Edit task' : 'New task'} onCancel={closeTask}>

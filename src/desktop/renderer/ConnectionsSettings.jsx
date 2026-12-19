@@ -99,7 +99,7 @@ export function ConnectionsSettings({ onError }) {
   const state = connectionState(view);
 
   return <SettingsGroup id="settings-connection-microsoft" title="Microsoft 365"
-    description="Lets Orion read and work with your mail, calendar, contacts, To Do tasks and OneDrive. Sending, deleting and sharing always ask you first.">
+    description="Your bots share this Microsoft 365 connection for mail, calendar, contacts, To Do and OneDrive. Sending, deleting and sharing always ask you first.">
     {state === 'waiting' && <Waiting view={view} onCancel={() => act(api.connections.cancelSignIn())} onError={onError} />}
     {state === 'connected' && <Connected view={view} onRefresh={() => act(api.connections.refresh())} onSignOut={() => act(api.connections.signOut())} />}
     {state === 'expired' && <div className="connection-block">

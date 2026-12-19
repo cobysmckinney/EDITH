@@ -138,8 +138,6 @@ function useUncleanExitNotice(onDetails) {
   return { notice, dismiss, details };
 }
 
-// The window's own preferences (automatic Done, usage figures), read once
-// and replaced by what Settings saves.
 // The window's own preferences, and its text size (the zoom level, which
 // Ctrl+= and Ctrl+- also change): { level, percent, size }.
 function useWindowPreferences() {
@@ -262,7 +260,7 @@ export function App() {
     card: whatsNewCard,
     onDismiss: () => { setWhatsNewCard(null); api.tour.markSeen().catch(() => { /* shown again next launch */ }); },
     onTour: () => { setWhatsNewCard(null); startTour(whatsNewCard.tour); },
-    onNotes: () => navigate('settings', 'updates'),
+    onNotes: () => navigate('settings', 'updates', 'release-notes'),
   } : null), [whatsNewCard]);
   // "Show me" takes the tour; "Not now" records it as seen, as finishing it does.
   const tourOffer = useMemo(() => (tourOffered ? {
@@ -388,7 +386,7 @@ export function App() {
                 : <p className="page-note">Starting Orion…</p>}
             </main>)}
           <ErrorBoundary area="page" resetKey={page}>
-          <SectionPage page={page} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions}
+          <SectionPage page={page} bot={summary?.botId ? shownBot : mainBot} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions}
             requests={requests} handlers={handlers} onError={report} directory={directory} timetable={timetable} list={list}
             onMain={openMain}
             providers={providers} onProvidersChanged={setProviders} updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} onStartTour={startTour} onBeforeRestart={prepareRestart}

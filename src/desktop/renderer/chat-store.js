@@ -647,7 +647,7 @@ export function outcomeView(outcome) {
 }
 
 // The one line a finished turn folds into: "6 steps · 41s · 1 failed".
-// showUsage: its tokens and cost too (Settings, General; off for new installs).
+// showUsage: its tokens and cost too (Settings, Bots and tasks; off for new installs).
 export function foldSummary(entries, turn, { showUsage = true } = {}) {
   const { work } = splitTurn(replyFlow(entries));
   // A subagent's steps are counted in its own row, not the turn's.

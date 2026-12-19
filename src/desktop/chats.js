@@ -89,7 +89,7 @@ async function waitUntil(condition, ms, interval = 25) {
 //                                  kept open for itself (its browser tabs) closes
 //   resetBrowser(chatId)           a bot changed browser settings or its download folder
 //   modelDone()                    whether Orion may mark finished chats Done
-//                                  (Settings, General; ./chats/model-done.js)
+//                                  (Settings, Bots and tasks; ./chats/model-done.js)
 //   onScreen()                     whether the window is in front of the user
 //   browserWaiting()               ids of the chats whose browser waits on the user
 //                                  (a hand-off, a page dialog, a certificate, or
@@ -604,7 +604,7 @@ export function createChatManager(options) {
     const limit = readMaxWorking();
     if (workingCount() >= limit) {
       recordChat("limit_reached");
-      throw new Error(`${limit === 1 ? "One task is" : `${limit} tasks are`} already running. Finish or stop a task, or change Concurrent tasks in Settings, General.`);
+      throw new Error(`${limit === 1 ? "One task is" : `${limit} tasks are`} already running. Finish or stop a task, or change Concurrent tasks in Settings, Bots and tasks.`);
     }
   }
 
@@ -863,7 +863,7 @@ export function createChatManager(options) {
     return shown ? modelDoneRule.left(shown) : false;
   }
 
-  // Makes chats left idle `days` days Done (Settings, General; 0: never).
+  // Makes chats left idle `days` days Done (Settings, Bots and tasks; 0: never).
   // browserWaiting: ids of the chats whose browser waits on the user (a
   // hand-off, a page dialog, a certificate; browser-view.js waitingChats).
   // Returns the ids of the chats it made Done.

@@ -3,7 +3,7 @@
 // schedule.json with its own view and actions.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { botListEntries, entryKindText, entryKindLabel, upcomingDays, upcomingDayLabel, botStatus, botsPageNotice, botChatAfterSave }
+import { botListEntries, entryKindText, entryKindLabel, upcomingDays, upcomingDayLabel, botStatus, botChatAfterSave }
   from "../src/desktop/renderer/bots-view.js";
 import { schedulerNotice, backgroundOfferText, NETWORK_WAIT_LABEL, newResultsText } from "../src/desktop/renderer/schedule-view.js";
 
@@ -77,15 +77,14 @@ test("Manage bots shows task status and results independently, including paused 
   assert.equal(newResultsText(task("t")), "");
 });
 
-test("the Bots page's one footnote names bots and scheduled tasks, and keeps the Settings group's name", () => {
+test("scheduling status is scoped to tasks, including legacy bot schedules", () => {
   const tray = { supported: true, enabled: false, tray: "the notification area" };
-  const running = botsPageNotice(schedulerNotice({ enabled: true, running: true, here: true }, tray).text);
-  assert.match(running, /^This window runs bots and scheduled tasks while it is open\. Closing the window keeps Orion running in the notification area while one is scheduled\./);
-  assert.equal(botsPageNotice(schedulerNotice({ enabled: false }).text), "Bots and scheduled tasks are turned off (Settings, General, Scheduled tasks).");
-  assert.match(botsPageNotice(schedulerNotice({ blocked: true, reason: "locked" }).text), /^Bots and scheduled tasks can't run right now: locked$/);
-  assert.match(botsPageNotice(schedulerNotice({ enabled: true, running: false }, tray).text), /^Bots and scheduled tasks run while Orion is open\./);
-  assert.match(botsPageNotice(backgroundOfferText({})), /^Run bots and scheduled tasks when Orion is closed\?/);
-  assert.equal(botsPageNotice("Run scheduled tasks and bots when Orion is closed"), "Run scheduled tasks and bots when Orion is closed");
+  const running = schedulerNotice({ enabled: true, running: true, here: true }, tray).text;
+  assert.match(running, /^This window runs scheduled tasks while it is open\. Closing the window keeps Orion running in the notification area while one is scheduled\./);
+  assert.equal(schedulerNotice({ enabled: false }).text, "Scheduled tasks are paused. You can still message your bots.");
+  assert.match(schedulerNotice({ blocked: true, reason: "locked" }).text, /^Scheduled tasks can't run right now: locked$/);
+  assert.match(schedulerNotice({ enabled: true, running: false }, tray).text, /^Scheduled tasks run while Orion is open\./);
+  assert.match(backgroundOfferText({}), /^Run scheduled tasks when Orion is closed\?/);
 });
 
 test("Create bot and Save as a bot open the new bot's chat; every other save stays on the Bots page", () => {

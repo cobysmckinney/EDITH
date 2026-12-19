@@ -74,7 +74,7 @@ window.a11yDemo = {
   },
   // Resolve one edit at a time without writing a settings file.
   async holdSettings() {
-    const { saveSettings } = api;
+    const { saveSettings, getSettings } = api;
     const values = { ...await api.getSettings() };
     const edits = window.a11yDemo.edits = [];
     api.saveSettings = changes => {
@@ -82,7 +82,13 @@ window.a11yDemo = {
       edits.push({ changes, save: () => { Object.assign(values, changes); resolve({ ...values }); }, reject });
       return promise;
     };
-    edits.restore = () => { api.saveSettings = saveSettings; };
+    edits.holdRead = () => {
+      const before = { ...values };
+      const { promise, resolve } = Promise.withResolvers();
+      api.getSettings = () => { edits.read = true; return promise; };
+      edits.release = () => resolve(before);
+    };
+    edits.restore = () => { Object.assign(api, { saveSettings, getSettings }); };
   },
   // The picker can finish after another chat is on screen. No real dialog,
   // file or message is used.
