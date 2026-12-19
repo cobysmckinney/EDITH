@@ -27,7 +27,6 @@ import { statsFor } from './learning-data.js';
 import { undoLearnedMemoryAsync } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
-import { windowsAdminAvailable } from '../features/windows-admin.js';
 import { machinePolicy, SCHEDULE_BLOCKED } from '../machine-policy.js';
 import { featureJobKind } from '../features/index.js';
 import { SCHEDULE_RUNS_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, TOOLS_DIR, DOWNLOADS_DIR } from '../constants.js';
@@ -417,9 +416,6 @@ export function overviewView(since = null, now = Date.now(), policy = machinePol
     memories: listMemories().length,
     // The user's own skills, which the welcome brief counts (#753).
     personalSkills: readUserSkills().length,
-    // Optional packs this platform has; the renderer shows their pages
-    // (Scripts, Changes) only when present.
-    featurePacks: { windowsAdmin: windowsAdminAvailable() },
     ...(policy.managed ? { policy } : {}),
   };
 }
