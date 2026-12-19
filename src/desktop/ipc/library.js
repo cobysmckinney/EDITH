@@ -25,11 +25,13 @@ export default [
   }),
   learning('pstackPreview', 'pstack-preview', {
     params: [bot, arg('name', v.string({ min: 1, max: 57 }))],
+    invalid: 'Invalid pstack skill.',
     returns: 'review',
     notes: 'Checks the Markdown and returns the source, text, any problem and a one-use review id. Never executes plugin code.',
   }),
   learning('pstackInstall', 'pstack-install', {
     params: [bot, arg('id', v.string({ min: 36, max: 36 }))],
+    invalid: 'Invalid pstack review.',
     returns: 'skill name and version',
     notes: 'Creates only the reviewed skill for its original bot. Refuses an existing name.',
   }),

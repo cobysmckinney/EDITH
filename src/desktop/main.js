@@ -536,7 +536,6 @@ function installChatHandlers() {
   handle('chats:cancel', chatId => chats.cancel(chatId));
   handle('chats:answer', (chatId, id, value) => chats.answer(chatId, id, value));
   handle('chats:close-admin', chatId => chats.closeAdmin(chatId));
-  handle('chats:set-mode', (chatId, mode) => chats.setMode(chatId, mode));
   handle('chats:set-reasoning', (chatId, visible) => {
     if (typeof visible !== 'boolean') throw new Error('Invalid reasoning setting.');
     return chats.get(chatId).ui.setReasoningVisible(visible);
