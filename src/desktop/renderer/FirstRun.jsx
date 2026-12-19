@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { LogoMark } from './Logo.jsx';
+import { inputsFor, useSubmission } from './EditorForm.jsx';
 import { Button, FormError, CopyButton, Field } from './ui.jsx';
-import { CheckResult, ModelChoices, ClaudeCodeNote, useProviderCheck } from './ProvidersSettings.jsx';
-import { PALANTIR_HINT, presetModel, findPreset, hasResource, OTHER_PRESET } from '../../provider-presets.js';
+import { CheckResult, ModelChoices, ClaudeCodeNote, ProviderAddress, useProviderCheck } from './ProvidersSettings.jsx';
+import { presetModel, findPreset, hasResource } from '../../provider-presets.js';
 import {
   FIRST_RUN_SERVICES, BLANK_CONNECTION, serviceOf, missingForCheck, checkFields, saveFields, checkPassed,
   NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE, PLANS_FIRST_NOTE,
@@ -50,13 +51,10 @@ function WelcomeScreen({ onNext }) {
 function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onBack, onSettings }) {
   const [values, setValues] = useState(BLANK_CONNECTION);
   const { check, checking, models, setModels, resetCheck, testConnection } = useProviderCheck();
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
   const service = serviceOf(values.service);
   const preset = service.kind === 'api' ? findPreset(service.id) : null;
 
-  const palantir = service.id === 'palantir';
-  const foundry = palantir || service.id === 'envision-google';
+  const foundry = service.id === 'palantir' || service.id === 'envision-google';
 
   // Another service starts from nothing, so a key is never sent where it was not typed for.
   const chooseService = id => {
@@ -64,10 +62,10 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
     setValues({ ...BLANK_CONNECTION, service: id, model: presetModel(findPreset(id)) });
     setError('');
   };
-  const changeConnection = (key, value) => {
+  const connection = inputsFor(values, (key, value) => {
     resetCheck(key);
     setValues(previous => ({ ...previous, [key]: value }));
-  };
+  });
 
   // Google and services with a fixed list test the given model directly.
   const runCheck = (model = preset?.models || preset?.dialect === 'google' ? values.model.trim() : '') =>
@@ -78,28 +76,22 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
     if (service.kind === 'api') runCheck(model);
   };
 
-  const submit = async event => {
-    event.preventDefault();
+  const { submit, error, setError, saving } = useSubmission(async () => {
     const model = values.model.trim();
-    setError('');
-    if (!model) { setError(foundry ? 'Enter the full Foundry model RID.' : 'Choose a model. Test lists the ones this service offers.'); return; }
-    setSaving(true);
-    try {
-      let checked = check?.model === model && checkPassed(check) ? check : null;
-      if (!checked && service.kind === 'api') {
-        checked = await runCheck(model);
-        if (!checkPassed(checked)) return;
-      }
-      const fields = saveFields(values, checked);
-      if (savedId) fields.id = savedId;
-      const saved = await api.saveProvider(fields);
-      const provider = savedId ? saved.providers.find(entry => entry.id === savedId) : saved.providers.at(-1);
-      if (!provider) throw new Error('The provider was not saved. Try again.');
-      onSaved(provider.id);
-      onConnected(await api.useModel(provider.id, model));
-    } catch (problem) { setError(problem.message); }
-    finally { setSaving(false); }
-  };
+    if (!model) throw new Error(foundry ? 'Enter the full Foundry model RID.' : 'Choose a model. Test lists the ones this service offers.');
+    let checked = check?.model === model && checkPassed(check) ? check : null;
+    if (!checked && service.kind === 'api') {
+      checked = await runCheck(model);
+      if (!checkPassed(checked)) return;
+    }
+    const fields = saveFields(values, checked);
+    if (savedId) fields.id = savedId;
+    const saved = await api.saveProvider(fields);
+    const provider = savedId ? saved.providers.find(entry => entry.id === savedId) : saved.providers.at(-1);
+    if (!provider) throw new Error('The provider was not saved. Try again.');
+    onSaved(provider.id);
+    onConnected(await api.useModel(provider.id, model));
+  });
 
   return <form onSubmit={submit} aria-labelledby="first-run-title">
     <Heading>Connect a model</Heading>
@@ -112,19 +104,11 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
     {service.kind === 'claude' && <div className="first-run-hint"><ClaudeCodeNote status={claudeCode} /></div>}
     <div className="first-run-fields">
       {hasResource(preset) && <Field label="Resource name" hint={`The name in your endpoint address, ${preset.apiUrl.replace('{resource}', 'name')}.`}>
-        <input id="first-run-resource" value={values.resource} onChange={event => changeConnection('resource', event.target.value)} placeholder="my-resource" autoComplete="off" spellCheck={false} />
+        <input id="first-run-resource" {...connection('resource')} placeholder="my-resource" autoComplete="off" spellCheck={false} />
       </Field>}
-      {service.id === 'envision' && <Field label="Envision query URL" hint="Paste the full HTTPS address, including the version. Wingman checks it before sending the token.">
-        <input id="first-run-url" type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} autoComplete="off" spellCheck={false} />
-      </Field>}
-      {service.id === OTHER_PRESET && <Field label="Server address" hint="Its OpenAI-compatible base address. Most end in /v1.">
-        <input id="first-run-url" type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder="https://example.com/v1" autoComplete="off" spellCheck={false} />
-      </Field>}
-      {preset?.customAddress && <Field label="Server address" hint={palantir ? PALANTIR_HINT : "Its Google-compatible base address, without /models. Most end in /v1beta."}>
-        <input id="first-run-url" type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder={palantir ? "https://foundry.example.com" : "https://example.com/v1beta"} autoComplete="off" spellCheck={false} />
-      </Field>}
+      {service.kind === 'api' && <ProviderAddress setup preset={preset} id="first-run-url" {...connection('apiUrl')} />}
       {service.kind === 'api' && !preset?.keyless && <Field label={foundry ? 'Foundry token' : 'Key'} hint="Kept on this computer, readable only by you. Sent only to this service.">
-        <input id="first-run-key" type="password" value={values.apiKey} onChange={event => changeConnection('apiKey', event.target.value)} autoComplete="off" placeholder={foundry ? 'Paste the token' : 'Paste the key'} />
+        <input id="first-run-key" type="password" {...connection('apiKey')} autoComplete="off" placeholder={foundry ? 'Paste the token' : 'Paste the key'} />
       </Field>}
     </div>
     <div className="check-row wrap-row first-run-check">
@@ -133,12 +117,12 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
     </div>
     <div className="field first-run-model"><label htmlFor="first-run-model">Model</label>
       {preset?.models ? <>
-        <select id="first-run-model" value={values.model} onChange={event => changeConnection('model', event.target.value)}>
+        <select id="first-run-model" {...connection('model')}>
           {preset.models.map(model => <option key={model}>{model}</option>)}
         </select>
         <small>Text only. Tools use the text bridge. Test sends “Reply with OK” to this model.</small>
       </> : <>
-      <input id="first-run-model" value={values.model} onChange={event => changeConnection('model', event.target.value)}
+      <input id="first-run-model" {...connection('model')}
         placeholder={foundry ? 'Model RID' : models ? 'Type to search the list' : 'Model ID'} autoComplete="off" spellCheck={false} />
       {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
       <small>{foundry ? 'Test checks streamed text and a simulated tool exchange for this RID.' : models ? 'Choose a model; Wingman then checks that it can use tools.' : 'Test lists the models, or type an ID.'}</small></>}

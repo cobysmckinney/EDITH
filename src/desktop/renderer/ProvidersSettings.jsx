@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { latestOnly } from './latest-only.js';
+import { EditorForm, inputsFor, useFields } from './EditorForm.jsx';
 import { Button, FormError, Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
 import { PALANTIR_HINT, presetConnection, ENVISION_TIMEOUT_SECONDS, ENVISION_ADDED_MODELS, isEnvisionModelName, PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, presetModel, findPreset, presetForProvider, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
@@ -123,27 +124,38 @@ export function ClaudeCodeNote({ status }) {
   return <p className="wide">Wingman uses your own Claude Code{status?.path ? <> ({status.path})</> : null} and its sign-in on this computer. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>;
 }
 
+// Setup and Settings use the same address for the selected service.
+// Presets with a fixed server or an Azure resource take no free-form URL.
+export function ProviderAddress({ preset, setup, ...input }) {
+  const envision = preset?.dialect === 'envision';
+  if (preset && !envision && !preset.customAddress) return null;
+  const palantir = preset?.id === 'palantir';
+  const google = preset?.dialect === 'google';
+  const hint = envision ? 'Paste the complete HTTPS address, including the version. Wingman verifies the address before sending your token.'
+    : palantir ? PALANTIR_HINT : google ? 'Google-compatible base URL, without /models. Most end in /v1beta.'
+    : 'OpenAI-compatible base URL, without /chat/completions. Most end in /v1.';
+  const placeholder = envision ? undefined : palantir ? 'https://foundry.example.com' : google ? 'https://example.com/v1beta' : 'https://example.com/v1';
+  const field = <Field label={envision ? 'Envision query URL' : setup ? 'Server address' : 'API endpoint'} hint={hint}>
+    <input type="url" {...input} autoComplete="off" spellCheck={false} placeholder={placeholder} required={!setup} />
+  </Field>;
+  return setup ? field : <div className="wide">{field}</div>;
+}
+
 function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode }) {
-  const [values, setValues] = useState(() => initialValues(provider));
+  const { values, setValues, change, input } = useFields(() => initialValues(provider));
   const { check, checking, models, setModels, resetCheck, testConnection } = useProviderCheck();
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
   // The person chose the tool mode: saving keeps it, with no check first.
   const [modeChosen, setModeChosen] = useState(false);
   const preset = values.kind === 'api' ? findPreset(values.service) : null;
   const envision = preset?.dialect === 'envision';
-  const palantir = preset?.id === 'palantir';
-  const foundry = palantir || preset?.id === 'envision-google';
-  const google = preset?.dialect === 'google';
-  // An address the person types: any OpenAI- or Google-compatible server.
-  const typedAddress = !preset || preset.customAddress;
-  const change = (key, value) => setValues(previous => ({ ...previous, [key]: value }));
+  const foundry = preset?.id === 'palantir' || preset?.id === 'envision-google';
   // Address, key or service changed: what an earlier check found no longer applies.
   const changeConnection = (key, value) => {
     resetCheck(key);
     change(key, value);
     if (foundry && !modeChosen) change('toolMode', preset.toolMode);
   };
+  const connection = inputsFor(values, changeConnection);
   // An Azure resource's name is part of its address.
   const changeResource = resource => {
     setValues(previous => ({ ...previous, resource, apiUrl: presetAddress(findPreset(previous.service), resource) }));
@@ -188,31 +200,26 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
     setModels(null);
     if (values.kind === 'api') runCheck(model);
   };
-  const submit = async event => {
-    event.preventDefault();
-    setError(''); setSaving(true);
-    try {
-      // A local server being added: native mode when the check finds native
-      // tool calls get through; otherwise it keeps the text bridge.
-      let toolMode = values.toolMode;
-      // What the newest check of this model found about system messages
-      // goes with the save (#791).
-      let checked = check?.model === values.model.trim() ? check : null;
-      if (values.kind === 'api' && needsToolCheck({ preset, provider, model: values.model, check, modeChosen })) {
-        checked = await runCheck(values.model.trim());
-        toolMode = checked?.toolMode ?? toolMode;
-      }
-      const fields = { ...connectionFields(values.model.trim()), toolMode };
-      if (values.kind === 'api') fields.dialect ??= 'openai';
-      if (envision) fields.envisionModels = values.envisionModels.join('\n');
-      if (values.kind === 'api') { fields.contextTokens = values.contextTokens.trim(); fields.profile = values.profile; }
-      if (values.kind === 'api' && typeof checked?.instructionRole === 'string') fields.instructionRole = checked.instructionRole;
-      if (!fields.model) delete fields.model;
-      const view = await api.saveProvider(fields);
-      const saved = provider ? view.providers.find(entry => entry.id === provider.id) : view.providers.at(-1);
-      await onSaved(view, useAfterSave && saved && fields.model ? { id: saved.id, model: fields.model } : null);
-    } catch (problem) { setError(problem.message); }
-    finally { setSaving(false); }
+  const submit = async () => {
+    // A local server being added: native mode when the check finds native
+    // tool calls get through; otherwise it keeps the text bridge.
+    let toolMode = values.toolMode;
+    // What the newest check of this model found about system messages
+    // goes with the save (#791).
+    let checked = check?.model === values.model.trim() ? check : null;
+    if (values.kind === 'api' && needsToolCheck({ preset, provider, model: values.model, check, modeChosen })) {
+      checked = await runCheck(values.model.trim());
+      toolMode = checked?.toolMode ?? toolMode;
+    }
+    const fields = { ...connectionFields(values.model.trim()), toolMode };
+    if (values.kind === 'api') fields.dialect ??= 'openai';
+    if (envision) fields.envisionModels = values.envisionModels.join('\n');
+    if (values.kind === 'api') { fields.contextTokens = values.contextTokens.trim(); fields.profile = values.profile; }
+    if (values.kind === 'api' && typeof checked?.instructionRole === 'string') fields.instructionRole = checked.instructionRole;
+    if (!fields.model) delete fields.model;
+    const view = await api.saveProvider(fields);
+    const saved = provider ? view.providers.find(entry => entry.id === provider.id) : view.providers.at(-1);
+    await onSaved(view, useAfterSave && saved && fields.model ? { id: saved.id, model: fields.model } : null);
   };
   // The model profile (src/model-profiles.js): detected from the address
   // as typed, unless one is chosen.
@@ -222,7 +229,8 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
     : preset?.keyless ? 'Not needed for this local server; leave it blank.'
     : 'Kept in your Wingman data folder, readable only by you. For a local server that needs none, enter any placeholder.';
   const nativeNote = check?.nativeTools === 'pass' ? 'The check found native tool calls work.' : check?.nativeTools === 'fail' ? 'The check found native tool calls do not get through.' : '';
-  return <form className="editor" onSubmit={submit} aria-label={provider ? `Edit ${provider.name}` : 'Add a provider'}>
+  return <EditorForm onSubmit={submit} onCancel={onCancel} aria-label={provider ? `Edit ${provider.name}` : 'Add a provider'}
+    savingLabel="Saving…" submitLabel={useAfterSave ? 'Save and use' : 'Save provider'}>
     <h2>{provider ? `Edit ${provider.name}` : 'Add a provider'}</h2>
     <div className="editor-grid">
       <Field label="Connection">
@@ -239,21 +247,16 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
       {values.kind === 'codex' && <p className="wide">Install Codex and run codex login on this computer. Wingman uses that local sign-in. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>}
       {values.kind === 'claude' && <ClaudeCodeNote status={claudeCode} />}
       <Field label="Name" hint="How it appears in the model picker.">
-        <input value={values.name} onChange={event => change('name', event.target.value)} placeholder={preset?.name ?? (values.kind === 'api' ? 'My server' : '')} />
+        <input {...input('name')} placeholder={preset?.name ?? (values.kind === 'api' ? 'My server' : '')} />
       </Field>
       {values.kind === 'api' && <>
-      {envision && <div className="wide"><Field label="Envision query URL" hint="Paste the complete HTTPS address, including the version. Wingman verifies the address before sending your token.">
-        <input type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} autoComplete="off" spellCheck={false} required />
-      </Field></div>}
-      {typedAddress && <div className="wide"><Field label="API endpoint" hint={palantir ? PALANTIR_HINT : google ? 'Google-compatible base URL, without /models. Most end in /v1beta.' : 'OpenAI-compatible base URL, without /chat/completions. Most end in /v1.'}>
-        <input type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder={palantir ? 'https://foundry.example.com' : google ? 'https://example.com/v1beta' : 'https://example.com/v1'} required />
-      </Field></div>}
+      <ProviderAddress preset={preset} {...connection('apiUrl')} />
       {hasResource(preset) && <div className="wide"><Field label="Resource name" hint={values.apiUrl ? `Endpoint: ${values.apiUrl}` : `The name in your endpoint address, ${preset.apiUrl.replace('{resource}', 'name')}.`}>
         <input value={values.resource} onChange={event => changeResource(event.target.value)} placeholder="my-resource" autoComplete="off" spellCheck={false}
           pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,62}[A-Za-z0-9]" title="2 to 64 letters, digits and hyphens, starting and ending with a letter or digit." required />
       </Field></div>}
       <div className="wide"><Field label={foundry ? 'Foundry token' : envision ? 'Bearer token' : 'API key'} hint={keyHint}>
-        <input type="password" value={values.apiKey} onChange={event => changeConnection('apiKey', event.target.value)} autoComplete="off"
+        <input type="password" {...connection('apiKey')} autoComplete="off"
           placeholder={provider?.keyConfigured && provider.apiUrl === values.apiUrl ? 'Saved. Leave blank to keep it.' : envision || foundry ? 'Paste the token' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!provider?.keyConfigured && !preset?.keyless} />
       </Field></div>
       </>}
@@ -280,29 +283,24 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
       </div>
       {values.kind === 'api' && <>
       {envision ? <Field label="Query timeout (seconds)" hint="Allow 1 to 300 seconds for a complete reply. A shorter global request timeout still applies.">
-        <input type="number" min="1" max="300" required value={values.timeoutSeconds} onChange={event => changeConnection('timeoutSeconds', event.target.value)} />
+        <input type="number" min="1" max="300" required {...connection('timeoutSeconds')} />
       </Field> : <Field label="Tool mode" hint={nativeNote || 'Text bridge works through any gateway; native function calling is faster where it gets through.'}>
         <select value={values.toolMode} onChange={event => { change('toolMode', event.target.value); setModeChosen(true); }}>
           <option value="native">Native function calling</option><option value="bridge">Text bridge</option>
         </select>
       </Field>}
       <Field label="Context window" hint={envision ? 'Tokens this model takes. Blank: Envision’s 256 KiB request limit decides.' : 'Tokens this model takes. Blank: what the server reports, else 32,000 assumed.'}>
-        <input inputMode="numeric" value={values.contextTokens} onChange={event => change('contextTokens', event.target.value)} placeholder="Detected" aria-label="Context window in tokens" />
+        <input inputMode="numeric" {...input('contextTokens')} placeholder="Detected" aria-label="Context window in tokens" />
       </Field>
       {!envision && <Field label="Model profile" hint={`${profiles.description} It decides how Wingman lays out requests for this provider.`}>
-        <select id="provider-profile" value={values.profile} onChange={event => change('profile', event.target.value)}>
+        <select id="provider-profile" {...input('profile')}>
           <option value="">Detected: {profiles.detectedLabel}</option>
           {profiles.choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
         </select>
       </Field>}
       </>}
     </div>
-    <FormError>{error}</FormError>
-    <div className="editor-actions">
-      {onCancel && <Button variant="text" onClick={onCancel}>Cancel</Button>}
-      <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : useAfterSave ? 'Save and use' : 'Save provider'}</Button>
-    </div>
-  </form>;
+  </EditorForm>;
 }
 
 function balanceSummary(view) {

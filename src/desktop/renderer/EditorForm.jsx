@@ -1,0 +1,48 @@
+import React, { useRef, useState } from 'react';
+import { Button, FormError } from './ui.jsx';
+
+// Text inputs, selects and textareas all read and update the same field.
+// Checkboxes and other non-string inputs use change directly.
+export function inputsFor(values, change) {
+  return key => ({ value: values[key], onChange: event => change(key, event.target.value) });
+}
+
+export function useFields(initial) {
+  const [values, setValues] = useState(initial);
+  const change = (key, value) => setValues(previous => ({ ...previous, [key]: value }));
+  return { values, setValues, change, input: inputsFor(values, change) };
+}
+
+// Two submit events can arrive before React disables the form. Take only
+// one, and leave all of the user's entries in place for a retry.
+export function useSubmission(save) {
+  const pending = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const submit = async event => {
+    event.preventDefault();
+    if (pending.current) return;
+    pending.current = true;
+    setError('');
+    setSaving(true);
+    try { await save(); }
+    catch (problem) { setError(problem?.message || String(problem)); }
+    finally { pending.current = false; setSaving(false); }
+  };
+  return { submit, saving, error, setError };
+}
+
+export function EditorForm({ children, className, onSubmit, onCancel, submitLabel, savingLabel, actions, ...props }) {
+  const { submit, saving, error } = useSubmission(onSubmit);
+  return <form className={className ? `editor ${className}` : 'editor'} onSubmit={submit} aria-busy={saving} {...props}>
+    <fieldset disabled={saving}>
+      {children}
+      <FormError>{error}</FormError>
+      <div className="editor-actions">
+        {actions}
+        {onCancel && <Button variant="text" onClick={onCancel}>Cancel</Button>}
+        <Button type="submit" variant="primary" disabled={saving}>{saving && savingLabel ? savingLabel : submitLabel}</Button>
+      </div>
+    </fieldset>
+  </form>;
+}

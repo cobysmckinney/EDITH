@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, memo } from 'react';
+import { inputsFor } from './EditorForm.jsx';
 import { Button, PageHeader, Field, Empty, ConfirmButton, CopyButton, ExpandableRow, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   MEMORY_SOURCES, MEMORY_SORTS, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_CONTENT,
@@ -39,6 +40,7 @@ export function MemoryEditor({ memory, memories = [], inline = false, draft, onD
     onDraft?.(next);
   };
 
+  const input = inputsFor(fields, change);
   const previewSlug = editing ? fields.name : memorySlug(fields.name.trim() || fields.description.trim());
   const scope = editing ? scopeTags(memory) : [];
   const replacedBy = editing && memory.replacedBy ? memories.find(item => item.name === memory.replacedBy) : null;
@@ -77,10 +79,10 @@ export function MemoryEditor({ memory, memories = [], inline = false, draft, onD
     <h2>{editing ? `Edit ${fields.name}` : 'Add a memory'}</h2>
     <div className="editor-grid">
       <Field label="Summary" hint="One line to help Wingman find the right memory.">
-        <input value={fields.description} onChange={event => change('description', event.target.value)} maxLength={MAX_MEMORY_DESCRIPTION} required autoFocus />
+        <input {...input('description')} maxLength={MAX_MEMORY_DESCRIPTION} required autoFocus />
       </Field>
       <Field label="Kind">
-        <select value={fields.type} onChange={event => change('type', event.target.value)}>
+        <select {...input('type')}>
           {MEMORY_TYPES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </Field>
@@ -88,11 +90,11 @@ export function MemoryEditor({ memory, memories = [], inline = false, draft, onD
         hint={previewSlug
           ? `Optional. Lowercase words joined by dashes; will save as ${previewSlug}.md.`
           : 'Optional. Lowercase words joined by dashes; made from the summary if left empty.'}>
-        <input value={fields.name} onChange={event => change('name', event.target.value)} maxLength={64} placeholder="prefers-short-replies" />
+        <input {...input('name')} maxLength={64} placeholder="prefers-short-replies" />
       </Field>}
       <div className="wide"><Field label="Details"
         hint={`What Wingman should know, with enough context to be useful months from now. No passwords or keys. (${fields.content.length.toLocaleString()} / ${MAX_MEMORY_CONTENT.toLocaleString()} characters)`}>
-        <textarea rows={5} value={fields.content} onChange={event => change('content', event.target.value)} maxLength={MAX_MEMORY_CONTENT} required />
+        <textarea rows={5} {...input('content')} maxLength={MAX_MEMORY_CONTENT} required />
       </Field></div>
     </div>
     {editing && memory.provenance === 'inferred' && <p className="memory-editor-meta">Wingman inferred this memory. Saving your edit marks it as something you told Wingman.</p>}

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { useBotProfiles } from './BotAvatar.jsx';
 import { Icon, IconButton } from './Icons.jsx';
+import { EditorForm, useFields } from './EditorForm.jsx';
 import { Button, FormError, Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow, SettingSelect } from './ui.jsx';
 import { ContextWindowSettings, ProvidersSettings } from './ProvidersSettings.jsx';
 import { UpdatesSettings } from './UpdatesSettings.jsx';
@@ -281,37 +282,25 @@ const BLANK_RULE = { tool: '', decision: 'allow', command: '', path: '', operati
 // tools: the tool names Wingman knows now; a rule for another name is saved
 // but matches nothing until such a tool exists.
 function RuleForm({ tools, onAdded, onCancel }) {
-  const [rule, setRule] = useState(BLANK_RULE);
-  const [error, setError] = useState('');
-  const change = (key, value) => setRule(previous => ({ ...previous, [key]: value }));
-  const add = event => {
-    event.preventDefault();
-    setError('');
-    api.addPermission(rule).then(onAdded).catch(problem => setError(problem.message));
-  };
+  const { values: rule, input } = useFields(BLANK_RULE);
   const name = rule.tool.trim();
   const unknown = Boolean(name) && name !== '*' && Array.isArray(tools) && tools.length > 0 && !tools.includes(name);
-  return <form className="editor" onSubmit={add} aria-label="Add a rule">
+  return <EditorForm aria-label="Add a rule" onSubmit={() => api.addPermission(rule).then(onAdded)} onCancel={onCancel} submitLabel="Add rule">
     <h2>Add a rule</h2>
     <div className="rule-form">
-      <input value={rule.tool} onChange={event => change('tool', event.target.value)} placeholder="Tool, e.g. run_shell or *" aria-label="Tool" required
+      <input {...input('tool')} placeholder="Tool, e.g. run_shell or *" aria-label="Tool" required
         list="permission-tools" aria-describedby={unknown ? 'permission-tool-warning' : undefined} />
       {Array.isArray(tools) && <datalist id="permission-tools">{tools.map(tool => <option key={tool} value={tool} />)}</datalist>}
-      <select value={rule.decision} onChange={event => change('decision', event.target.value)} aria-label="Decision">
+      <select {...input('decision')} aria-label="Decision">
         {DECISIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
-      <input className="wide" value={rule.path} onChange={event => change('path', event.target.value)} placeholder="Path, e.g. ~/Work/** (optional)" aria-label="Path pattern" />
-      <input className="wide" value={rule.command} onChange={event => change('command', event.target.value)} placeholder="Command pattern, e.g. ^git status$ (optional)" aria-label="Command pattern" />
-      <input className="wide" value={rule.operation} onChange={event => change('operation', event.target.value)} placeholder="Browser operation, e.g. click (optional)" aria-label="Browser operation" />
+      <input className="wide" {...input('path')} placeholder="Path, e.g. ~/Work/** (optional)" aria-label="Path pattern" />
+      <input className="wide" {...input('command')} placeholder="Command pattern, e.g. ^git status$ (optional)" aria-label="Command pattern" />
+      <input className="wide" {...input('operation')} placeholder="Browser operation, e.g. click (optional)" aria-label="Browser operation" />
     </div>
     {unknown && <p id="permission-tool-warning" className="form-warning" role="status">
       No tool is named {name} right now. The rule can be saved, but it matches nothing until a tool with that name exists.</p>}
-    <FormError>{error}</FormError>
-    <div className="editor-actions">
-      <Button variant="text" onClick={onCancel}>Cancel</Button>
-      <Button type="submit" variant="primary">Add rule</Button>
-    </div>
-  </form>;
+  </EditorForm>;
 }
 
 // One rule as it reads: an exact command rule ("Always allow") shows the

@@ -55,6 +55,18 @@ window.a11yDemo = {
       return result;
     };
   },
+  holdCreation(task) {
+    const host = task ? api : api.bots;
+    const method = task ? 'createScheduledTask' : 'create';
+    const original = host[method];
+    const saves = window.a11yDemo.saves = [];
+    host[method] = () => {
+      const { promise, reject } = Promise.withResolvers();
+      saves.push(() => reject(new Error('Sample refusal')));
+      return promise;
+    };
+    saves.restore = () => { host[method] = original; };
+  },
   holdProviderCheck() {
     const { checkProvider } = api;
     api.checkProvider = () => {

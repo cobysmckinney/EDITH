@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Button, FormError, Field, Toggle, ConfirmButton, SettingsGroup, useLoader } from './ui.jsx';
+import { EditorForm, useFields } from './EditorForm.jsx';
+import { Button, Field, Toggle, ConfirmButton, SettingsGroup, useLoader } from './ui.jsx';
 
 const api = window.wingman;
 
@@ -23,38 +24,28 @@ function knownModels(providers) {
 }
 
 function SubagentEditor({ profile, limits, onSave, onDelete, onCancel }) {
-  const [values, setValues] = useState({ model: profile.model, maxRounds: String(profile.maxRounds), maxToolCalls: String(profile.maxToolCalls) });
-  const [error, setError] = useState('');
-  const change = (key, value) => setValues(previous => ({ ...previous, [key]: value }));
-  const submit = event => {
-    event.preventDefault();
-    setError('');
-    onSave({ model: values.model.trim() || null, maxRounds: Number(values.maxRounds), maxToolCalls: Number(values.maxToolCalls) })
-      .catch(problem => setError(problem.message));
-  };
+  const { values, setValues, input } = useFields({ model: profile.model, maxRounds: String(profile.maxRounds), maxToolCalls: String(profile.maxToolCalls) });
+  const submit = () => onSave({ model: values.model.trim() || null, maxRounds: Number(values.maxRounds), maxToolCalls: Number(values.maxToolCalls) });
   const reset = () => setValues({ model: '', maxRounds: String(profile.defaultMaxRounds), maxToolCalls: String(profile.defaultMaxToolCalls) });
-  return <form className="editor subagent-editor" onSubmit={submit} aria-label={`Customize ${profile.name}`}>
+  const actions = <>
+    {!profile.builtIn && <ConfirmButton confirmLabel="Confirm delete" onConfirm={onDelete}><Icon name="trash" size={14} /> Delete</ConfirmButton>}
+    <Button variant="text" className="editor-reset" onClick={reset}>Reset to defaults</Button>
+  </>;
+  return <EditorForm className="subagent-editor" aria-label={`Customize ${profile.name}`} onSubmit={submit} submitLabel="Save" actions={actions} onCancel={onCancel}>
     <div className="editor-grid">
       <div className="wide"><Field label="Model" hint="Choose a model from an enabled provider or use the bot’s model.">
-        <input value={values.model} onChange={event => change('model', event.target.value)} list="subagent-models"
+        <input {...input('model')} list="subagent-models"
           placeholder={profile.defaultModel ? `${profile.defaultModel} (from its file)` : 'Same as the bot'} aria-label="Model" />
       </Field></div>
       <Field label="Replies" hint={`At most ${limits.maxRounds}. Default ${profile.defaultMaxRounds}.`}>
-        <input type="number" min="1" max={limits.maxRounds} value={values.maxRounds} onChange={event => change('maxRounds', event.target.value)} required />
+        <input type="number" min="1" max={limits.maxRounds} {...input('maxRounds')} required />
       </Field>
       <Field label="Tool calls" hint={`At most ${limits.maxToolCalls}. Default ${profile.defaultMaxToolCalls}.`}>
-        <input type="number" min="1" max={limits.maxToolCalls} value={values.maxToolCalls} onChange={event => change('maxToolCalls', event.target.value)} required />
+        <input type="number" min="1" max={limits.maxToolCalls} {...input('maxToolCalls')} required />
       </Field>
       <p className="wide subagent-tools caption">Tools: {profile.tools}</p>
     </div>
-    <FormError>{error}</FormError>
-    <div className="editor-actions">
-      {!profile.builtIn && <ConfirmButton confirmLabel="Confirm delete" onConfirm={onDelete}><Icon name="trash" size={14} /> Delete</ConfirmButton>}
-      <Button variant="text" className="editor-reset" onClick={reset}>Reset to defaults</Button>
-      <Button variant="text" onClick={onCancel}>Cancel</Button>
-      <Button type="submit" variant="primary">Save</Button>
-    </div>
-  </form>;
+  </EditorForm>;
 }
 
 function SubagentRow({ profile, limits, expanded, onExpand, onToggle, onSave, onDelete }) {
@@ -79,50 +70,38 @@ function SubagentRow({ profile, limits, expanded, onExpand, onToggle, onSave, on
 const BLANK = { name: '', description: '', access: 'read-only', tools: 'read-only', toolList: '', instructions: '' };
 
 function SubagentCreator({ onCreated, onCancel }) {
-  const [values, setValues] = useState(BLANK);
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const change = (key, value) => setValues(previous => ({ ...previous, [key]: value }));
-  const submit = async event => {
-    event.preventDefault();
-    setError(''); setSaving(true);
-    try { onCreated(await api.subagents.create(values)); } catch (problem) { setError(problem.message); } finally { setSaving(false); }
-  };
-  return <form className="editor" onSubmit={submit} aria-label="New subagent">
+  const { values, input } = useFields(BLANK);
+  return <EditorForm aria-label="New subagent" onSubmit={() => api.subagents.create(values).then(onCreated)}
+    onCancel={onCancel} submitLabel="Create subagent" savingLabel="Creating…">
     <h2>New subagent</h2>
     <div className="editor-grid">
       <Field label="Name" hint="Lowercase letters, digits, - or _.">
-        <input value={values.name} onChange={event => change('name', event.target.value)} placeholder="inbox-drafter" required maxLength={40} />
+        <input {...input('name')} placeholder="inbox-drafter" required maxLength={40} />
       </Field>
       <Field label="Access">
-        <select value={values.access} onChange={event => change('access', event.target.value)}>
+        <select {...input('access')}>
           <option value="read-only">Read-only: changes are refused</option>
           <option value="act">Can make changes, with your approvals</option>
         </select>
       </Field>
       <div className="wide"><Field label="Description" hint="Wingman reads this to decide when to delegate to it.">
-        <input value={values.description} onChange={event => change('description', event.target.value)} placeholder="Drafts replies to customer emails" required maxLength={300} />
+        <input {...input('description')} placeholder="Drafts replies to customer emails" required maxLength={300} />
       </Field></div>
       <Field label="Tools">
-        <select value={values.tools} onChange={event => change('tools', event.target.value)}>
+        <select {...input('tools')}>
           <option value="read-only">Every read-only tool</option>
           <option value="all">All tools</option>
           <option value="list">Only these tools</option>
         </select>
       </Field>
       {values.tools === 'list' ? <Field label="Tool names" hint="Separated by commas.">
-        <input value={values.toolList} onChange={event => change('toolList', event.target.value)} placeholder="web_search, web_fetch, read_file" required />
+        <input {...input('toolList')} placeholder="web_search, web_fetch, read_file" required />
       </Field> : <span />}
       <div className="wide"><Field label="Instructions" hint="Its role and how to work. It cannot contact you or see your messages.">
-        <textarea rows={6} value={values.instructions} onChange={event => change('instructions', event.target.value)} required maxLength={8000} />
+        <textarea rows={6} {...input('instructions')} required maxLength={8000} />
       </Field></div>
     </div>
-    <FormError>{error}</FormError>
-    <div className="editor-actions">
-      <Button variant="text" onClick={onCancel}>Cancel</Button>
-      <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Creating…' : 'Create subagent'}</Button>
-    </div>
-  </form>;
+  </EditorForm>;
 }
 
 // Settings, Subagents: delegation on or off, and per subagent whether Wingman

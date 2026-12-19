@@ -930,6 +930,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .empty strong { display: block; margin-bottom: 4px; color: var(--ink); font-size: var(--t-body); }
 
 .editor { margin-bottom: 26px; padding: 22px; border-radius: var(--radius); background: var(--panel); }
+.editor > fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .editor h2 { margin-bottom: 14px; font-size: var(--t-title); font-weight: 600; }
 .editor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .editor-grid .wide { grid-column: 1 / -1; }
@@ -957,7 +958,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .bot-form { display: flex; align-items: flex-start; gap: clamp(28px, 5cqi, 54px); }
 .bot-fields { flex: 1; min-width: 0; display: grid; gap: 16px; }
 .bot-fields .page-note, .bot-fields .page-warning { margin-top: -8px; }
-.bot-editor > .page-note { margin: -10px 0 20px; }
+.bot-editor > fieldset > .page-note { margin: -10px 0 20px; }
 .bot-fields summary { font-size: var(--t-ui); cursor: pointer; color: var(--muted); }
 .bot-fields details > :not(summary) { margin-top: 16px; }
 .when-fields { display: flex; flex-wrap: wrap; gap: 12px; }

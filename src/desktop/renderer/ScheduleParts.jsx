@@ -12,10 +12,10 @@ import { refusedStepsLine } from '../../approval-wording.js';
 const api = window.wingman;
 
 // The schedule controls of the Bots page's editor, for bots and tasks alike.
-export function WhenFields({ form, change, allowManual = false }) {
+export function WhenFields({ kind, input, allowManual = false }) {
   return <>
     <Field label="When to run">
-      <select value={form.kind} onChange={event => change('kind', event.target.value)}>
+      <select {...input('kind')}>
         {allowManual && <option value="manual">On demand</option>}
         <option value="weekdays">Weekdays</option>
         <option value="daily">Every day</option>
@@ -25,23 +25,23 @@ export function WhenFields({ form, change, allowManual = false }) {
         <option value="cron">Custom (cron)</option>
       </select>
     </Field>
-    {['weekdays', 'daily', 'weekly'].includes(form.kind) && <Field label="Time">
-      <input type="time" value={form.time} onChange={event => change('time', event.target.value)} required />
+    {['weekdays', 'daily', 'weekly'].includes(kind) && <Field label="Time">
+      <input type="time" {...input('time')} required />
     </Field>}
-    {form.kind === 'weekly' && <Field label="Day">
-      <select value={form.day} onChange={event => change('day', event.target.value)}>{DAYS.map((day, index) => <option key={day} value={index}>{day}</option>)}</select>
+    {kind === 'weekly' && <Field label="Day">
+      <select {...input('day')}>{DAYS.map((day, index) => <option key={day} value={index}>{day}</option>)}</select>
     </Field>}
-    {form.kind === 'interval' && <Field label="Every">
+    {kind === 'interval' && <Field label="Every">
       <div className="model-row">
-        <input type="number" min="1" max="999" required value={form.every} onChange={event => change('every', event.target.value)} />
-        <select aria-label="Interval unit" value={form.unit} onChange={event => change('unit', event.target.value)}><option value="m">minutes</option><option value="h">hours</option><option value="d">days</option></select>
+        <input type="number" min="1" max="999" required {...input('every')} />
+        <select aria-label="Interval unit" {...input('unit')}><option value="m">minutes</option><option value="h">hours</option><option value="d">days</option></select>
       </div>
     </Field>}
-    {form.kind === 'once' && <Field label="Date and time">
-      <input type="datetime-local" value={form.at} onChange={event => change('at', event.target.value)} required />
+    {kind === 'once' && <Field label="Date and time">
+      <input type="datetime-local" {...input('at')} required />
     </Field>}
-    {form.kind === 'cron' && <Field label="Cron expression" hint="minute hour day month weekday, in local time">
-      <input value={form.cron} onChange={event => change('cron', event.target.value)} placeholder="0 8 * * 1-5" required />
+    {kind === 'cron' && <Field label="Cron expression" hint="minute hour day month weekday, in local time">
+      <input {...input('cron')} placeholder="0 8 * * 1-5" required />
     </Field>}
   </>;
 }

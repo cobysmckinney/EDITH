@@ -468,6 +468,28 @@ async function checkAttachments() {
   await js(`${files}.restore()`);
 }
 
+// Back-to-back submissions must create only one bot or scheduled task.
+async function checkCreation(task) {
+  const saves = 'window.a11yDemo.saves';
+  const form = task ? "document.querySelector('.task-dialog[open] .bot-editor')" : "document.querySelector('.bot-editor')";
+  const name = `${form}.querySelector('input')`;
+  await js(`window.a11yDemo.holdCreation(${task}); ${name}.focus(); ${name}.select()`);
+  await window.webContents.insertText('Morning review');
+  await js(`${form}.querySelector('textarea').focus()`);
+  await window.webContents.insertText('Review the morning list.');
+  try {
+    for (const attempt of [1, 2]) {
+      await js(`${form}.requestSubmit(); ${form}.requestSubmit()`);
+      await until(`${name}.matches(':disabled') && !${form}.querySelector('.form-error')`, 'pending save protects the draft');
+      if (task) await press('Escape', 27);
+      if (await js(`${saves}.length !== ${attempt}`)) throw new Error('Repeated submission added a duplicate.');
+      await js(`${saves}[${attempt - 1}]()`);
+      await until(`${form}.querySelector('[role=alert]')?.textContent === 'Sample refusal' &&
+        ${name}.matches(':enabled') && ${name}.value === 'Morning review'`, 'a failed save keeps the form open for retry');
+    }
+  } finally { await js(`${saves}.restore()`); }
+}
+
 async function checkBotProfiles() {
   const click = async selector => {
     const node = `document.querySelector(${JSON.stringify(selector)})`;
@@ -485,6 +507,7 @@ async function checkBotProfiles() {
   await check('avatar preview', { keys: false });
   await press('Escape', 27);
   await until("!document.querySelector('dialog[open]') && document.activeElement.matches('.preview-button')", 'Escape returns to the profile');
+  await checkCreation(false);
   await click('#place-back');
   await click('.bots-page .row[data-bot-id]:not([data-bot-id=main]) .row-controls button:last-child');
   await until("!!document.querySelector('.bot-sections')", 'a bot opens for editing');
@@ -498,6 +521,7 @@ async function checkBotProfiles() {
       await press(' ', 32);
       await until("!!document.querySelector('dialog[open] .when-fields')", 'new task dialog');
       await check('new scheduled task', { keys: false });
+      await checkCreation(true);
       await press('Escape', 27);
       await until("!document.querySelector('dialog[open]') && document.activeElement.matches('#new-task')", 'Escape returns to task list');
     }

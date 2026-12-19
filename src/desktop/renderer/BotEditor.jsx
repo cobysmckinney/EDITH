@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Button, FormError, Field, Toggle, SettingRow, SettingsGroup } from './ui.jsx';
+import { EditorForm, useFields, useSubmission } from './EditorForm.jsx';
 import { MAIN_BOT } from './bot-appearance.js';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor, AvatarPicker } from './AvatarPicker.jsx';
@@ -46,24 +47,25 @@ function Starters({ selected, onChoose }) {
 // reschedules the original mission, even when another process changed it.
 export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplicate }) {
   const { lookFor } = useBotProfiles();
-  const [form, setForm] = useState(() => editorForm(entry, lookFor, duplicate));
+  const { values: form, setValues: setForm, input } = useFields(() => editorForm(entry, lookFor, duplicate));
   const [expanded, setExpanded] = useState(false);
   const creating = !entry || duplicate;
   const change = fields => setForm(previous => ({ ...previous, ...fields }));
   const closePreview = () => setExpanded(false);
   return <>
-    <EditorForm onSubmit={() => onSave({ ...form, name: form.name.trim(), instructions: form.instructions.trim() || DEFAULT_MISSION })}
-      onCancel={onCancel} submitLabel={creating ? 'Create bot' : 'Save changes'} onDuplicate={!creating && onDuplicate}>
+    <EditorForm className="bot-editor" onSubmit={() => onSave({ ...form, name: form.name.trim(), instructions: form.instructions.trim() || DEFAULT_MISSION })}
+      onCancel={onCancel} submitLabel={creating ? 'Create bot' : 'Save changes'}
+      actions={!creating && onDuplicate && <Button variant="text" className="duplicate" icon="copy" iconSize={16} onClick={onDuplicate}>Duplicate</Button>}>
       {creating && <Starters selected={form.label} onChoose={change} />}
       {duplicate && <p className="page-note">The copy starts with a fresh notebook, no messages or scheduled tasks, and Asks first for unattended runs.</p>}
       <div className="bot-form">
         <div className="bot-fields">
           <Field label="Bot name">
-            <input value={form.name} onChange={event => change({ name: event.target.value })} maxLength={200} required pattern=".*\S.*"
+            <input {...input('name')} maxLength={200} required pattern=".*\S.*"
               autoFocus autoComplete="off" placeholder="Trip planner" />
           </Field>
           <Field label="What should this bot do?">
-            <textarea rows={6} value={form.instructions} onChange={event => change({ instructions: event.target.value })}
+            <textarea rows={6} {...input('instructions')}
               maxLength={limits?.mission ?? 8000} required={!creating} placeholder={DEFAULT_MISSION} />
           </Field>
           <details><summary>Run instructions · {MODE_NAMES[form.approvalMode].label}</summary>
@@ -85,28 +87,6 @@ export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplic
   </>;
 }
 
-function EditorForm({ children, onSubmit, onCancel, submitLabel, onDuplicate }) {
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const submit = async event => {
-    event.preventDefault();
-    if (saving) return;
-    setSaving(true);
-    try { await onSubmit(); }
-    catch (problem) { setError(problem.message); }
-    finally { setSaving(false); }
-  };
-  return <form className="editor bot-editor" onSubmit={submit} aria-busy={saving}>
-    {children}
-    <FormError>{error}</FormError>
-    <div className="editor-actions">
-      {onDuplicate && <Button variant="text" className="duplicate" icon="copy" iconSize={16} onClick={onDuplicate}>Duplicate</Button>}
-      <Button variant="text" onClick={onCancel} disabled={saving}>Cancel</Button>
-      <Button type="submit" variant="primary" disabled={saving}>{submitLabel}</Button>
-    </div>
-  </form>;
-}
-
 function ComputerOptions({ settings, onChange, disabled }) {
   return <>
     <Toggle id="bot-own-folder" label="Separate working folder" disabled={disabled} checked={settings.ownFolder}
@@ -123,17 +103,12 @@ export function Computer({ bot, onSave }) {
   const primary = bot.id === MAIN_BOT;
   const current = bot.computer ?? { ownFolder: false, ownBrowser: false };
   const [settings, setSettings] = useState(current);
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const changed = current.ownFolder !== settings.ownFolder || current.ownBrowser !== settings.ownBrowser;
-  const apply = async () => {
-    setSaving(true);
-    setError('');
-    try { await onSave(bot.id, 'computer', settings); setSaved(true); }
-    catch (problem) { setError(problem.message); }
-    finally { setSaving(false); }
-  };
+  const { submit: apply, saving, error, setError } = useSubmission(async () => {
+    await onSave(bot.id, 'computer', settings);
+    setSaved(true);
+  });
   const open = () => window.wingman.bots.openFolder(primary ? null : bot.id).catch(problem => setError(problem.message));
   return <SettingsGroup id="bot-computer" title="On this computer"
     description="Runs locally with your user account’s permissions. A separate folder organizes files and does not restrict which files the bot can access.">
@@ -166,14 +141,13 @@ export function TaskEditor({ owner, entry, choices, onOwner, onSave, onCancel })
   const mission = entry?.type === 'bot';
   const item = entry?.item;
   const health = isHealthJob(item);
-  const [form, setForm] = useState(() => entry ? editorForm(entry, lookFor)
+  const { values: form, input, change } = useFields(() => entry ? editorForm(entry, lookFor)
     : { ...DEFAULT_WHEN, name: '', instructions: '', approvalMode: 'ask' });
-  const change = (key, value) => setForm(previous => ({ ...previous, [key]: value }));
   const schedule = scheduleFrom(form);
   const convert = !mission && form.learns;
   const submit = () => onSave({ name: form.name.trim(), prompt: form.instructions.trim(), schedule,
     approvalMode: health ? undefined : form.approvalMode }, convert);
-  return <EditorForm onSubmit={submit} onCancel={onCancel} submitLabel={convert ? 'Save as a bot' : entry ? 'Save changes' : 'Schedule task'}>
+  return <EditorForm className="bot-editor" onSubmit={submit} onCancel={onCancel} submitLabel={convert ? 'Save as a bot' : entry ? 'Save changes' : 'Schedule task'}>
     <div className="bot-section-head profile-header">
       <h2><BotAvatar id={owner.id} size={34} />{owner.name}</h2>
       <span className="row-sub">{mission ? 'Run bot instructions' : entry ? 'Edit task' : 'New task'}</span>
@@ -186,15 +160,15 @@ export function TaskEditor({ owner, entry, choices, onOwner, onSave, onCancel })
       </Field>}
       {mission ? <p className="row-text">{item.mission}</p> : <>
         <Field label="Task name">
-          <input value={form.name} onChange={event => change('name', event.target.value)} maxLength={200} required autoFocus
+          <input {...input('name')} maxLength={200} required autoFocus
             autoComplete="off" placeholder="Morning briefing" />
         </Field>
         {!health && <Field label="Instructions">
-          <textarea rows={4} value={form.instructions} onChange={event => change('instructions', event.target.value)}
+          <textarea rows={4} {...input('instructions')}
             maxLength={8000} required placeholder="What should the bot do each time? What should it report?" />
         </Field>}
       </>}
-      <div className="when-fields"><WhenFields form={form} change={change} allowManual={mission} /></div>
+      <div className="when-fields"><WhenFields kind={form.kind} input={input} allowManual={mission} /></div>
       {schedule && <p className="page-note">{describeSchedule(schedule)} · Local time</p>}
       {item && !item.enabled && item.schedule && <p className="page-warning">This schedule is paused.</p>}
       {!health && !mission && <ApprovalMode id="task-approval-mode" value={form.approvalMode} onChange={mode => change('approvalMode', mode)} />}
