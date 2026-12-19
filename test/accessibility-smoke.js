@@ -511,6 +511,33 @@ async function checkAddressSuggestions() {
   } finally { await js(`${calls}.restore()`); }
 }
 
+// The release guide can open in a wide window and stay open as it narrows.
+// A direct jump must return to that topic without a stale spotlight.
+async function checkReleaseGuide() {
+  const size = window.getContentSize();
+  await js("document.getElementById('settings-tab-updates').click()");
+  await until("!!document.querySelector('#settings-tour .tour-news')", 'release guide');
+  await js("document.querySelector('#settings-tour .tour-news').click()");
+  const topic = "document.querySelector('.tour-list li:last-child button')";
+  await until(`!!${topic}`, 'selectable release topics');
+  await check('release guide', { keys: false });
+  window.setContentSize(320, 430);
+  try {
+    await until(`innerWidth <= 320 && (() => {
+      const r = document.querySelector('.tour-card').getBoundingClientRect();
+      return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+    })()`, 'the whole guide stays in view');
+    await js(`${topic}.focus()`);
+    await press(' ', 32);
+    await until("!!document.querySelector('.tour-back') && document.activeElement?.matches('.tour-next')", 'jump straight to a topic');
+    await press('ArrowLeft', 37);
+    await until(`${topic} === document.activeElement && !document.querySelector('.tour-spotlight')`, 'Back restores the topic without highlighting the old target');
+    await press('Escape', 27);
+    await until("!document.querySelector('.tour-layer')", 'close guide');
+  } finally { window.setContentSize(...size); }
+  await until("innerWidth > 760", 'restore the setup window');
+}
+
 async function checkCreation(kind) {
   const saves = 'window.a11yDemo.calls';
   const selector = { task: '.task-dialog[open] .bot-editor', bot: '.bot-editor', memory: 'form[aria-label="Add a memory"]' }[kind];
@@ -898,6 +925,8 @@ async function run() {
       if (tab === 'settings-tab-usage') await checkUsageKeys();
     }
   }
+
+  await checkReleaseGuide();
 
   // First-run setup: its screens, as a new install shows them.
   await window.webContents.executeJavaScript("window.a11yDemo.deliver({ type: 'setup-required' }); true");
