@@ -6,6 +6,7 @@ import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import { ghCandidates, ghStatus, redact, ghEnv, runGh } from "../src/github/gh-cli.js";
 import { accountTarget, createGitHubAccounts, parseStatusJson, parseStatusText, readAccounts, signInPrompt } from "../src/github/accounts.js";
+import * as view from "../src/desktop/renderer/connections-view.js";
 
 const GH = "C:\\Program Files\\GitHub CLI\\gh.exe";
 const installed = () => ({ installed: true, path: GH, problem: null });
@@ -143,4 +144,20 @@ test("a web sign-in shows gh's code and page, and can be cancelled", async () =>
 
   const missing = createGitHubAccounts({ status: () => ({ installed: false, path: null, problem: "GitHub CLI (gh) is not installed" }) });
   assert.throws(() => missing.signIn(), /not installed/);
+});
+
+test("the Accounts page orders and words GitHub accounts", () => {
+  assert.equal(view.githubState(null), "none");
+  assert.equal(view.githubState({ installed: false, accounts: [] }), "missing");
+  assert.equal(view.githubState({ installed: true, phase: "signing-in", accounts: [] }), "waiting");
+  assert.equal(view.githubState({ installed: true, phase: "idle", accounts: [{ login: "octocat" }] }), "signed-in");
+  assert.equal(view.isGitHubBusy({ phase: "signing-in" }), true);
+  const accounts = parseStatusJson(STATUS_JSON);
+  assert.deepEqual(view.githubAccounts({ accounts: [...accounts].reverse() }).map(account => account.login), ["octocat", "hubot", "mona"]);
+  assert.equal(view.githubAccountNote(accounts[0]), "github.com · HTTPS · system keyring");
+  assert.equal(view.githubScopes(accounts[0]), "Scopes: gist, read:org, repo");
+  assert.equal(view.githubScopes(accounts[2]), "");
+  assert.equal(view.githubFromEnvironment(accounts[2]), true);
+  assert.equal(view.githubFromEnvironment(accounts[0]), false);
+  assert.match(view.githubWaitingText({ code: "AB12-CD34" }), /Enter this code/);
 });

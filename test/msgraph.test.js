@@ -2785,7 +2785,7 @@ test("the device code shown in Settings carries only an https sign-in address", 
 });
 
 test("Connections page wording follows the connection's state", () => {
-  const { connectionState, isBusy, accountLabel, cloudLabel, refreshNote, waitingText, storageNote, abilitiesNote } = connectionsView;
+  const { connectionState, isBusy, accountLabel, cloudLabel, refreshNote, waitingText, accountSummary, abilitiesNote } = connectionsView;
   const account = { username: "ada@contoso.example", name: "Ada Lovelace", cloud: "USGovDoD", permissions: [] };
   assert.equal(connectionState(null), "none");
   assert.equal(connectionState({ phase: "idle", account: null, signedIn: false }), "none");
@@ -2806,8 +2806,8 @@ test("Connections page wording follows the connection's state", () => {
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: null }), /Getting a code/);
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: { userCode: "ABCD-EFGH" } }), /Enter this code/);
   assert.match(waitingText({ phase: "signing-in-chat" }), /A bot started a sign-in.*stop the bot’s task/);
-  assert.match(storageNote({ saved: true }), /stays after a restart/);
-  assert.match(storageNote({ saved: false }), /only until Orion closes/);
+  assert.equal(accountSummary({ saved: true, account }), "US Government (DoD) · Saved on this computer");
+  assert.equal(accountSummary({ saved: false, account: { cloud: "Global" } }), "Microsoft 365 (commercial) · Kept until Orion closes");
   // Permissions in plain words; the names only when main sent no wording; nothing when neither is known.
   assert.equal(abilitiesNote({ permissions: ["Mail.Read", "Custom.Thing"], abilities: ["read your mail", "Custom.Thing"] }), "Orion can read your mail; Custom.Thing.");
   assert.equal(abilitiesNote({ permissions: ["Mail.Read"] }), "Orion can Mail.Read.");

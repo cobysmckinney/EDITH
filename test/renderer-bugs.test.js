@@ -775,7 +775,7 @@ test("Microsoft 365 sign-in options outlive a failed or cancelled attempt (#672a
   const form = componentBody(source, "SignInForm");
   assert.doesNotMatch(form, /useState\((?:''|true)\)/, "tenant and the toggle are not the form's own state");
   assert.match(form, /open=\{optionsOpen\}/, "More options reopens when an option was changed");
-  assert.match(componentBody(source, "ConnectionsSettings"), /useState\(SIGN_IN_DEFAULTS\)/);
+  assert.match(componentBody(source, "MicrosoftSettings"), /useState\(SIGN_IN_DEFAULTS\)/);
 });
 
 test("the background offer appears only with active scheduled work (#672c)", async () => {

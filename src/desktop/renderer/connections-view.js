@@ -75,6 +75,51 @@ export function waitingText(view) {
   return 'Finish signing in in your browser. Orion is waiting.';
 }
 
-export const storageNote = view => (view?.saved
-  ? 'The sign-in is saved encrypted for your account on this computer and stays after a restart.'
-  : 'On this computer the sign-in is kept only until Orion closes.');
+// Microsoft 365, signed in: the cloud and where the sign-in is kept, in one line.
+export const accountSummary = view => [cloudLabel(view?.account?.cloud), view?.saved ? 'Saved on this computer' : 'Kept until Orion closes']
+  .filter(Boolean).join(' · ');
+
+// GitHub, through the user's own GitHub CLI (src/github/accounts.js).
+export const GH_INSTALL_URL = 'https://cli.github.com/';
+
+// Where GitHub stands: 'missing' (no gh), 'waiting' (a sign-in is in
+// progress), 'signed-in' (gh knows at least one account) or 'none'.
+export function githubState(view) {
+  if (!view || typeof view !== 'object') return 'none';
+  if (view.phase === 'signing-in') return 'waiting';
+  if (view.installed === false) return 'missing';
+  return Array.isArray(view.accounts) && view.accounts.length ? 'signed-in' : 'none';
+}
+
+export const isGitHubBusy = view => view?.phase === 'signing-in';
+
+// The accounts in the order shown: github.com first, then by host, the
+// active account of each host before the others.
+export function githubAccounts(view) {
+  const list = Array.isArray(view?.accounts) ? view.accounts.filter(account => account && typeof account.login === 'string') : [];
+  const hostRank = host => (host === 'github.com' ? '' : String(host ?? ''));
+  return [...list].sort((a, b) => hostRank(a.host).localeCompare(hostRank(b.host)) || Number(b.active) - Number(a.active) || a.login.localeCompare(b.login));
+}
+
+const SOURCE_LABELS = { keyring: 'system keyring', oauth_token: 'gh config file', GH_TOKEN: 'GH_TOKEN variable', GITHUB_TOKEN: 'GITHUB_TOKEN variable',
+  GH_ENTERPRISE_TOKEN: 'GH_ENTERPRISE_TOKEN variable', GITHUB_ENTERPRISE_TOKEN: 'GITHUB_ENTERPRISE_TOKEN variable' };
+
+// "github.com · HTTPS · system keyring": where the account is and how gh keeps it.
+export function githubAccountNote(account) {
+  const protocol = text(account?.protocol).toUpperCase();
+  const source = text(account?.source);
+  return [text(account?.host), protocol, SOURCE_LABELS[source] ?? source].filter(Boolean).join(' · ');
+}
+
+// An account set by an environment variable cannot be switched or removed by gh.
+export const githubFromEnvironment = account => /_TOKEN$/.test(text(account?.source));
+
+// What the signed-in token may do, shortly: "Scopes: repo, workflow".
+export function githubScopes(account) {
+  const scopes = Array.isArray(account?.scopes) ? account.scopes.map(text).filter(Boolean) : [];
+  return scopes.length ? `Scopes: ${scopes.join(', ')}` : '';
+}
+
+export function githubWaitingText(view) {
+  return view?.code ? 'Enter this code on GitHub’s sign-in page, then approve GitHub CLI:' : 'Starting GitHub CLI’s sign-in…';
+}
