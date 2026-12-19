@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { removeTree, temporaryFolder } from "./helpers/fixture-home.js";
 import { join, resolve, win32 } from "node:path";
 import { DECLINED, elevatedCommand, elevatedOutputFolder, elevatedSteps, elevationHost, lastLine, powerShellLiteral, requestScript, runElevated, windowsArgument } from "../src/update/elevate.js";
 import { parseUpdateArguments, runUpdate, UP_TO_DATE } from "../src/update/update-cli.js";
@@ -43,9 +44,9 @@ test("the elevated steps run the program with its environment and report its exi
 test("the elevated steps write only into a fresh folder under Program Files that users can read but not change", () => {
   const steps = elevatedSteps({ program: "C:\\Program Files\\Wingman\\electron\\x\\electron.exe", args: ["update"], outputId: OUTPUT_ID });
   const lines = steps.split("\r\n");
-  assert.equal(lines[1], "$wingmanFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'", "found through Windows, not an environment variable");
+  assert.equal(lines[1], "$orionFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'", "found through Windows, not an environment variable");
   assert.doesNotMatch(steps, /\$env:(?:TEMP|TMP|ProgramFiles|ProgramW6432|LOCALAPPDATA|USERPROFILE)|GetTempPath|AppData|Temp\\/i, "nothing in the user's own folders");
-  assert.ok(lines.includes(`$elevatedOutput = Join-Path $wingmanFolder '.elevated-${OUTPUT_ID}'`));
+  assert.ok(lines.includes(`$elevatedOutput = Join-Path $orionFolder '.elevated-${OUTPUT_ID}'`));
   // Every file the program and the steps write is in that folder.
   const writes = steps.match(/-Redirect\w+ \([^)]*\)|Set-Content -LiteralPath \([^)]*\)/g);
   assert.equal(writes.length, 3);
@@ -65,7 +66,7 @@ test("the elevated steps write only into a fresh folder under Program Files that
   assert.ok(create > 0 && acl > create && start > acl, steps);
   assert.doesNotMatch(lines[create], /-Force/);
   // Earlier runs' folders are removed; this run's stays for the desktop to read.
-  const cleanup = lines.find((line) => line.startsWith("Get-ChildItem -LiteralPath $wingmanFolder -Directory"));
+  const cleanup = lines.find((line) => line.startsWith("Get-ChildItem -LiteralPath $orionFolder -Directory"));
   assert.match(cleanup, /\$_\.Name -like '\.elevated-\*' -and \$_\.Name -ne '\.elevated-0f8fad5b-d9cb-469f-a165-70867728950e'/);
   assert.ok(lines.indexOf(cleanup) < create);
 });
@@ -154,7 +155,7 @@ test("runElevated says when nobody approved, and returns what the program said",
     { approved: false, exitCode: null, output: "", errors: "" });
   assert.equal(declined.calls[0].program, PWSH, "PowerShell 7 from Program Files when it is installed");
   assert.deepEqual(declined.calls[0].args.slice(0, 5), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"]);
-  const outputRoot = mkdtempSync(join(tmpdir(), "wingman-elevated-output-"));
+  const outputRoot = mkdtempSync(join(tmpdir(), "orion-elevated-output-"));
   try {
     const folderOf = (id) => join(outputRoot, `.elevated-${id}`);
     const ran = fakePowerShell((steps) => {
@@ -168,7 +169,7 @@ test("runElevated says when nobody approved, and returns what the program said",
     assert.equal(result.approved, true);
     assert.equal(result.exitCode, 1);
     assert.equal(lastLine(result.errors, result.output), "The release is not signed");
-  } finally { rmSync(outputRoot, { recursive: true, force: true }); }
+  } finally { removeTree(outputRoot); }
   await assert.rejects(runElevated({ program: "p.exe", platform: "linux" }), /only for Windows/);
 });
 
@@ -196,12 +197,12 @@ test("progress lines: one per step and percent, read back as the latest complete
     report.update("", 0.999);
     return { status: "updated", version: "6.3.0", from: "6.2.0", channel: "stable" };
   };
-  await runUpdate([], { root: "/pf/Wingman", write: (line) => lines.push(line), install, platform: "linux", progress: true });
+  await runUpdate([], { root: "/pf/Orion", write: (line) => lines.push(line), install, platform: "linux", progress: true });
   assert.deepEqual(lines, ["Progress: Downloading", "Progress 0%: Downloading", "Progress 1%: Downloading", "Progress 2%: Downloading",
     "Progress 50%: Downloading", "Progress 51%: Downloading", "Progress 100%: Downloading", "12 files, 3 MB  every file matches its signed SHA-256",
-    "Progress: Desktop runtime", "Progress 99%: Desktop runtime", "Updated Wingman 6.2.0 to 6.3.0  stable channel"]);
+    "Progress: Desktop runtime", "Progress 99%: Desktop runtime", "Updated Orion 6.2.0 to 6.3.0  stable channel"]);
   const quiet = [];
-  await runUpdate([], { root: "/pf/Wingman", write: (line) => quiet.push(line), install, platform: "linux" });
+  await runUpdate([], { root: "/pf/Orion", write: (line) => quiet.push(line), install, platform: "linux" });
   assert.ok(!quiet.some(isProgressLine), "at a terminal, only the finished steps");
 });
 
@@ -216,53 +217,59 @@ test("update takes a channel, a runtime folder and releases to keep, and says wh
   const warnings = [];
   assert.deepEqual(parseUpdateArguments(["--future-flag", "1", "--channel", "beta", "--quiet", "--keep", "abcdef1234"], { warn: (line) => warnings.push(line) }),
     { channel: "beta", runtimeDirectory: null, keep: ["abcdef1234"] });
-  assert.deepEqual(warnings, ["Wingman: ignoring --future-flag, which this release does not know.", "Wingman: ignoring --quiet, which this release does not know."]);
+  assert.deepEqual(warnings, ["Orion: ignoring --future-flag, which this release does not know.", "Orion: ignoring --quiet, which this release does not know."]);
   const calls = [], lines = [];
   const install = async (options) => { calls.push(options); return { status: "updated", version: "6.3.0", from: "6.2.0", channel: "stable" }; };
-  assert.equal(await runUpdate(["--runtime-dir", "/pf/Wingman/electron", "--keep", "abcdef1234"], { root: "/pf/Wingman", write: (line) => lines.push(line), install, platform: "linux" }), 0);
-  assert.equal(calls[0].directory, "/pf/Wingman");
+  assert.equal(await runUpdate(["--runtime-dir", "/pf/Orion/electron", "--keep", "abcdef1234"], { root: "/pf/Orion", write: (line) => lines.push(line), install, platform: "linux" }), 0);
+  assert.equal(calls[0].directory, "/pf/Orion");
   assert.equal(calls[0].installed, true);
-  assert.equal(calls[0].runtimeDirectory, resolve("/pf/Wingman/electron"), "made absolute");
+  assert.equal(calls[0].runtimeDirectory, resolve("/pf/Orion/electron"), "made absolute");
   assert.deepEqual(calls[0].keep, ["abcdef1234"]);
-  assert.deepEqual(lines, ["Updated Wingman 6.2.0 to 6.3.0  stable channel"]);
+  assert.deepEqual(lines, ["Updated Orion 6.2.0 to 6.3.0  stable channel"]);
   const current = async () => ({ status: "up-to-date", version: "6.2.0", channel: "beta" });
-  assert.equal(await runUpdate([], { root: "/pf/Wingman", write: () => {}, install: current, platform: "linux" }), UP_TO_DATE);
+  assert.equal(await runUpdate([], { root: "/pf/Orion", write: () => {}, install: current, platform: "linux" }), UP_TO_DATE);
 });
 
 // The output folder's files, as the elevated steps would write them, read
 // back while the program runs and when it has ended. Runs on every platform:
 // the stand-in writes where the steps say.
 test("runElevated reads the program's output from the elevated folder while it runs, and its exit code after", async () => {
-  const outputRoot = mkdtempSync(join(tmpdir(), "wingman-elevated-output-"));
+  const outputRoot = mkdtempSync(join(tmpdir(), "orion-elevated-output-"));
   try {
     const folderOf = (id) => join(outputRoot, `.elevated-${id}`);
     let release;
-    const seen = [];
+    const progress = Promise.withResolvers();
     const ran = fakePowerShell((steps) => {
       const id = /'\.elevated-([0-9a-f-]{36})'/.exec(steps)[1];
-      assert.equal(/Join-Path \$wingmanFolder '\.elevated-([0-9a-f-]{36})'/.exec(steps)[1], id);
+      assert.equal(/Join-Path \$orionFolder '\.elevated-([0-9a-f-]{36})'/.exec(steps)[1], id);
       const folder = folderOf(id);
       mkdirSync(folder);
       writeFileSync(join(folder, "output.txt"), "Progress: Downloading\nProgress 40%: Downloading\n");
       return new Promise((done) => { release = () => {
-        writeFileSync(join(folder, "output.txt"), "Progress: Downloading\nProgress 40%: Downloading\nUpdated Wingman 6.2.0 to 6.3.0  stable channel\n");
+        writeFileSync(join(folder, "output.txt"), "Progress: Downloading\nProgress 40%: Downloading\nUpdated Orion 6.2.0 to 6.3.0  stable channel\n");
         writeFileSync(join(folder, "exit-code.txt"), "0\r\n");
         done(0);
       }; });
     }, { async: true });
     const running = runElevated({ program: "p.exe", args: ["update"], platform: "win32", run: ran.run, folders, exists: () => true,
-      outputFolder: folderOf, pollMs: 5, onOutput: (text) => seen.push(text) });
-    while (!seen.length) await new Promise((done) => setTimeout(done, 5));
-    assert.deepEqual(latestProgress(seen.at(-1)), { step: "Downloading", percent: 40 });
-    release();
+      outputFolder: folderOf, pollMs: 5, onOutput: progress.resolve });
+    // A failed stand-in must fail this test immediately, even before the first poll.
+    const timer = setTimeout(() => progress.reject(new Error("No update progress arrived.")), 5_000);
+    try {
+      const text = await Promise.race([progress.promise, running]);
+      assert.deepEqual(latestProgress(text), { step: "Downloading", percent: 40 });
+    } finally {
+      clearTimeout(timer);
+      release?.();
+    }
     const result = await running;
     assert.equal(result.approved, true);
     assert.equal(result.exitCode, 0);
-    assert.equal(lastLine(result.errors, result.output), "Updated Wingman 6.2.0 to 6.3.0  stable channel");
+    assert.equal(lastLine(result.errors, result.output), "Updated Orion 6.2.0 to 6.3.0  stable channel");
     // The steps file in the temporary folder is input only, and is removed.
     const stepsPath = /Copy-Item -LiteralPath '([^']+)'/.exec(Buffer.from(ran.calls[0].args.at(-1), "base64").toString("utf16le").replaceAll("''", "'"))[1];
     assert.throws(() => readFileSync(stepsPath), /ENOENT/);
-  } finally { rmSync(outputRoot, { recursive: true, force: true }); }
+  } finally { removeTree(outputRoot); }
   // Where it is read by default: Program Files\Wingman, as the steps find it.
   assert.equal(elevatedOutputFolder(OUTPUT_ID, { programFiles: "D:\\Programs", programData: "D:\\ProgramData" }),
     join("D:\\Programs", "Wingman", `.elevated-${OUTPUT_ID}`));
@@ -279,7 +286,7 @@ const RUNNING_GRANT = ["/remove:g", "*S-1-5-32-545", "/grant", "*S-1-5-32-545:(R
 
 test("update lets every user record the release they run, in a copy outside Program Files, before it prunes", async () => {
   const runs = [];
-  const root = mkdtempSync(join(tmpdir(), "wingman-update-cli-"));
+  const root = mkdtempSync(join(tmpdir(), "orion-update-cli-"));
   try {
     await runUpdate([], { root, write: () => {}, platform: "win32",
       install: async () => { runs.push({ program: "install" }); return { status: "up-to-date", version: "1", channel: "stable" }; },
@@ -287,7 +294,7 @@ test("update lets every user record the release they run, in a copy outside Prog
     assert.match(runs[0].program, /System32[\\/]icacls\.exe$/);
     assert.deepEqual(runs[0].args, [join(root, "versions", "running"), ...RUNNING_GRANT]);
     assert.equal(runs[1].program, "install", "the folder is made safe before the update reads it");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTree(root); }
 });
 
 // A user who could change the folder may have made it a junction: it is
@@ -296,8 +303,7 @@ test("update lets every user record the release they run, in a copy outside Prog
 // never empty again (Windows refuses to make a folder that holds a file a
 // junction). Earlier keepers, which a user may have made, are removed.
 test("update replaces a junction at versions/running with a folder that always holds a file", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "wingman update running "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion update running ", t);
   const victim = join(root, "admin-only");
   mkdirSync(victim);
   writeFileSync(join(victim, "active.json"), "{}");
@@ -329,8 +335,7 @@ test("update replaces a junction at versions/running with a folder that always h
 // what each user adds, and the old Modify for every user is gone, also from
 // files made under it.
 test("update's icacls grant leaves users only adding files to versions/running", { skip: process.platform !== "win32" && "icacls is Windows'" }, (t) => {
-  const root = mkdtempSync(join(tmpdir(), "wingman update acl "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion update acl ", t);
   const running = join(root, "versions", "running");
   mkdirSync(running, { recursive: true });
   const icacls = join(process.env.SystemRoot || "C:\\Windows", "System32", "icacls.exe");
