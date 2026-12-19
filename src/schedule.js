@@ -11,13 +11,12 @@ import { withComputer } from "./bot-computer.js";
 import { SCHEDULE_PATH } from "./constants.js";
 import { machinePolicy, SCHEDULE_BLOCKED } from "./machine-policy.js";
 import { defineStore, formatJson } from "./core/store.js";
-import { isBotJob, isBotId, scheduledEntries, storedProfiles } from "./bot-tasks.js";
+import { MAX_BOTS, isBotJob, isBotId, scheduledEntries, storedProfiles } from "./bot-tasks.js";
 export { isBotJob } from "./bot-tasks.js";
 import { oneLine } from "./plain-text.js";
 import { JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES, modeName } from "./approval-wording.js";
 
 const MAX_JOBS = 100;
-const MAX_BOTS = 40;
 const MIN_INTERVAL_MINUTES = 5;
 const MAX_INTERVAL_DAYS = 366;
 const MAX_PROMPT_CHARS = 8_000;

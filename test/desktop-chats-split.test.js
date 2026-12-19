@@ -5,7 +5,8 @@
 // No Electron: fakes, or real agents with mock model replies in an isolated home.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -34,7 +35,7 @@ after(() => {
   process.chdir(originalCwd);
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
+  removeTreeSync(fixture);
 });
 
 const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
@@ -60,6 +61,17 @@ test("the replay buffer and list store are their own modules, still exported by 
   store.save({ activeChatId: "chat-0123456789ab", chats: [{ id: "chat-0123456789ab", title: "One", selection: { providerId: "local", model: " m " } }, { id: "bad" }] });
   assert.deepEqual(store.load().chats.map((chat) => [chat.id, chat.title, chat.selection]), [["chat-0123456789ab", "One", { providerId: "local", model: "m" }]]);
   assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 1);
+});
+
+test("extra bot sessions survive an earlier desktop rewriting the list without doubling up", () => {
+  const path = join(fixture, "extra.json");
+  const row = i => ({ id: "chat-" + String(i).padStart(12, "0"), botId: String(i).padStart(8, "0") });
+  const common = row(1), active = row(2), first = { ...row(3), sessionId: "first" };
+  writeFileSync(path, JSON.stringify({ version: 1, activeChatId: active.id, chats: [common, first],
+    moreChats: [common, { ...row(4), botId: common.botId }, active, { ...row(5), sessionId: "first" }, null] }));
+  const restored = createChatListStore(path).load();
+  assert.equal(restored.activeChatId, active.id);
+  assert.deepEqual(restored.chats.map(chat => chat.id), [common.id, first.id, active.id]);
 });
 
 // A chat as the bot reports and background handoff see it.

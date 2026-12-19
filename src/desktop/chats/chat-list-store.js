@@ -2,10 +2,12 @@
 // ~/.edith/desktop-chats.json. Independent of Electron.
 import { isEnvisionModelName } from "../../provider-presets.js";
 import { defineStore } from "../../core/store.js";
+import { MAX_BOTS } from "../../bot-tasks.js";
 import { normalizeDirectory } from "../../workspace.js";
 import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, PROVIDER_ID_PATTERN } from "../ids.js";
 
 export const MAX_OPEN_CHATS = 24;
+export const MAX_SAVED_CHATS = MAX_OPEN_CHATS + MAX_BOTS;
 export const MAX_TITLE_CHARS = 80;
 export const NEW_CHAT_TITLE = "New chat";
 
@@ -30,6 +32,19 @@ function parseList(text) {
 }
 
 const listStore = (path) => defineStore({ name: "desktop-chats", path, kind: "record", parse: parseList, empty: () => null });
+
+// 6.4 reads its usual list. When it has since reopened a specialist or
+// resumed the same conversation, the newer row in that list wins.
+function savedChats(data) {
+  const rows = data.chats.slice(0, MAX_OPEN_CHATS);
+  if (!Array.isArray(data.moreChats)) return rows;
+  for (const extra of data.moreChats.slice(0, MAX_BOTS)) {
+    if (!extra || rows.some(row => row?.id === extra.id || (extra.botId && row?.botId === extra.botId) ||
+        (extra.sessionId && row?.sessionId === extra.sessionId))) continue;
+    rows.push(extra);
+  }
+  return rows;
+}
 
 // How long a save waits for the list's lock. Only the window's process
 // writes the list, so the wait is short and never holds up the window long;
@@ -63,7 +78,7 @@ export function createChatListStore(path) {
     load() {
       const data = readList(store, state);
       if (!data) return null;
-      const chats = data.chats.slice(0, MAX_OPEN_CHATS).filter((entry) => entry && CHAT_ID_PATTERN.test(entry.id))
+      const chats = savedChats(data).filter((entry) => entry && CHAT_ID_PATTERN.test(entry.id))
         .map((entry) => ({
           id: entry.id,
           title: typeof entry.title === "string" ? entry.title.slice(0, MAX_TITLE_CHARS) : NEW_CHAT_TITLE,
