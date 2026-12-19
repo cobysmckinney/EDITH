@@ -4,7 +4,7 @@ import { LogoMark } from './Logo.jsx';
 import { inputsFor, useSubmission } from './EditorForm.jsx';
 import { Button, FormError, CopyButton, Field } from './ui.jsx';
 import { CheckResult, ModelPicker, ClaudeCodeNote, ProviderAddress, useModelQuery, useProviderCheck } from './ProvidersSettings.jsx';
-import { presetModel, findPreset, hasResource, isOtherService, otherService, serviceMenuValue, OTHER_PRESET } from '../../provider-presets.js';
+import { presetModel, findPreset, hasResource, isOtherService, otherService, serviceMenuValue, OTHER_PRESET, editConnection } from '../../provider-presets.js';
 import {
   FIRST_RUN_SERVICES, BLANK_CONNECTION, serviceOf, missingForCheck, checkFields, saveFields, checkPassed, connectionAddress, modelQueryReady,
   NO_KEY_REQUEST,
@@ -86,7 +86,7 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
     () => testConnection(checkFields(values, ''), 'Listing the models…'));
   const changeField = (key, value) => {
     resetCheck(key);
-    setValues(previous => ({ ...previous, [key]: value }));
+    setValues(previous => editConnection(previous, key, value));
   };
   const connection = inputsFor(values, changeField);
   const changeModel = model => changeField('model', model);

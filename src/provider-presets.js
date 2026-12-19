@@ -157,6 +157,13 @@ export function listsModels(preset) {
   return preset.id !== "palantir" && preset.id !== "envision-google" && preset.dialect !== "envision";
 }
 
+// A typed key belongs to the address visible when it was entered.
+// Editing the destination must not send it to an intermediate hostname.
+export function editConnection(values, field, value) {
+  const movesKey = (field === "apiUrl" || field === "resource") && value !== values[field];
+  return { ...values, [field]: value, ...(movesKey ? { apiKey: "" } : {}) };
+}
+
 // Whether a provider form can query the model list on its own, before
 // anything is chosen: a service that lists models, an address, and a key
 // (typed, a saved one kept for this address, or none needed).
@@ -169,7 +176,7 @@ export function canQueryModels({ preset, apiUrl, apiKey = "", keySaved = false }
 function isWebAddress(address) {
   try {
     const url = new URL(String(address ?? "").trim());
-    return (url.protocol === "https:" || url.protocol === "http:") && Boolean(url.hostname) && url.hostname.length > 1;
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password && !url.hash && url.hostname.length > 1;
   } catch { return false; }
 }
 

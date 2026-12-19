@@ -684,3 +684,15 @@ test("the desktop's window setter saves and clears one model's window, and refus
   await providers.setProviderWindowAsync(p.id, "async-model", null);
   assert.equal(providers.readProviders().providers.find((entry) => entry.id === p.id).windows?.["async-model"], undefined);
 });
+
+test("editing a provider address clears an entered key before discovery can reach a different host", async () => {
+  const { editConnection, canQueryModels } = await import("../src/provider-presets.js");
+  const connection = { apiUrl: "https://one.example/v1", apiKey: "fixture", resource: "first" };
+  for (const field of ["apiUrl", "resource"]) {
+    const next = editConnection(connection, field, "https://tw");
+    assert.equal(next.apiKey, "");
+    assert.equal(canQueryModels({ preset: null, ...next }), false);
+  }
+  assert.equal(editConnection(connection, "model", "m").apiKey, "fixture");
+  assert.equal(canQueryModels({ preset: null, ...connection, apiUrl: "https://someone:pass@server.example" }), false);
+});

@@ -3,7 +3,7 @@ import { latestOnly } from './latest-only.js';
 import { EditorForm, inputsFor, useFields, useSubmission } from './EditorForm.jsx';
 import { Button, FormError, Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
 import { PALANTIR_HINT, presetConnection, ENVISION_TIMEOUT_SECONDS, ENVISION_ADDED_MODELS, isEnvisionModelName, OFFERED_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, presetModel, findPreset, presetForProvider, hasResource, presetAddress, resourceOf, needsToolCheck,
-  serviceMenu, serviceMenuValue, isOtherService, otherService, canQueryModels, sameAddress } from '../../provider-presets.js';
+  serviceMenu, serviceMenuValue, isOtherService, otherService, canQueryModels, sameAddress, editConnection } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
 
 const api = window.orion;
@@ -198,13 +198,13 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
   // Address, key or service changed: what an earlier check found no longer applies.
   const changeConnection = (key, value) => {
     resetCheck(key);
-    change(key, value);
+    setValues(previous => editConnection(previous, key, value));
     if (foundry && !modeChosen) change('toolMode', preset.toolMode);
   };
   const connection = inputsFor(values, changeConnection);
   // An Azure resource's name is part of its address.
   const changeResource = resource => {
-    setValues(previous => ({ ...previous, resource, apiUrl: presetAddress(findPreset(previous.service), resource) }));
+    setValues(previous => ({ ...editConnection(previous, 'resource', resource), apiUrl: presetAddress(findPreset(previous.service), resource) }));
     resetCheck();
   };
   const chooseService = service => {
@@ -309,7 +309,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
       </Field></div>}
       <div className="wide"><Field label={foundry ? 'Foundry token' : envision ? 'Bearer token' : 'API key'} hint={keyHint}>
         <input type="password" {...connection('apiKey')} autoComplete="off"
-          placeholder={provider?.keyConfigured && provider.apiUrl === values.apiUrl ? 'Saved. Leave blank to keep it.' : envision || foundry ? 'Paste the token' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!provider?.keyConfigured && !preset?.keyless} />
+          placeholder={provider?.keyConfigured && provider.apiUrl === values.apiUrl ? 'Saved. Leave blank to keep it.' : envision || foundry ? 'Paste the token' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!keySaved && !preset?.keyless} />
       </Field></div>
       </>}
       <div className="wide check-row wrap-row">
