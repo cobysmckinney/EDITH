@@ -1,7 +1,7 @@
 import React, { memo, useState } from 'react';
 import { MAIN_BOT } from './bot-appearance.js';
 import { Markdown } from './Markdown.jsx';
-import { useSubmission } from './EditorForm.jsx';
+import { EditorDialog, useSubmission } from './EditorForm.jsx';
 import { LoadError } from './LoadError.jsx';
 import { Button, FormError, PageHeader, Empty, ExpandableRow, SearchField, SettingsLink, useLoader, LineDiff } from './ui.jsx';
 import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS,
@@ -157,7 +157,47 @@ function SkippedFiles({ files }) {
   </div>;
 }
 
+// Open only on request. Show the exact Markdown main will save as plain text.
+function PstackDialog({ botId, onClose, onChanged }) {
+  const catalog = useLoader(() => api.learning.pstackCatalog());
+  const [review, setReview] = useState(null);
+  const { run, saving, error } = useSubmission(async name => {
+    if (name) {
+      setReview(null);
+      setReview(await api.learning.pstackPreview(botId, name));
+    } else {
+      await api.learning.pstackInstall(botId, review.id);
+      onChanged();
+      onClose();
+    }
+  });
+  return <EditorDialog className="task-dialog" label="Add a pstack skill" onCancel={onClose}>
+    <div className="skill-editor" aria-busy={saving}>
+      <h2>Add a pstack skill</h2>
+      <p className="page-note">Review the Markdown from Cursor’s public pstack repository on GitHub. Only this bot gets the skill. Start it by name. Scripts, plugins and linked files are not installed.</p>
+      <LoadError request={catalog} label="pstack skills" loading />
+      {catalog.data && <select aria-label="pstack skill" disabled={saving} defaultValue="" onChange={event => run(event.target.value)}>
+        <option value="" disabled>Choose a skill…</option>
+        {catalog.data.map(name => <option key={name}>{name}</option>)}
+      </select>}
+      {review && <>
+        <p className="page-note">{review.name}</p>
+        <textarea readOnly rows={12} value={review.content} aria-label="Skill instructions" />
+        <FormError>{review.problem}</FormError>
+      </>}
+      <FormError>{error}</FormError>
+      <div className="row-actions">
+        <Button small disabled={saving} onClick={onClose}>Cancel</Button>
+        <Button small variant="primary" disabled={saving || !review || Boolean(review.problem)} onClick={() => run()}>
+          {saving ? 'Working…' : 'Add to this bot'}
+        </Button>
+      </div>
+    </div>
+  </EditorDialog>;
+}
+
 export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, onCompose }) {
+  const [pstack, setPstack] = useState(false);
   const [version, setVersion] = useState(0);
   const revision = `${refresh}:${version}`;
   const skills = useLoader(() => api.skills(botId), revision, botId);
@@ -174,11 +214,13 @@ export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, on
   const use = skill => compose(`/skills run ${skill.name} `);
   return <main className="page" aria-label="Skills">
     <PageHeader description="Orion picks a skill when it fits your request. You can also start one here.">
+      <Button icon="download" iconSize={15} onClick={() => setPstack(true)}> Add from pstack</Button>
       <Button icon="folder" iconSize={15} onClick={() => api.openFolder('skills', botId).catch(onError)}> Open folder</Button>
       <Button icon="layers" iconSize={15} title="Point Orion at a folder of SOPs, a document or a web page and it saves a skill for each procedure"
         onClick={() => compose('/learn ')}> Learn from documents</Button>
       <Button variant="primary" icon="plus" iconSize={16} onClick={() => compose('/author-skill ')}> Teach a new skill</Button>
     </PageHeader>
+    {pstack && <PstackDialog botId={botId} onChanged={changed} onClose={() => setPstack(false)} />}
     {learning && <LearningMode mode={learning.mode} />}
     <LoadError request={skills} label="skills" />
     <LoadError request={lessons} label="suggestions" />

@@ -19,6 +19,20 @@ export default [
     invalid: 'Invalid memory.',
   }),
   method('skills', 'skills', { params: [bot] }),
+  learning('pstackCatalog', 'pstack-catalog', {
+    returns: 'skill names',
+    notes: 'Only on request, from the public Cursor pstack repository.',
+  }),
+  learning('pstackPreview', 'pstack-preview', {
+    params: [bot, arg('name', v.string({ min: 1, max: 57 }))],
+    returns: 'review',
+    notes: 'Checks the Markdown and returns the source, text, any problem and a one-use review id. Never executes plugin code.',
+  }),
+  learning('pstackInstall', 'pstack-install', {
+    params: [bot, arg('id', v.string({ min: 36, max: 36 }))],
+    returns: 'skill name and version',
+    notes: 'Creates only the reviewed skill for its original bot. Refuses an existing name.',
+  }),
   learning('view', 'learning', {
     params: [bot],
     returns: '`{ mode, dailyLimit, suggestions, memorySuggestions, archived, skillWarnings }`',

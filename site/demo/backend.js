@@ -159,8 +159,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     const upcoming = data.schedule.jobs.filter(job => job.enabled && job.nextRunAt && !job.kind)
       .sort((a, b) => Date.parse(a.nextRunAt) - Date.parse(b.nextRunAt))[0];
     const next = upcoming ? { name: upcoming.name, at: upcoming.nextRunAt, bot: false, id: upcoming.id ?? null } : null;
-    // The Scripts page (Windows admin pack) has no recorded data: keep it hidden.
-    return { ...data.overview, featurePacks: {}, memories: data.memories.length, personalSkills: (data.skills ?? []).filter(skill => !skill.builtIn).length, next, recentRuns: [], newResults: 0 };
+    return { ...data.overview, memories: data.memories.length, personalSkills: (data.skills ?? []).filter(skill => !skill.builtIn).length, next, recentRuns: [], newResults: 0 };
   }
 
   // The demo runs nothing while it is closed: there is no sign-in entry to make.
@@ -410,7 +409,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     useModel: guarded(useModel),
     memories: value(() => data.memories),
     schedule: value(() => ({ ...data.schedule, background })),
-    autostart: { status: value(() => background), set: refuse },
+    autostart: { status: value(() => background) },
     bots: { view: value(() => ({ ...data.bots, background })), create: refuse, openFolder: refuse, action: refuse, chat: guarded(openBotChat), notebookHistory: value(() => []) },
     skills: value(() => data.skills),
     learning: { view: value(() => data.learning), history: value(() => []) },
@@ -477,7 +476,7 @@ export const DEMO_REFUSES = Object.freeze([
   'saveSettings', 'saveProvider', 'deleteProvider', 'enableProvider', 'setModelWindow', 'setBalancing', 'refreshProviderCatalogs',
   'addPermission', 'removePermission', 'movePermission', 'subagents.save', 'subagents.create', 'subagents.remove',
   'saveMemory', 'deleteMemory', 'undoMemory',
-  ...['undo', 'restore', 'archive', 'unarchive', 'decide', 'source', 'edit'].map(name => `learning.${name}`),
+  ...['undo', 'restore', 'archive', 'unarchive', 'decide', 'source', 'edit', 'pstackCatalog', 'pstackPreview', 'pstackInstall'].map(name => `learning.${name}`),
   'createScheduledTask', 'scheduleAction', 'debug', 'openFolder',
   ...['setChannel', 'install', 'turnOnAutomatic', 'restart', 'retry', 'dismissFallback'].map(name => `updates.${name}`),
   ...['signIn', 'cancelSignIn', 'signOut', 'refresh'].map(name => `connections.${name}`),

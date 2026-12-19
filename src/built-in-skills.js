@@ -71,5 +71,8 @@ export function namedSkills(skills, request) {
 // summary that says when to use it, whatever the task selects, so selection
 // never changes it.
 export function skillIndex(skills) {
-  return skills.map((skill) => ({ ...skill, selected: false, content: skillSummary(skill) }));
+  // Imported pstack procedures are invoked by name. Keep third-party
+  // instructions out of the automatic catalog, including on scheduled work.
+  return skills.filter(skill => !skill.learned?.source?.startsWith("https://raw.githubusercontent.com/cursor/plugins/main/pstack/skills/"))
+    .map((skill) => ({ ...skill, selected: false, content: skillSummary(skill) }));
 }
