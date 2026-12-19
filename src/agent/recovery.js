@@ -23,27 +23,27 @@ export function installRecovery(ctx) {
   function conversationFields() {
     return { toolMode: ctx.toolMode, conversationId: ctx.conversationId, lastPostId: ctx.lastPostId, plan: ctx.plan, activeSkills: [...activeSkills],
       taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, openTask: ctx.openTask,
-      toolGroups: ctx.getActiveToolGroups(), approvalMode: ctx.currentMode(), taskNotes: ctx.taskNotes, directory: ctx.workspace.directory };
+      toolGroups: ctx.getActiveToolGroups(), taskNotes: ctx.taskNotes, directory: ctx.workspace.directory };
   }
 
   function sessionState(messages = ctx.conversation) {
-    return { messages, model: ctx.currentModel(), ...conversationFields(), ...featureSessionFields(ctx.featureStates),
+    return { messages, model: ctx.currentModel(), approvalMode: ctx.currentMode(), ...conversationFields(), ...featureSessionFields(ctx.featureStates),
       ...conversationDetails(ctx.conversationTitle, ctx.conversationKept) };
   }
 
   // The record /resume checkpoints for a saved session before it switches to
   // it: the saved conversation's fields with these messages and the current
-  // model.
+  // model and approval policy. A pre-switch checkpoint must never revive
+  // an old policy from a saved conversation.
   function savedSessionState(saved, messages) {
     const fields = Object.fromEntries(Object.keys(conversationFields()).map((key) => [key, saved[key]]));
-    return { messages, model: ctx.currentModel(), ...fields, ...pickFeatureSessionFields(saved),
+    return { messages, model: ctx.currentModel(), approvalMode: ctx.currentMode(), ...fields, ...pickFeatureSessionFields(saved),
       ...conversationDetails(saved.customTitle === true ? saved.title : null, saved.kept) };
   }
 
   // What the user decided about the conversation: the name they gave it
-  // (null: named after its first message) and whether History keeps it
-  // (Keep). Both belong to the conversation: /resume restores them, /new
-  // clears them.
+  // (null: named after its first message) and whether it is pinned. A
+  // resume restores these choices and /new clears them.
   function conversationDetails(title, kept) {
     return { kept: kept === true, ...(title ? { title, customTitle: true } : {}) };
   }
@@ -80,8 +80,8 @@ export function installRecovery(ctx) {
   }
 
   // A scheduled or bot run's checkpoint names its job, like the session the
-  // run saves (src/scheduler.js): History leaves a bot's runs out, and the
-  // job's own pruning removes one a killed run left behind.
+  // run saves (src/scheduler.js). Its job can then prune any checkpoint
+  // left behind when the process was interrupted.
   function recoveryState(messages) {
     const state = sessionState(messages);
     return dependencies.scheduledJob

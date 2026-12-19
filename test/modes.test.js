@@ -55,7 +55,7 @@ test("routine work is automatic even with old settings and retired commands", as
 });
 
 test("a saved chat cannot restore a retired approval mode", async t => {
-  const { saveSession } = await import("../src/sessions.js");
+  const { loadSession, saveSession } = await import("../src/sessions.js");
   const { agent } = await agentWith(async () => final());
   t.after(() => agent.quit());
   for (const approvalMode of ["ask", "plan"]) {
@@ -64,6 +64,7 @@ test("a saved chat cannot restore a retired approval mode", async t => {
     assert.ok(JSON.stringify(agent.conversation).includes("Earlier " + approvalMode));
     assert.equal(agent.approvalMode, "auto");
     assert.equal(agent.sessionSnapshot().approvalMode, "auto");
+    assert.equal(loadSession(agent.recoveryId).approvalMode, "auto", "the first recovery checkpoint uses the active policy");
     await agent.submit("/new");
     assert.equal(agent.approvalMode, "auto");
   }
