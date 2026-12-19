@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { botLook, COLORS, SHAPES, MAIN_BOT, colorHex, facePaint } from "../src/desktop/renderer/bot-appearance.js";
+import { shapeSettings, faceShape, SHAPE_CONTROLS } from "../src/desktop/renderer/bot-shape.js";
 import { BOT_STARTERS, editorForm, randomLook } from "../src/desktop/renderer/bot-editor.js";
 import { botForShortcut, botPresence, botRoster, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
 import { scheduleFrom } from "../src/desktop/renderer/schedule-view.js";
@@ -128,6 +129,31 @@ test("adding colors preserves assigned faces, saved indices and random looks", (
       assert.notEqual(next.color, color);
       assert.deepEqual(botLook(MAIN_BOT, next), next);
     }
+  }
+});
+
+test("all presets are editable and keep the eyes on a finite face at the slider limits", () => {
+  for (let base = 0; base < SHAPES.length; base++) {
+    const preset = shapeSettings(base);
+    assert.deepEqual(faceShape(preset), faceShape(base));
+    for (let mask = 0; mask < 2 ** SHAPE_CONTROLS.length; mask++) {
+      const shape = { base };
+      SHAPE_CONTROLS.forEach(([key, , min, max], i) => { shape[key] = mask & (1 << i) ? min : max; });
+      const saved = botLook(scout.id, { shape: { ...shape, path: "<svg>" }, color: "#facade" });
+      assert.deepEqual(saved.shape, shape);
+      const { path, eyes, x, y } = faceShape(saved.shape);
+      assert.match(path, /^M[0-9. LCM-]+Z$/);
+      assert.ok(eyes > .45 && eyes <= 1 && x > 20 && x < 44 && y > 20 && y < 44);
+      assert.notEqual(randomLook(saved).shape, base);
+    }
+  }
+});
+
+test("saved custom shapes accept only known bases and bounded whole-number controls", () => {
+  for (const patch of [{ base: -1 }, { base: SHAPES.length }, { tilt: Infinity }, { slant: "0" }, { taper: 4.5 }, { width: 9999 }]) {
+    const shape = { ...shapeSettings(2), ...patch };
+    assert.equal(shapeSettings(shape), null);
+    assert.deepEqual(botLook(scout.id, { shape, color: 0 }), botLook(scout.id));
   }
 });
 

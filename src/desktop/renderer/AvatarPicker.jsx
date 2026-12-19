@@ -44,7 +44,7 @@ export function AvatarPicker({ look, onChange, name, onExpand }) {
       <div className="bot-section-head"><strong>Shape</strong>
         <IconButton icon="dice" label="Pick a random look" onClick={() => onChange(randomLook(look))} /></div>
       <div className="avatar-shapes" role="group" aria-label="Shape">
-        {SHAPES.map(([label], index) => <button type="button" key={label} title={label} aria-label={label} aria-pressed={shape === index}
+        {SHAPES.map(({ name: label }, index) => <button type="button" key={label} title={label} aria-label={label} aria-pressed={shape === index}
           onClick={() => onChange({ shape: index, color })}><BotAvatar size={34} look={{ shape: index, color }} /></button>)}
       </div>
       <strong>Color</strong>
