@@ -39,7 +39,7 @@
   "src/protected-store.js": 2,
   "src/protocol.js": 1,
   "src/ps-session.js": 133,
-  "src/remote.js": 56,
+  "src/remote.js": 36,
   "src/scheduler.js": 1,
   "src/script-check.js": 1,
   "src/search-terms.js": 1,

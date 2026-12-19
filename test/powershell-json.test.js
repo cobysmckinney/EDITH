@@ -45,22 +45,8 @@ test("JSON scripts, local and remote, read $params with the reader and print pla
   assert.doesNotMatch(body, /ConvertFrom-Json/);
 });
 
-test("remote programs read their data and a saved script's parameters with the reader", async () => {
-  const requests = [];
-  const winrm = async (request) => { requests.push(request); return [{ host: "h", output: "" }]; };
+test("the WinRM transport reads its request with the shared JSON reader", async () => {
   const host = { name: "h", address: "h.example", transport: "winrm", os: "windows", tags: [] };
-  await remote.runRemoteChild(host, { files: { "main.ps1": "exit 0" }, winrm });
-  await remote.runRemoteScript({ hosts: ["h"], script: "param($When) $When", parameters: { When: "2024-05-01T10:00:00Z" } }, { winrm, hosts: [host] });
-  const child = requests[0].command;
-  assert.match(child, /\$__d = ConvertFrom-EdithJson \$__edithData/);
-  assert.doesNotMatch(withoutReader(child), /ConvertFrom-Json/);
-  const launcher = Buffer.from(JSON.parse(requests[1].data).files["main.ps1"], "base64").toString("utf8");
-  assert.match(launcher, /ConvertFrom-EdithJson \$edithJson/);
-  assert.doesNotMatch(withoutReader(launcher), /ConvertFrom-Json/);
-  // The child runs in the endpoint's own edition and fails loudly when it cannot start.
-  assert.match(child, /Join-Path \$PSHOME \$\(if \(\$PSVersionTable\.PSEdition -eq 'Core'\) \{ 'pwsh\.exe' \} else \{ 'powershell\.exe' \}\)/);
-  assert.match(child, /if \(\$null -eq \$__code\) \{ throw/);
-  // The WinRM run itself.
   let script = "";
   const transport = remote.createWinRmTransport({ sessionFor: () => ({ run: async ({ command }) => { script = command; return {}; } }) });
   await transport({ hosts: [host], command: "Get-Date", timeoutMs: 1_000, parallel: 1 });

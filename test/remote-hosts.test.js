@@ -492,10 +492,10 @@ test("WinRM run: sessions are created, reused, recreated when broken; per-host t
   const list = [winHost("web01"), winHost("web02"), hosts.normalizeHost({ name: "down01", address: "down01.corp.example" }), hosts.normalizeHost({ name: "flaky01", address: "flaky01.corp.example" })];
   const run = (names, command, extra = {}) => remote.runRemote({ hosts: names, command, ...extra }, { winrm, hosts: list, state: {} });
 
-  const first = await run(["web01", "web02", "down01"], "Write-Output ('hello ' + (2 + 3)); cmd /c exit 3");
+  const first = await run(["web01", "web02", "down01"], "Write-Output ('hello ' + (2 + 3) + ' args ' + $args.Count); cmd /c exit 3");
   const byName = Object.fromEntries(first.results.map((row) => [row.host, row]));
   assert.equal(byName.web01.session, "created", JSON.stringify(first));
-  assert.match(byName.web01.output_head, /hello 5/);
+  assert.match(byName.web01.output_head, /hello 5 args 0/);
   assert.equal(byName.web01.exit_code, 3);
   assert.equal(byName.web01.ok, false);
   assert.equal(byName.down01.connect_failed, true);
@@ -535,11 +535,6 @@ test("a WinRM fan-out has the budget of all its waves, past run_shell's 300 s, a
   assert.ok(remote.winRmRunBudget(1, 1, 300_000) > 300_000, "one host at the maximum is not cut off by the outer limit");
   assert.equal(normalizeShellTimeout(900_000), 300_000, "tool arguments stay capped");
   assert.equal(normalizeShellTimeout(900_000, 1_200_000), 900_000);
-  // runRemoteChild (safe changes) passes a long timeout through.
-  const seen = [];
-  const winrm = async ({ hosts: targets, timeoutMs }) => { seen.push(timeoutMs); return targets.map((host) => ({ host: host.name, exit_code: 0, output: "" })); };
-  await remote.runRemoteChild(winHost("long01"), { files: { "main.ps1": "exit 0" }, timeoutMs: 1_800_000, winrm, state: {} });
-  assert.deepEqual(seen, [1_800_000]);
 });
 
 // Invoke-Command -AsJob as a job inside the session's own process, which is
@@ -626,22 +621,6 @@ test("a stopped WinRM fan-out keeps finished hosts and says which hosts never st
   assert.equal(result.outcome_unknown, true);
   assert.equal(byName.wave03.not_executed, true, JSON.stringify(result.results));
   assert.match(byName.wave03.error, /Not started/);
-});
-
-test("a remote child sends its files back in name order within the budget", { skip: !windows, timeout: 180_000 }, async () => {
-  const session = new PowerShellSession({ cwd: root, stopGraceMs: 2_000 });
-  sessions.push(session);
-  assert.equal((await session.run({ command: FAKE_REMOTING })).exit_code, 0);
-  const winrm = remote.createWinRmTransport({ sessionFor: () => session });
-  // Safe changes name the state out-0-state.json so it comes back before the
-  // artifact, which holds the same text and is optional.
-  const main = [
-    "[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'out-artifact-t0-custom-output.txt'), ('x' * 800))",
-    "[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'out-0-state.json'), ('{\"output\":\"' + ('x' * 800) + '\"}'))",
-  ].join("\r\n");
-  const run = await remote.runRemoteChild(winHost("order01"), { files: { "main.ps1": main }, collect: "out-", maxCollectBytes: 1_000, winrm, state: {} });
-  assert.ok(run.files["out-0-state.json"], JSON.stringify(run).slice(0, 1000));
-  assert.deepEqual(run.skipped, ["out-artifact-t0-custom-output.txt"]);
 });
 
 // Puts a credential file in place the way host_credential_set does: a new
@@ -778,52 +757,6 @@ test("a cached session is not reused after the host's stored credential is repla
   assert.equal(byName.plain01.ok, true);
   const cache = await session.run({ command: "Write-Output ([string]$global:EdithRemoteSessions.ContainsKey('cred01') + ' ' + [string]$global:EdithRemoteSessions.ContainsKey('plain01'))" });
   assert.match(cache.stdout, /^False True/);
-});
-
-test("runRemoteChild sends files as data, runs main.ps1 with -File exit codes and brings back bounded files", { skip: !windows, timeout: 180_000 }, async () => {
-  const session = new PowerShellSession({ cwd: root, stopGraceMs: 2_000 });
-  sessions.push(session);
-  assert.equal((await session.run({ command: FAKE_REMOTING })).exit_code, 0);
-  const winrm = remote.createWinRmTransport({ sessionFor: () => session });
-  const host = winHost("files01");
-  const payload = "'; Remove-Item C:\\ -Recurse; $(calc) ✓";
-  const main = [
-    "$text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'in-data.txt'), [System.Text.Encoding]::UTF8)",
-    "[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'out-copy.txt'), $text)",
-    "[System.IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'out-big.bin'), (New-Object byte[] 5000))",
-    "Write-Output ('length ' + $text.Length)",
-    "exit 5",
-  ].join("\r\n");
-  const run = await remote.runRemoteChild(host, { files: { "main.ps1": main, "in-data.txt": payload }, collect: "out-", maxCollectBytes: 1_000, winrm, state: {} });
-  assert.equal(run.exit_code, 5, JSON.stringify(run).slice(0, 1500));
-  assert.match(run.output, new RegExp(`length ${payload.length}`));
-  assert.equal(run.files["out-copy.txt"].toString("utf8"), payload, "data arrives unchanged");
-  assert.deepEqual(run.skipped, ["out-big.bin"], "files over the budget are reported, not sent");
-  assert.doesNotMatch(run.output, /EDITH-FILE/);
-
-  const failing = await remote.runRemoteChild(host, { files: { "main.ps1": "Write-Output 'before'\r\nthrow 'remote boom'" }, winrm, state: {} });
-  assert.equal(failing.exit_code, 1);
-  assert.match(failing.output, /before[\s\S]*remote boom/);
-
-  // run_remote itself is unchanged by the data channel.
-  const plain = await remote.runRemote({ hosts: ["files01"], command: "Write-Output ('args ' + $args.Count)" }, { winrm, hosts: [host], state: {} });
-  assert.match(plain.results[0].output_head, /args 0/);
-});
-
-test("runRemoteScript refuses non-WinRM hosts and passes parameters as data", { skip: !windows, timeout: 180_000 }, async () => {
-  const list = [winHost("scr01"), sshHost("lin01")];
-  const refused = await remote.runRemoteScript({ hosts: ["lin01"], script: "Write-Output 1" }, { hosts: list });
-  assert.equal(refused.not_executed, true);
-  assert.match(refused.error, /WinRM/);
-  const session = new PowerShellSession({ cwd: root, stopGraceMs: 2_000 });
-  sessions.push(session);
-  assert.equal((await session.run({ command: FAKE_REMOTING })).exit_code, 0);
-  const winrm = remote.createWinRmTransport({ sessionFor: () => session });
-  const value = "x'; exit 9; '\"$(whoami)\"";
-  const result = await remote.runRemoteScript({ hosts: ["scr01"], script: "param([string]$Value, [int]$Count)\r\nWrite-Output ('V=' + $Value + '|C=' + ($Count + 1))", parameters: { Value: value, Count: 4 } },
-    { winrm, hosts: list, state: {} });
-  assert.equal(result.results[0].ok, true, JSON.stringify(result).slice(0, 1500));
-  assert.match(result.results[0].output_head, new RegExp(`V=${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\|C=5`));
 });
 
 // ---------------------------------------------------------------------------
@@ -1310,7 +1243,7 @@ test("environment index is bounded and injected into the model context", { skip:
   const categories = features.featureContextCategories();
   assert.match(categories.Environment, /^Remote hosts in the inventory/);
   assert.match(categories.Environment, /- web01|- app01/);
-  const context = buildRuntimeContext("native", "", false, [], undefined, { ...categories });
+  const context = buildRuntimeContext("native", [], undefined, { ...categories });
   assert.match(context, /\nENVIRONMENT\nRemote hosts in the inventory/);
   assert.match(context, /Check host_facts before investigating a host/);
 });
