@@ -7,7 +7,7 @@ import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, memoryRevision, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
 import { isBotId } from '../bot-tasks.js';
-import { botKnowledge, withBotKnowledge } from '../bot-knowledge.js';
+import { botKnowledge, knowledgeDirectory, withBotKnowledge } from '../bot-knowledge.js';
 import { recallFilter } from '../learning/recall.js';
 import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
 import { listRunStems, runStartedOf } from '../run-records.js';
@@ -49,7 +49,7 @@ export function forBot(action) {
 }
 
 export function desktopFolder(name, botId = null) {
-  if (name === 'skills' || name === 'memory') return forBot(() => botKnowledge()[name])(botId);
+  if (name === 'skills' || name === 'memory') return forBot(() => knowledgeDirectory(botKnowledge()[name]))(botId);
   if (botId !== null || !Object.hasOwn(FOLDERS, name)) throw new Error('Unknown folder.');
   return FOLDERS[name];
 }

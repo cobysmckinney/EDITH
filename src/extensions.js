@@ -1,9 +1,9 @@
 import { validateToolSchema } from "./tool-schema.js";
-import { readdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { TOOLS_DIR, MAX_SKILLS_CHARS, TOOL_NAME_PATTERN } from "./constants.js";
-import { botCache, botKnowledge, skillFolderLabel } from "./bot-knowledge.js";
+import { botCache, botKnowledge, knowledgeDirectory, skillFolderLabel } from "./bot-knowledge.js";
 import { isReservedToolName } from "./tool-definitions.js";
 import { ensureExtensionDirs } from "./config.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
@@ -73,7 +73,9 @@ function loadSkillFile(name, filename, fullPath) {
 function cachedSkillFile(cache, name, filename, fullPath) {
   // Size as well as time: two saves inside one tick of the file system's
   // clock (coarse on Windows) leave the modified time unchanged.
-  const { mtimeMs, ctimeMs, size, ino } = statSync(fullPath);
+  const stats = lstatSync(fullPath);
+  if (!stats.isFile() || stats.nlink > 1) throw new Error("The bot needs a regular library file.");
+  const { mtimeMs, ctimeMs, size, ino } = stats;
   const stamp = `${mtimeMs}:${ctimeMs}:${size}:${ino}`;
   const cached = cache.get(fullPath);
   if (cached?.stamp === stamp) return cached;
@@ -95,7 +97,7 @@ export function readUserSkillFiles() {
   const failures = [];
   const seen = new Set();
   try {
-    const files = readdirSync(folder, { withFileTypes: true })
+    const files = readdirSync(knowledgeDirectory(folder), { withFileTypes: true })
       .sort((a, b) => a.name.localeCompare(b.name));
     for (const file of files) {
       if (!file.isFile()) continue;

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { libraryStore } from "./learning/library-store.js";
 import { SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
-import { botCache, botKnowledge } from "./bot-knowledge.js";
+import { botCache, botKnowledge, knowledgeDirectory } from "./bot-knowledge.js";
 import { tokenize, rankDocuments } from "./search-terms.js";
 import { oneLine, holdsControlCharacters } from "./plain-text.js";
 import { toolDefinition, param } from "./features/tool-definition.js";
@@ -34,7 +34,7 @@ function observedDate(value) {
 
 function ensureMemoryDir() {
   const { memory } = botKnowledge();
-  mkdirSync(memory, { recursive: true, mode: 0o700 });
+  mkdirSync(knowledgeDirectory(memory), { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(memory, 0o700);
 }
 
@@ -101,7 +101,7 @@ function invalidateMemoryCache() {
 function memoryFiles() {
   let names;
   const directory = botKnowledge().memory;
-  try { names = readdirSync(directory).filter((name) => name.endsWith(".md")); } catch { return []; }
+  try { names = readdirSync(knowledgeDirectory(directory)).filter((name) => name.endsWith(".md")); } catch { return []; }
   const files = [];
   for (const file of names.sort()) {
     const name = file.slice(0, -3);
@@ -109,7 +109,7 @@ function memoryFiles() {
     const path = join(directory, file);
     try {
       const stats = lstatSync(path);
-      if (stats.isFile()) files.push({ name, path, stamp: `${name}:${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}` });
+      if (stats.isFile() && stats.nlink === 1) files.push({ name, path, stamp: `${name}:${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}` });
     } catch {}
   }
   return files;

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { jsonObjectParser, writeWholeFile } from "../core/store.js";
 import { libraryStore } from "./library-store.js";
 import { SKILLS_DIR, CONFIG_DIR } from "../constants.js";
-import { botKnowledge, knowledgeFile } from "../bot-knowledge.js";
+import { botKnowledge, knowledgeDirectory, knowledgeFile } from "../bot-knowledge.js";
 import { parseLearnedSkill, formatLearnedSkill, renderSkillBody, lineDiff } from "./skill-file.js";
 import { holdsControlCharacters } from "../plain-text.js";
 
@@ -84,7 +84,7 @@ function activeFile(name) {
   checkName(name);
   for (const extension of [".md", ".txt"]) {
     const path = join(botKnowledge().skills, `${name}${extension}`);
-    if (existsSync(path)) return path;
+    if (existsSync(knowledgeFile(path))) return path;
   }
   return null;
 }
@@ -228,7 +228,7 @@ function restoreVersion(name, version, current) {
 
 export function historyVersions(name) {
   try {
-    return readdirSync(historyDir(name)).map((file) => /^(\d+)\.md$/.exec(file)?.[1]).filter(Boolean).map(Number).sort((a, b) => b - a);
+    return readdirSync(knowledgeDirectory(historyDir(name))).map((file) => /^(\d+)\.md$/.exec(file)?.[1]).filter(Boolean).map(Number).sort((a, b) => b - a);
   } catch { return []; }
 }
 
@@ -277,7 +277,7 @@ export function archiveSkill(name, { when } = {}) {
 
 function moveToArchive(name, current) {
   if (!current) throw new Error(`No skill named ${name}.`);
-  mkdirSync(archiveDir(), { recursive: true, mode: 0o700 });
+  mkdirSync(knowledgeDirectory(archiveDir()), { recursive: true, mode: 0o700 });
   const archivedAs = freeArchiveId(name);
   renameSync(current.path, archivePath(archivedAs));
   // The copies kept of the active file go with it: the archive holds the skill.
@@ -289,7 +289,7 @@ function moveToArchive(name, current) {
 // skill it restores to.
 export function listArchivedSkills() {
   try {
-    return readdirSync(archiveDir()).filter((file) => file.endsWith(".md") && ARCHIVED_SKILL_ID.test(file.slice(0, -3))).map((file) => {
+    return readdirSync(knowledgeDirectory(archiveDir())).filter((file) => file.endsWith(".md") && ARCHIVED_SKILL_ID.test(file.slice(0, -3))).map((file) => {
       const id = file.slice(0, -3);
       const parsed = parseLearnedSkill(readFileSync(archivePath(id), "utf8"));
       return { id, name: ARCHIVED_SKILL_ID.exec(id)[1], description: parsed.meta?.description ?? "", meta: parsed.meta };

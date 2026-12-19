@@ -3,7 +3,7 @@
 // work, including tools and background learning, never to the focused tab.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { BOTS_DIR, CONFIG_DIR, MEMORY_DIR, SKILLS_DIR } from "./constants.js";
 import { isBotId } from "./bot-tasks.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
@@ -54,19 +54,26 @@ function regularFile(path) {
   if (stats && (!stats.isFile() || stats.nlink > 1)) throw new Error("The bot needs a regular library file.");
 }
 
-export function knowledgeFile(path, { backup = false } = {}) {
-  const { root } = botKnowledge();
-  if (root) {
-    if (!path.startsWith(root + sep) || resolve(path) !== path) throw new Error("Invalid bot library path.");
-    const parts = path.slice(root.length + 1).split(sep);
-    let parent = root;
-    if (!regularDirectory(BOTS_DIR) || !regularDirectory(root)) return path;
-    for (const part of parts.slice(0, -1)) {
-      parent = join(parent, part);
-      if (!regularDirectory(parent)) return path;
-    }
+// CONFIG_DIR itself may be the compatibility link of an older install.
+// Check everything below it, including the original bot's directories,
+// again at access time in case a link appeared after the turn began.
+export function knowledgeDirectory(path) {
+  const { root = CONFIG_DIR } = botKnowledge();
+  if (!path.startsWith(root + sep) || resolve(path) !== path) throw new Error("Invalid bot library path.");
+  const parts = path.slice(root.length + 1).split(sep);
+  if (!["memory", "skills", "learning"].includes(parts[0])) throw new Error("Invalid bot library path.");
+  if (root !== CONFIG_DIR && (!regularDirectory(BOTS_DIR) || !regularDirectory(root))) return path;
+  let parent = root;
+  for (const part of parts) {
+    parent = join(parent, part);
+    if (!regularDirectory(parent)) break;
   }
-  // The original library can also contain an alias of another bot's file.
+  return path;
+}
+
+export function knowledgeFile(path, { backup = false } = {}) {
+  if (resolve(path) !== path) throw new Error("Invalid bot library path.");
+  knowledgeDirectory(dirname(path));
   regularFile(path);
   if (backup) regularFile(path + ".bak");
   return path;

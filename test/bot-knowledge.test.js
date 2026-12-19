@@ -293,6 +293,44 @@ test("deletion keeps saved conversations, rejects late writes and does not follo
   assert.match(readFileSync(original.path, "utf8"), /Writing/);
 });
 
+test("the original Orion library never follows a folder link into another bot", () => {
+  const a = bot("Research");
+  withBotKnowledge(a.id, () => {
+    saveMemory(memory("Private research"));
+    skill("Review the private report.");
+    markCurated();
+  });
+  const source = knowledgeFolders(a.id), original = knowledgeFolders(null);
+  for (const key of ["memory", "skills", "learning"]) {
+    removeTree(original[key]);
+    symlinkSync(source[key], original[key], process.platform === "win32" ? "junction" : "dir");
+  }
+  assert.deepEqual(listMemories(), []);
+  assert.deepEqual(readUserSkills(), []);
+  assert.equal(lastCurated(), 0);
+  assert.throws(() => saveMemory(memory("New", "other")), /storage failed|regular library folder/);
+  assert.throws(() => skill("New"), /regular library folder/);
+  assert.throws(() => markCurated(), /regular library folder/);
+  assert.throws(() => forBot(takeReflectionSlot)(a.id, 4), /regular library folder/);
+  assert.throws(() => desktopFolder("memory"), /regular library folder/);
+  assert.throws(() => desktopFolder("skills"), /regular library folder/);
+  assert.equal(forBot(readMemory)(a.id, "digest").content, "Private research");
+  assert.equal(forBot(listMemories)(a.id).length, 1);
+});
+
+test("skill history ignores a nested folder link even when the library itself is intact", async () => {
+  const { historyVersions } = await import("../src/learning/skill-store.js");
+  const a = bot("Research");
+  forBot(skill)(a.id, "Private original");
+  forBot(skill)(a.id, "Private update", "update");
+  const history = join(SKILLS_DIR, ".history");
+  mkdirSync(history, { recursive: true });
+  symlinkSync(join(knowledgeFolders(a.id).skills, ".history", "daily-digest"), join(history, "daily-digest"),
+    process.platform === "win32" ? "junction" : "dir");
+  assert.deepEqual(historyVersions("daily-digest"), []);
+  assert.deepEqual(forBot(historyVersions)(a.id, "daily-digest"), [1]);
+});
+
 test("hard-linked skills or backups cannot supply a different bot's text", () => {
   const a = bot("Research"), b = bot("Writing");
   const original = forBot(saveMemory)(b.id, memory("Writing"));
