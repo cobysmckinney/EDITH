@@ -2,6 +2,8 @@
 
 Start with **Orion**, your main bot. Ask it to research a question, use its browser, work with files or prepare a document. You can keep using one bot or create specialists for recurring work.
 
+If you’re moving from another computer, choose **Import setup** on the welcome screen. Select the folder you exported from **Settings → Data and transfer**, review the items to replace and choose **Import and restart**. Reconnect your accounts on this computer.
+
 ## Your first message
 
 Select **Orion**, type what you need in the message box and press Enter. Try this request.

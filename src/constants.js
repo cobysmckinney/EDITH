@@ -143,9 +143,9 @@ export const MAX_SESSION_MESSAGES = 5_000;
 export const SESSION_TITLE_CHARS = 60;
 // A name the user gave a conversation (a chat's name): as long as a chat's.
 export const CUSTOM_TITLE_CHARS = 80;
-// History keeps every conversation until it is deleted, within one budget:
+// Orion retains saved conversations within one storage budget.
 // past either limit the oldest conversations that are not kept (Keep) are
-// removed. Shown in Settings, Tools and folders.
+// removed. Shown in Settings, Data and transfer.
 export const HISTORY_MAX_CONVERSATIONS = 1_000;
 export const HISTORY_MAX_BYTES = 1_000_000_000;
 
