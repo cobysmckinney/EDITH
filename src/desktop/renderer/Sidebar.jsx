@@ -43,6 +43,9 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onMana
   const position = useRef(null);
   const showMenu = event => {
     event.preventDefault();
+    // Escape returns to the control that opened the menu, including the
+    // visible Options button on touch screens and compact layouts.
+    trigger.current = event.target.closest('.chat-open, .chat-actions button') ?? root.current.querySelector('.chat-open');
     const row = root.current.getBoundingClientRect();
     position.current = event.type === 'contextmenu' && event.clientX
       ? [event.clientX, event.clientY] : [row.right - 28, row.top + 28];
@@ -70,7 +73,7 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onMana
   const extra = otherWork?.length ?? 0;
   const label = botRowLabel(bot, chat, presence, age) + (extra ? ` · ${extra} more in Options` : '');
   return <li ref={root} onContextMenu={showMenu} className={`bot-item bot-${tone}${selected ? ' selected' : ''}`} data-bot-id={bot.id} data-chat-id={chat?.id}>
-    <button ref={trigger} type="button" className="chat-open" aria-haspopup="menu" aria-expanded={open} aria-current={selected ? 'page' : undefined}
+    <button type="button" className="chat-open" aria-haspopup="menu" aria-expanded={open} aria-current={selected ? 'page' : undefined}
       onClick={() => onOpen(bot.id)} onKeyDown={event => {
         if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) showMenu(event);
       }} title={label}>
@@ -102,7 +105,7 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onMana
         <Icon name={icon} size={16} />{text}
       </MenuItem>)}
       {extra > 0 && <div className="header-menu-sep" role="separator" />}
-      {otherWork?.map(item => <MenuItem key={item.id} onClick={act(() => onOpenWork(item.id))}>
+      {otherWork?.map(item => <MenuItem key={item.id} data-work-id={item.id} onClick={act(() => onOpenWork(item.id))}>
         <Icon name="chat" size={16} /><span>{item.label}<small>{item.title}</small></span>
       </MenuItem>)}
     </div>}

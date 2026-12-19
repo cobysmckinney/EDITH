@@ -1284,7 +1284,7 @@ export function createChatManager(options) {
 
   // A task that goes on without its window: a request in flight, or input
   // just sent that has not started one yet. A chat that only waits on a
-  // prompt (a /settings or /model picker, the AGENTS.md editor, first-run
+  // prompt (a /settings or /model picker, first-run
   // setup) has none: nobody could answer it, and it has nothing to finish.
   const hasTask = (chat) => Boolean(chat.agent?.busy || (chat.submitting && !chat.ui.prompting));
 
