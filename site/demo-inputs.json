@@ -4,7 +4,7 @@
   "output": "site/public/demo",
   "sources": {
     "scripts/build-inputs.js": "f602dad4e8006004646e8a0ec5c7f679f3eb1a9223f2930c9e6669865b4dec7c",
-    "site/demo/backend.js": "6f596c14fbf8070b9345dd9f12938b3514b81719cd319c43f3a53b7f4cd0227c",
+    "site/demo/backend.js": "e9032e6dd829ef6dd9d2a2d096bcb5a01ab8e98e3131df4ce6a8f3d28ad2e7a7",
     "site/demo/demo.css": "8aaf102275e3dcdeb802fa075c8d18accdf1fcc57fee1bf46581256059df8369",
     "site/demo/driver.js": "b72277f29996bee5fa65bfdc49987272561679981f0e94fb0466156b34295600",
     "site/demo/focus-gate.js": "fd533c789a61c35eb6e7a4297225c40d4cb0aec7ace7ec3118cf2855437a87d3",
@@ -35,7 +35,7 @@
     "src/desktop/renderer/BrowserPanel.jsx": "48d6c126582ae52cde76f706fc5850647aeada631f7dda84762c9356acbd696b",
     "src/desktop/renderer/ChatView.jsx": "b87aeb114c76e6ffa28b6c009df642a75af04dd9b66f2616dd2f49d95c4e3ecd",
     "src/desktop/renderer/Composer.jsx": "389957c21778a874660a946a0bd5e586f909e73498cf799d0afb4bb91049dbfe",
-    "src/desktop/renderer/ConnectionsSettings.jsx": "e5bdb2527014d2408bd5f3ae647ac8176c8c2e07d92bbb63b532d335c6847a52",
+    "src/desktop/renderer/ConnectionsSettings.jsx": "698e4f2d47054ac91f7dbef71286fdb1ac24658fbb4e1e0b2d7fb282b2e1705a",
     "src/desktop/renderer/CustomToolsSettings.jsx": "0cc550bf5fa055999944346ad07ba00deaf3a61b2ee620b67b66704844b5efe7",
     "src/desktop/renderer/DataTransferSettings.jsx": "faacb2370089e7654448c61126eb5f6adbd77da8ce468e06949045eb7e95d2e7",
     "src/desktop/renderer/Dialogs.jsx": "658ca20051d2c21a73f29bdc47dc62b0a2233b74add67ebf7afb2bab0bd5de37",
@@ -150,9 +150,9 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-B0u6zl7W.js": "381eabd2cea2d3a7addc1cbca4345b0c08ef5719cf41c38c79beb893c468615b",
+    "assets/index-9dfzORr6.js": "0c3b0bfdfce312959d6f70b953c12aa99ece13e19d174b4949e5e524759696b8",
     "assets/index-CHVjq5CK.css": "0bb912eb2bb84f05315ecab66580a3b2de91c6e8527cc58310fad21f3b1de318",
     "assets/orion-mark-DKcq56kO.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
-    "index.html": "06e882666eecab427cdf347594a1c05ab80651696f9359d9a9eba3d015dc0285"
+    "index.html": "29b28240fd8e8cc576be86e08878664b69b20e1b820609a010e41c735b68faf6"
   }
 }
