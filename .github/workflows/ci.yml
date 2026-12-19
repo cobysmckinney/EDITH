@@ -1,7 +1,7 @@
 name: CI
 
 # Runs on pull requests (#803):
-#   - changes: what the pull request touches decides what Windows runs
+#   - Linux checks the merge diff to decide what Windows runs
 #     (scripts/ci-changes.js). Documentation, designs and the website's pages
 #     run nothing on Windows; the Windows PowerShell 5.1 lane runs only for
 #     what starts PowerShell (shell, PowerShell, update, install and Windows
@@ -38,11 +38,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  changes:
-    name: What changed
+  test-linux:
+    name: Tests (ubuntu-latest)
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: read
@@ -53,9 +53,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The pull request's merge commit and its first parent, the base:
+          # used for both the Windows decision and the release-note check.
+          fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
+          cache: npm
       # The labels are read now, not from the event, so a re-run after adding
       # windows-full runs everything. A list that cannot be read runs everything.
       - id: classify
@@ -65,28 +69,12 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          if [ -z "$PR" ]; then node scripts/ci-changes.js; exit 0; fi
-          gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt" \
-            || rm -f "$RUNNER_TEMP/changed.txt"
-          labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '[.[].name] | join(",")') || labels=windows-full
-          node scripts/ci-changes.js --files "$RUNNER_TEMP/changed.txt" --labels "$labels"
-
-  test-linux:
-    name: Tests (ubuntu-latest)
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The pull request's merge commit and its first parent, the base:
-          # what the release-note check compares.
-          fetch-depth: 2
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: npm
+          labels=windows-full
+          if [ -n "$PR" ]; then
+            labels=$(gh api --paginate "repos/$REPO/issues/$PR/labels?per_page=100" --jq '.[] | select(.name == "windows-full") | .name') || labels=windows-full
+          fi
+          unset GH_TOKEN
+          node scripts/ci-changes.js --merge --labels "$labels"
       # A warning only: a change people notice should add a release-note
       # fragment (docs/releases/unreleased/, scripts/release-notes.js).
       - name: Release note
@@ -110,8 +98,8 @@ jobs:
 
   test-windows:
     name: Tests and desktop smoke test (windows-latest)
-    needs: [changes, test-linux]
-    if: needs.changes.outputs.windows == 'true'
+    needs: test-linux
+    if: needs.test-linux.outputs.windows != 'false'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -164,9 +152,9 @@ jobs:
       # looks under the Program Files Windows names (#945), so this lane does
       # not hide PowerShell 7 from it; its tests pass stand-ins. This step starts from pwsh 7 too, so it also covers
       # dropping pwsh 7's module folders for the 5.1 children. Only when the
-      # pull request touches what starts PowerShell (the changes job).
+      # pull request touches what starts PowerShell (the Linux job).
       - name: Tests that start PowerShell, on Windows PowerShell 5.1
-        if: needs.changes.outputs.powershell == 'true'
+        if: needs.test-linux.outputs.powershell != 'false'
         env:
           ELECTRON_RUN_AS_NODE: '1'
           ProgramW6432: ${{ runner.temp }}\no-powershell-7

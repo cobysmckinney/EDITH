@@ -10,9 +10,12 @@
 // The `windows-full` label, a run by hand and a change list that could not be
 // read turn on both. The nightly runs everything (.github/workflows/nightly.yml).
 //
+//   node scripts/ci-changes.js --merge [--labels <a,b>]
+// uses the existing Linux checkout. For local checks,
 //   node scripts/ci-changes.js --files <list> [--labels <a,b>]
 // reads the changed paths, one a line, and writes windows=... and
 // powershell=... to $GITHUB_OUTPUT (else to stdout).
+import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { isEntryPoint } from "../src/entry-point.js";
 import { POWERSHELL_LANE } from "../test/helpers/lanes.js";
@@ -45,11 +48,23 @@ const POWERSHELL_RELEVANT = [
 // { windows, powershell } for the changed paths and the pull request's labels.
 // files null: the list could not be read, so everything runs.
 export function classifyChanges(files, labels = []) {
-  if (!files || labels.includes(FULL_LABEL)) return { windows: true, powershell: true };
+  if (!files?.length || labels.includes(FULL_LABEL)) return { windows: true, powershell: true };
   const paths = files.map((file) => file.trim().replace(/\\/g, "/")).filter(Boolean);
+  if (!paths.length) return { windows: true, powershell: true };
   const powershell = paths.some((path) => POWERSHELL_RELEVANT.some((pattern) => pattern.test(path)));
   const windows = powershell || paths.some((path) => !WINDOWS_IRRELEVANT.some((pattern) => pattern.test(path)));
   return { windows, powershell };
+}
+
+// The PR checkout has its merge commit and the base parent (fetch-depth: 2).
+// Report both sides of renames, so moving a file out of a protected path
+// still runs its tests. Missing, partial or ambiguous output runs both lanes.
+export function mergeChanges(run = spawnSync) {
+  const { status, stdout, error } = run("git", ["diff", "--name-only", "-z", "--no-renames", "HEAD^1", "HEAD", "--"],
+    { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
+  if (error || status !== 0 || !stdout?.endsWith("\0")) return null;
+  const names = stdout.slice(0, -1).split("\0");
+  return names.some((name) => !name || /[\r\n\ufffd]/.test(name)) ? null : names;
 }
 
 function argument(args, name) {
@@ -59,8 +74,10 @@ function argument(args, name) {
 
 function main(args) {
   const listFile = argument(args, "--files");
-  let files = null;
-  try { files = listFile ? readFileSync(listFile, "utf8").split(/\r?\n/) : null; } catch { files = null; }
+  let files = args.includes("--merge") ? mergeChanges() : null;
+  if (listFile) {
+    try { files = readFileSync(listFile, "utf8").split(/\r?\n/); } catch { files = null; }
+  }
   const labels = (argument(args, "--labels") ?? "").split(",").map((label) => label.trim()).filter(Boolean);
   const result = classifyChanges(files, labels);
   const lines = `windows=${result.windows}\npowershell=${result.powershell}\n`;

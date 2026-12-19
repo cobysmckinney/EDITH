@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { classifyChanges, FULL_LABEL } from "../scripts/ci-changes.js";
+import { classifyChanges, mergeChanges, FULL_LABEL } from "../scripts/ci-changes.js";
 import { flakyText, readReports, summaryText, verdict } from "../scripts/nightly-verdict.js";
 import { nightlyGate } from "../scripts/nightly-gate.js";
 import { POWERSHELL_LANE } from "./helpers/lanes.js";
@@ -37,7 +37,22 @@ test("what starts PowerShell, updates or installs runs the 5.1 lane", () => {
 test("the windows-full label, or a change list that could not be read, runs everything", () => {
   assert.deepEqual(classifyChanges(["docs/a.md"], [FULL_LABEL]), { windows: true, powershell: true });
   assert.deepEqual(classifyChanges(null), { windows: true, powershell: true });
+  assert.deepEqual(classifyChanges([]), { windows: true, powershell: true });
   assert.equal(FULL_LABEL, "windows-full");
+});
+
+test("the merge diff includes deletions and both sides of renames, and errors run both lanes", () => {
+  const names = mergeChanges((command, args) => {
+    assert.equal(command, "git");
+    assert.deepEqual(args, ["diff", "--name-only", "-z", "--no-renames", "HEAD^1", "HEAD", "--"]);
+    return { status: 0, stdout: "docs/renamed guide.md\0src/update/old.js\0" };
+  });
+  assert.deepEqual(names, ["docs/renamed guide.md", "src/update/old.js"]);
+  assert.deepEqual(classifyChanges(names), { windows: true, powershell: true });
+  for (const result of [{ status: 1 }, { status: 0, stdout: "" }, { status: 0, stdout: "docs/a.md" },
+    { status: 0, stdout: "docs/a\nb.md\0" }, { status: 0, stdout: "docs/a.md\0", error: new Error("truncated") }]) {
+    assert.deepEqual(classifyChanges(mergeChanges(() => result)), { windows: true, powershell: true });
+  }
 });
 
 const report = (failed = [], lanes = { main: { passed: !failed.length, complete: true }, process: { passed: true, complete: true } }) =>
@@ -93,12 +108,14 @@ test("the nightly beta waits for a green scheduled nightly of the last day, and 
   assert.equal(nightlyGate(null, now).green, false);
 });
 
-test("ci.yml: Windows runs on the desktop runtime's Node, and only what the changes job asks for", () => {
+test("ci.yml: Windows runs on the desktop runtime's Node, and only what the Linux job asks for", () => {
   const ci = read("ci.yml");
-  assert.match(ci, /needs: \[changes, test-linux\]\n\s+if: needs\.changes\.outputs\.windows == 'true'/);
-  assert.match(ci, /node scripts\/ci-changes\.js --files "\$RUNNER_TEMP\/changed\.txt" --labels "\$labels"/);
+  assert.match(ci, /needs: test-linux\n\s+if: needs\.test-linux\.outputs\.windows != 'false'/);
+  assert.equal((ci.match(/runs-on: ubuntu-latest/g) ?? []).length, 1);
+  assert.match(ci, /fetch-depth: 2[\s\S]*gh api --paginate [^\n]*windows-full[\s\S]*unset GH_TOKEN\n\s+node scripts\/ci-changes\.js --merge --labels "\$labels"/);
+  assert.doesNotMatch(ci, /pulls\/\$PR\/files/);
   assert.match(ci, /ELECTRON_RUN_AS_NODE: '1'\n\s+run: \|\n\s+& \$env:ORION_TEST_ELECTRON scripts\/run-tests\.js \| Out-Host\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
-  assert.match(ci, /if: needs\.changes\.outputs\.powershell == 'true'\n\s+env:\n\s+ELECTRON_RUN_AS_NODE: '1'\n\s+ProgramW6432: .*\n\s+run: \|\n.*\n\s+& \$env:ORION_TEST_ELECTRON scripts\/run-tests\.js --lane powershell \| Out-Host\n\s+if \(\$LASTEXITCODE -ne 0\)/);
+  assert.match(ci, /if: needs\.test-linux\.outputs\.powershell != 'false'\n\s+env:\n\s+ELECTRON_RUN_AS_NODE: '1'\n\s+ProgramW6432: .*\n\s+run: \|\n.*\n\s+& \$env:ORION_TEST_ELECTRON scripts\/run-tests\.js --lane powershell \| Out-Host\n\s+if \(\$LASTEXITCODE -ne 0\)/);
   assert.doesNotMatch(ci.slice(ci.indexOf("  test-windows:")), /- run: npm test\n/, "Windows does not run the tests on setup-node's Node");
 });
 
