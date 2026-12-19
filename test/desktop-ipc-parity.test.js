@@ -14,7 +14,7 @@ import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN } from "../src/desk
 import { ARTIFACT_ID } from "../src/artifacts/store.js";
 import { IPC_METHODS, IPC_CHANNELS, declarationProblems, methodForChannel } from "../src/desktop/ipc/index.js";
 import * as contract from "../src/desktop/ipc/contract.js";
-import { arg, chat, method, v } from "../src/desktop/ipc/declare.js";
+import { arg, chat, method, methodsFor, v } from "../src/desktop/ipc/declare.js";
 import { staleIpcFiles, renderPreload, renderProtocol, signature } from "../scripts/build-ipc.js";
 
 const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -85,6 +85,17 @@ test("the generated preload and PROTOCOL.md method tables are current", () => {
   const scripts = JSON.parse(source("package.json")).scripts;
   assert.equal(scripts["build:ipc"], "node scripts/build-ipc.js");
   assert.match(scripts.build, /^npm run build:ipc && /, "npm run build writes them first");
+});
+
+test("grouped declarations preserve the full method and reject misspelled checks", () => {
+  const params = [chat(), arg("flag", v.boolean())];
+  const fields = { params, invalid: "Invalid.", rules: [["example", "flag"]] };
+  const row = { signature: "test(chatId, flag)", returns: "value", notes: "note" };
+  const chats = methodsFor("chats");
+  assert.deepEqual(chats("test", "example", { ...fields, ...row }),
+    method("chats.test", "example", { ...fields, doc: { table: "chats", ...row } }));
+  assert.equal(methodsFor("history", "")("sessions", "list", row).path, "sessions");
+  assert.throws(() => chats("test", "example", { param: params }), /unknown field param/);
 });
 
 test("the tables are consistent, and an inconsistent one is caught", () => {

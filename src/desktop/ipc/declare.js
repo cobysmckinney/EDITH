@@ -55,6 +55,18 @@ export function method(path, channel, { params = [], invalid, rules, doc } = {})
   });
 }
 
+// A documented family shares its table and its path on window.orion.
+// A blank scope means a top-level method. Keep wire channels explicit.
+export function methodsFor(table, scope = table) {
+  return (name, channel, { params, invalid, rules, ...row }) => {
+    const path = scope ? `${scope}.${name}` : name;
+    for (const key of Object.keys(row)) {
+      if (!['returns', 'notes', 'signature', 'joinPrevious'].includes(key)) throw new Error(`${path}: unknown field ${key}`);
+    }
+    return method(path, channel, { params, invalid, rules, doc: { table, ...row } });
+  };
+}
+
 // window.orion.chats.onEvent: a subscription to the event channel, not a call.
 export function events(path, { doc } = {}) {
   return Object.freeze({ path, events: true, params: Object.freeze([arg('cb')]), ...(doc ? { doc } : {}) });

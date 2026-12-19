@@ -1,6 +1,8 @@
 // Settings: models and providers, the settings form, permission rules,
 // subagents and custom tools. Main re-validates every field it is sent.
-import { arg, chat, method, v } from './declare.js';
+import { arg, chat, method, methodsFor, v } from './declare.js';
+
+const subagents = methodsFor('subagents');
 
 export default [
   method('getSettings', 'get-settings'),
@@ -32,37 +34,25 @@ export default [
     params: [arg('index', v.integer()), arg('direction', v.oneOf('up', 'down')), arg('id', v.string({ pattern: 'PERMISSION_RULE_ID' }))],
     invalid: 'Invalid rule move.',
   }),
-  method('subagents.view', 'subagents', {
-    doc: {
-      table: 'subagents',
-      returns: '`{ enabled, profiles, warnings, limits }`',
-      notes: 'Every built-in and personal subagent with its effective model and budget, its defaults, and whether it is on.',
-    },
+  subagents('view', 'subagents', {
+    returns: '`{ enabled, profiles, warnings, limits }`',
+    notes: 'Every built-in and personal subagent with its effective model and budget, its defaults, and whether it is on.',
   }),
-  method('subagents.save', 'subagents-save', {
+  subagents('save', 'subagents-save', {
     params: [arg('settings')],
-    doc: {
-      table: 'subagents',
-      returns: '`view()` result',
-      notes: '`{ enabled, profiles: { name: { enabled, model, maxRounds, maxToolCalls } } }`. Values equal to a subagent\'s defaults are dropped.',
-    },
+    returns: '`view()` result',
+    notes: '`{ enabled, profiles: { name: { enabled, model, maxRounds, maxToolCalls } } }`. Values equal to a subagent\'s defaults are dropped.',
   }),
-  method('subagents.create', 'subagent-create', {
+  subagents('create', 'subagent-create', {
     params: [arg('fields')],
-    doc: {
-      table: 'subagents',
-      returns: '`view()` result',
-      notes: '`{ name, description, access: \'read-only\'\\|\'act\', tools: \'read-only\'\\|\'all\'\\|\'list\', toolList, instructions }`; writes `{dataDir}/subagents/<name>.md`, never over an existing file.',
-    },
+    returns: '`view()` result',
+    notes: '`{ name, description, access: \'read-only\'\\|\'act\', tools: \'read-only\'\\|\'all\'\\|\'list\', toolList, instructions }`; writes `{dataDir}/subagents/<name>.md`, never over an existing file.',
   }),
-  method('subagents.remove', 'subagent-delete', {
+  subagents('remove', 'subagent-delete', {
     params: [arg('name', v.string())],
     invalid: 'Invalid subagent.',
-    doc: {
-      table: 'subagents',
-      returns: '`view()` result',
-      notes: 'Personal subagents only; built-in ones can only be switched off.',
-    },
+    returns: '`view()` result',
+    notes: 'Personal subagents only; built-in ones can only be switched off.',
   }),
   method('customTools', 'custom-tools'),
 ];
