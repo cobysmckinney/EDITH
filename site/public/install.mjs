@@ -52,7 +52,7 @@ export const DEFAULT_BASE = "https://agent.ascii.computer/content/";
 // alone; test/release-envelope.test.js checks they agree): the envelope
 // folder and the fixed prefix of release asset addresses.
 export const DEFAULT_RELEASES = "https://agent.ascii.computer/releases/";
-export const RELEASE_ASSET_URL = "https://github.com/cobysmckinney/EDITH/releases/download/";
+export const RELEASE_ASSET_URL = "https://github.com/cobysmckinney/orion/releases/download/";
 const ENVELOPE_FORMAT = 3;
 // Ed25519, SPKI PEM. Keep in sync with src/update/release-key.js (a test checks).
 export const RELEASE_PUBLIC_KEYS = Object.freeze([

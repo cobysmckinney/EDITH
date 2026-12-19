@@ -71,8 +71,8 @@ test("a format-3 envelope parses, and its files come from release assets under t
   const release = readEnvelope(Buffer.from(envelope), "stable", { publicKeys });
   assert.equal(release.format, 3);
   assert.equal(release.version, "27.1.0");
-  assert.equal(release.source.url, `https://github.com/cobysmckinney/EDITH/releases/download/v27.1.0/${SOURCE_ASSET}`);
-  assert.equal(release.modules.builds["win32-x64"].url, `https://github.com/cobysmckinney/EDITH/releases/download/${DEPS_ASSET}`,
+  assert.equal(release.source.url, `https://github.com/cobysmckinney/orion/releases/download/v27.1.0/${SOURCE_ASSET}`);
+  assert.equal(release.modules.builds["win32-x64"].url, `https://github.com/cobysmckinney/orion/releases/download/${DEPS_ASSET}`,
     "an asset in another release of the repository");
   assert.equal(release.source.sha256, SIX_FOUR.source.sha256);
   // The installer reads the same envelope to the same address.
@@ -121,7 +121,7 @@ test("the updater and the installer agree on where releases are read", () => {
     assert.deepEqual(installer.updateSources(base), updateSources(base), base);
   }
   assert.deepEqual(updateSources(updateBaseUrl({})), { releases: "https://agent.ascii.computer/releases/",
-    assets: "https://github.com/cobysmckinney/EDITH/releases/download/", content: "https://agent.ascii.computer/content/" });
+    assets: "https://github.com/cobysmckinney/orion/releases/download/", content: "https://agent.ascii.computer/content/" });
   // ORION_UPDATE_URL moves every address.
   assert.deepEqual(updateSources(updateBaseUrl({ ORION_UPDATE_URL: "http://127.0.0.1:9/c" })), { releases: "http://127.0.0.1:9/c/releases/",
     assets: "http://127.0.0.1:9/c/releases/download/", content: "http://127.0.0.1:9/c/" });
@@ -308,7 +308,7 @@ test("the dictation model comes from its release, and from the release tree only
     files: Object.entries(contents).map(([file, bytes]) => ({ file, size: bytes.length, sha256: sha(bytes) })) };
   assert.deepEqual(modelBaseUrls(manifest, {}), [`${RELEASE_ASSET_URL}model-test-model/`, `${DEFAULT_CONTENT_URL}models/test-model/`]);
   assert.deepEqual(modelBaseUrls({ ...manifest, id: "parakeet-unified-en-0.6b-int8" }, {})[0],
-    "https://github.com/cobysmckinney/EDITH/releases/download/model-parakeet-unified-en-0.6b-int8/", "the release-assets workflow's tag");
+    "https://github.com/cobysmckinney/orion/releases/download/model-parakeet-unified-en-0.6b-int8/", "the release-assets workflow's tag");
   const fetching = (served) => {
     const reads = [];
     const retrieve = async (url, onChunk) => {

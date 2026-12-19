@@ -190,7 +190,7 @@ test("the Pages site serves the envelopes, the bridge and every bridge release's
   await bridgeTarget(state, readFileSync(join(release, "stable.json")), readFileSync(join(release, "stable.json.sig"), "utf8"),
     { privateKey: keys.privateKey, publicKeys, head: headFrom(files), now: NOW, log: quiet });
   const runtimeBytes = Buffer.from("signed electron");
-  const runtime = { url: "https://github.com/cobysmckinney/EDITH/releases/download/runtime-x/electron.zip", size: runtimeBytes.length, sha256: sha(runtimeBytes), archive: "electron.zip" };
+  const runtime = { url: "https://github.com/cobysmckinney/orion/releases/download/runtime-x/electron.zip", size: runtimeBytes.length, sha256: sha(runtimeBytes), archive: "electron.zip" };
   files.set(runtime.url, runtimeBytes);
   const fetched = [];
   const download = async (url, path, size) => {

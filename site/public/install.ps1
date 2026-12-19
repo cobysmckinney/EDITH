@@ -56,7 +56,7 @@ function Install-Orion {
   # (test/site.test.js fails when they differ).
   $runtimePin = @{
     Version = '44.4.5'
-    Url = 'https://github.com/cobysmckinney/EDITH/releases/download/runtime-electron-v44.4.5-signed-8ea7670d94e5/electron-v44.4.5-win32-x64.zip'
+    Url = 'https://github.com/cobysmckinney/orion/releases/download/runtime-electron-v44.4.5-signed-8ea7670d94e5/electron-v44.4.5-win32-x64.zip'
     Size = 158141617
     Sha256 = '8ea7670d94e57c064a9fca38a83c4c58d4de72003518f8b70fd15d3f7fcc67f5'
   }

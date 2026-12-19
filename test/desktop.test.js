@@ -83,7 +83,7 @@ test('the committed Electron manifest names an HTTPS download with its size and 
   const manifest = readRuntimeManifest(defaultManifestPath);
   assert.equal(manifest.version, '44.4.5');
   // Its GitHub Release (owner decision E; .github/workflows/release-assets.yml).
-  assert.equal(manifest.url, `https://github.com/cobysmckinney/EDITH/releases/download/runtime-electron-v${manifest.version}-signed-${manifest.sha256.slice(0, 12)}/${manifest.archive}`);
+  assert.equal(manifest.url, `https://github.com/cobysmckinney/orion/releases/download/runtime-electron-v${manifest.version}-signed-${manifest.sha256.slice(0, 12)}/${manifest.archive}`);
   assert.match(manifest.sha256, /^[a-f0-9]{64}$/);
   // Built from Electron's official archive (scripts/sign-electron.js).
   assert.equal(manifest.source.size, 158184819);
