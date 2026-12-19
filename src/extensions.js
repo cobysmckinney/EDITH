@@ -3,14 +3,13 @@ import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { TOOLS_DIR, MAX_SKILLS_CHARS, TOOL_NAME_PATTERN } from "./constants.js";
-import { botCache, botKnowledge } from "./bot-knowledge.js";
+import { botCache, botKnowledge, skillFolderLabel } from "./bot-knowledge.js";
 import { isReservedToolName } from "./tool-definitions.js";
 import { ensureExtensionDirs } from "./config.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
 import { parseLearnedSkill, skillDisplayFields } from "./learning/skill-file.js";
 import { readSkillText } from "./learning/skill-store.js";
-import { DATA_DIR_LABEL } from "./data-dir.js";
 import { machinePolicy } from "./machine-policy.js";
 
 // Skills that ship with Orion. Always active; no install step.
@@ -142,8 +141,7 @@ export function skillLoadFailuresView(failures = []) {
 // use_skill (#792).
 export function buildSkillsPromptContext(skills) {
   if (!skills || !skills.length) return "";
-  const { id } = botKnowledge();
-  let combined = `\n\nSKILLS & WORKFLOWS (built in, plus ${DATA_DIR_LABEL}/${id ? `bots/${id}/` : ""}skills)\n`;
+  let combined = `\n\nSKILLS & WORKFLOWS (built in, plus ${skillFolderLabel()})\n`;
   combined += "When one of these fits the task, load it with use_skill in the same reply as your first action; it only " +
     "reads, so it runs alongside your first reads. A workflow the user names is loaded for you. " +
     "Skills describe procedures, not new tools or proof of execution. Their time/action limits " +

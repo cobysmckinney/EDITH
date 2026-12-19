@@ -25,7 +25,7 @@ import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
 import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob, scheduleFileNotice } from "../schedule.js";
 import { updateBot } from "../bots.js";
 import { ownerOf } from "../bot-tasks.js";
-import { botKnowledge } from "../bot-knowledge.js";
+import { botKnowledge, skillFolderLabel } from "../bot-knowledge.js";
 import { schedulerStatus, removeScheduledJob } from "../scheduler.js";
 import { machinePolicy, SCHEDULE_BLOCKED } from "../machine-policy.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
@@ -311,7 +311,7 @@ export function installCommandHandlers(ctx) {
       `Custom tools (${DATA_DIR_LABEL}/tools): ${customActive.length ? customActive.join(", ") : "none installed"}\n` +
       `Tool rounds per request: ${ctx.maxToolRounds} (MAX_TOOL_ROUNDS in ${CONFIG_PATH}; default ${DEFAULT_MAX_TOOL_ROUNDS}, cap ${HARD_MAX_TOOL_ROUNDS})\n` +
       (customErrors.length ? `Tool load errors: ${customErrors.join("; ")}\n` : "") +
-      `Skills (built in, plus ${DATA_DIR_LABEL}/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
+      `Skills (built in, plus ${skillFolderLabel()}): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
       "Orion's instructions, the runtime environment and skills go in a system message " +
       "(a developer message for OpenAI's reasoning models; user text for a provider that refuses both), " +
       "and in the final message of a text-bridge request to an API address.\n\n" +

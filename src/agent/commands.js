@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { allTopics, findTopic, MAX_HELP_QUERY_CHARS } from "../help-topics.js";
 import { DOCS_DIR, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
-import { botKnowledge } from "../bot-knowledge.js";
+import { botKnowledge, skillFolderLabel } from "../bot-knowledge.js";
 import { findProfile, profileLine } from "../subagents/profiles.js";
 import { readBuiltInSkills } from "../extensions.js";
 import { createTaskEvidence, openActions, uncheckedActions, describeAction } from "../task-evidence.js";
@@ -14,7 +14,6 @@ import { LEARNED_NAME } from "../learning/safety.js";
 import { createCustomToolFile } from "../custom-tool-template.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 import { runFeatureAction } from "../features/index.js";
-import { DATA_DIR_LABEL } from "../data-dir.js";
 import { MAX_TASK_TEXT_CHARS, parseInput } from "../message-input.js";
 
 // A task id as Orion makes them (randomUUID).
@@ -235,7 +234,7 @@ export function installCommands(ctx) {
     try {
       const result = undoSkillChange(name);
       return display("Skills", result.action === "removed"
-        ? `Removed the learned skill ${name}. Its text is kept in ${DATA_DIR_LABEL}/skills/.history/${name}.`
+        ? `Removed the learned skill ${name}. Its text is kept in ${skillFolderLabel()}/.history/${name}.`
         : `Restored ${name} to version ${result.version}.`);
     } catch (err) { return display("Skills", err.message); }
   }
@@ -250,7 +249,7 @@ export function installCommands(ctx) {
     // Files in ~/.edith/skills that did not load, with the reason.
     const skipped = ctx.skillWarnings ? `\n\nSkipped files:\n${ctx.skillWarnings}` : "";
     if (!ctx.userSkills.length) {
-      return display("Skills", `No skills available.\n\nAdd .md or .txt files to ${DATA_DIR_LABEL}/skills/ to define domain skills and workflows.${skipped}`);
+      return display("Skills", `No skills available.\n\nAdd .md or .txt files to ${skillFolderLabel()}/ to define domain skills and workflows.${skipped}`);
     }
     if (argument && arg !== "list") {
       const name = arg.replace(/^show\s+/, "");
@@ -325,7 +324,7 @@ export function installCommands(ctx) {
         "  /learn the SOPs in C:\\Company\\SOPs\n" +
         "  /learn https://docs.example.com/returns-policy\n" +
         "  /learn how I just filed that expense report\n" +
-        `Orion reads the source and saves one skill per procedure in ${DATA_DIR_LABEL}/skills.`);
+        `Orion reads the source and saves one skill per procedure in ${skillFolderLabel()}.`);
     }
     if (source.length > MAX_TASK_TEXT_CHARS) return display("Learn", "The /learn request exceeds the 50000-character limit; nothing was sent.");
     if (ctx.refuseWhenBusy(raw, true)) return;

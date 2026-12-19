@@ -64,7 +64,7 @@ export const COMMANDS = [
   { name: "/skills", description: "Browse your workflows", helpUsage: "/skills [list|show <name>|run <name> <task>|undo <name>|curate|path]", help:
     "Browse built-in and personal workflows, read one, or start a task with it.\n" +
     "Includes ticket triage, research, inbox triage, data entry, weekly review\n" +
-    `and troubleshooting. Personal workflows live in ${DATA_DIR_LABEL}/skills.\n` +
+    "and troubleshooting. /skills path shows this bot's skills folder.\n" +
     "Orion also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off\n" +
     `in ${DATA_DIR_LABEL}/config). /skills undo <name> restores a skill's previous version;\n` +
     "/skills curate merges near-duplicate learned skills and archives unused ones.",
@@ -79,8 +79,8 @@ export const COMMANDS = [
     "Teach Orion a new reusable skill by describing the task in conversation\n" +
     "instead of recording one. Orion interviews you with follow-up questions\n" +
     "(and may look at a website itself in its browser) until it understands\n" +
-    "the task, then writes\n" +
-    `${DATA_DIR_LABEL}/skills/<name>.md. The name is lowercase letters, digits and\n` +
+    "the task, then writes <name>.md in this bot's skills folder.\n" +
+    "The name is lowercase letters, digits and\n" +
     "dashes (for example weekly-report). The skill passes the same safety\n" +
     "checks as a learned one and keeps a history: /skills undo <name> removes\n" +
     "it again. Keep answering normally; there is no separate stop step." },
@@ -93,7 +93,7 @@ export const COMMANDS = [
     "  /learn https://docs.example.com/returns-policy, focus on refunds\n" +
     "  /learn how I just filed that expense report\n" +
     "Orion reads the source one document at a time and saves one skill per\n" +
-    `procedure in ${DATA_DIR_LABEL}/skills, each naming the document it came from. It keeps\n` +
+    "procedure in this bot's skills folder, naming its source. It keeps\n" +
     "the source's order, roles, thresholds and required approvals, and adds nothing\n" +
     "the source does not say. Learning again from a changed source updates the same\n" +
     "skills; earlier versions stay in their history (/skills undo <name>). Each save\n" +
@@ -231,7 +231,7 @@ Ctrl+D             Quit from an empty prompt
 
 EXTENSIBILITY (${DATA_DIR_LABEL})
 
-${DATA_DIR_LABEL}/skills/  Store .md/.txt skill files (e.g. refactor.md) to add reusable domain knowledge.
+/skills path       Find this bot's folder for .md and .txt skill files.
 ${DATA_DIR_LABEL}/tools/   Store .js/.mjs tool modules exporting default { name, description, parameters, execute }.
                    /tools new <name> writes a template; load errors show in Activity.
 ${DATA_DIR_LABEL}/subagents/  Store <name>.md subagents: front matter (description, tools, access, model,

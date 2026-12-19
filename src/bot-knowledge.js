@@ -6,6 +6,7 @@ import { lstatSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { BOTS_DIR, CONFIG_DIR, MEMORY_DIR, SKILLS_DIR } from "./constants.js";
 import { isBotId } from "./bot-tasks.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
 const scope = new AsyncLocalStorage();
 const main = Object.freeze({ id: null, memory: MEMORY_DIR, skills: SKILLS_DIR, learning: join(CONFIG_DIR, "learning") });
@@ -42,6 +43,11 @@ export function knowledgeFolders(id) {
 
 export const botKnowledge = () => scope.getStore() ?? main;
 export const withBotKnowledge = (id, run) => scope.run(knowledgeFolders(id), run);
+
+export function skillFolderLabel() {
+  const { id } = botKnowledge();
+  return id ? `${DATA_DIR_LABEL}/bots/${id}/skills` : `${DATA_DIR_LABEL}/skills`;
+}
 
 function regularFile(path) {
   const stats = lstatSync(path, { throwIfNoEntry: false });
