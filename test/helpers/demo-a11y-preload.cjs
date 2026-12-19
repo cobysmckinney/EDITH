@@ -53,7 +53,7 @@ window.a11yDemo = {
   },
   holdRequests(kind) {
     const [host, method] = {
-      bot: [api.bots, 'create'], task: [api, 'createScheduledTask'], memory: [api, 'saveMemory'],
+      bot: [api.bots, 'create'], task: [api, 'createScheduledTask'], memory: [api, 'saveMemory'], rules: [api, 'permissions'],
       history: [api.browser, 'history'], provider: [api, 'checkProvider'], preferences: [api, 'setPreferences'],
     }[kind];
     const original = host[method];

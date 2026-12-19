@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { LoadError } from './LoadError.jsx';
 import { Icon } from './Icons.jsx';
 import { EditorForm, useFields } from './EditorForm.jsx';
 import { Button, Field, Toggle, ConfirmButton, SettingsGroup, useLoader } from './ui.jsx';
@@ -108,10 +109,11 @@ function SubagentCreator({ onCreated, onCancel }) {
 // may use it, its model and its budget. Personal ones can be added here or as
 // Markdown files in the subagents folder.
 export function SubagentsSettings({ providers, onError }) {
-  const { data, error, setData } = useLoader(api.subagents.view);
+  const request = useLoader(api.subagents.view);
+  const { data, error, setData } = request;
   const [expanded, setExpanded] = useState(null);
   const [creating, setCreating] = useState(false);
-  if (!data) return error ? <p className="load-error">{error}</p> : <p className="page-note">Loading subagents…</p>;
+  if (!data) return error ? <LoadError request={request} label="subagents" /> : <p className="page-note">Loading subagents…</p>;
   const save = settings => api.subagents.save(settings).then(setData);
   const report = promise => promise.catch(onError);
   const toggleRow = name => setExpanded(current => (current === name ? null : name));

@@ -1,5 +1,6 @@
 import React, { memo, useState } from 'react';
-import { FormError, Empty, useLoader, formatTokens, onMenuKeys, SettingsLink } from './ui.jsx';
+import { LoadError } from './LoadError.jsx';
+import { Empty, useLoader, formatTokens, onMenuKeys, SettingsLink } from './ui.jsx';
 import { cachedPercent, formatCost } from './activity-view.js';
 
 const api = window.orion;
@@ -102,7 +103,8 @@ function ModelTable({ report }) {
 // Settings, Usage (a report, not a place of its own).
 export const UsageSettings = memo(function UsageSettings({ refresh }) {
   const [period, setPeriod] = useState('7d');
-  const { data: report, error } = useLoader(() => api.usageReport(period), refresh, period);
+  const usage = useLoader(() => api.usageReport(period), refresh, period);
+  const report = usage.data;
   return <div id="settings-usage">
     <p className="settings-intro">Includes messages, helpers and scheduled runs. Orion estimates tokens when a provider omits them.</p>
     <div className="page-toolbar">
@@ -110,7 +112,7 @@ export const UsageSettings = memo(function UsageSettings({ refresh }) {
         {PERIODS.map(([id, label]) => <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)}>{label}</button>)}
       </div>
     </div>
-    <FormError>{error}</FormError>
+    <LoadError request={usage} label="usage" />
     {report && report.period === period && (report.totals.requests
       ? <>
         <StatTiles report={report} />

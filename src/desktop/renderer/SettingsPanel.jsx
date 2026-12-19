@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
+import { LoadError } from './LoadError.jsx';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { Icon, IconButton } from './Icons.jsx';
 import { EditorForm, useFields, useSubmission } from './EditorForm.jsx';
@@ -143,13 +144,14 @@ function NewChatMode({ confirmTools, commit }) {
 // Asking and safety (board M6): how much a new chat asks, and the rules
 // "Always allow" saved, which Advanced, Rules lists and edits.
 function SafetySettings({ values, commit, onTab }) {
-  const { data } = useLoader(api.permissions);
-  const count = Array.isArray(data?.rules) ? data.rules.length : null;
+  const rules = useLoader(api.permissions);
+  const count = rules.data?.rules?.length ?? null;
   return <>
     <SettingsGroup title="How much Orion asks">
       <NewChatMode confirmTools={values.confirmTools} commit={commit} />
     </SettingsGroup>
     <SettingsGroup title="Saved approval rules" description="Review rules you added or saved with Always allow. Risky commands and administrator actions still ask.">
+      <LoadError request={rules} label="saved rules" />
       <SettingRow label={count === null ? 'Saved rules' : count === 1 ? '1 saved rule' : `${count} saved rules`}>
         <Button small onClick={() => onTab('permissions')}>Open Rules</Button>
       </SettingRow>
@@ -359,7 +361,8 @@ function RuleRow({ item, detail, index, onRemove, onMove, first, last }) {
 // they are listed apart and have no order. Allow and ask rules are checked
 // from the top, first match deciding: they move up and down among themselves.
 function Permissions({ onError }) {
-  const { data, setData } = useLoader(api.permissions);
+  const request = useLoader(api.permissions);
+  const { data, setData } = request;
   const [adding, setAdding] = useState(false);
   const remove = (index, id) => api.removePermission(index, id).then(setData).catch(onError);
   const move = (index, direction, id) => api.movePermission(index, direction, id).then(setData).catch(onError);
@@ -372,7 +375,8 @@ function Permissions({ onError }) {
     onRemove={remove} onMove={list === ordered ? move : null} first={position === 0} last={position === list.length - 1} />;
   return <SettingsGroup id="settings-permissions" title="Rules"
     description="Block rules stop a call wherever they are in the list, even when Orion works without asking. Allow and ask rules are checked from the top and the first one that matches decides, so their order matters. A command flagged as risky still asks unless Always allow saved a rule for that exact command in that folder. Always allow in an approval adds a rule at the top."
-    action={!adding && <Button small icon="plus" onClick={() => setAdding(true)}> Add a rule</Button>}>
+    action={!adding && <Button small icon="plus" disabled={!data} onClick={() => setAdding(true)}> Add a rule</Button>}>
+    <LoadError request={request} label="saved rules" />
     {adding && <RuleForm tools={data?.tools} onAdded={next => { setData(next); setAdding(false); }} onCancel={() => setAdding(false)} />}
     {blocks.length > 0 && <p className="rule-section-head">Block: apply wherever they are</p>}
     {blocks.map((entry, position) => row(entry, position, blocks))}
@@ -387,7 +391,8 @@ function Permissions({ onError }) {
 const FOLDERS = [['memory', 'Memory'], ['skills', 'Skills'], ['subagents', 'Subagents'], ['attachments', 'Attachments'], ['downloads', 'Downloads'], ['outputs', 'Outputs'], ['runs', 'Scheduled run reports'], ['logs', 'Event log'], ['debug', 'Debug packs']];
 
 function Storage({ onError }) {
-  const { data } = useLoader(api.diagnostics);
+  const diagnostics = useLoader(api.diagnostics);
+  const { data } = diagnostics;
   const open = name => api.openFolder(name).catch(onError);
   const logSize = data ? `${(data.logs.bytes / 1_048_576).toFixed(1)} MB in ${data.logs.files} ${data.logs.files === 1 ? 'file' : 'files'}` : '';
   return <SettingsGroup id="settings-storage" title="Storage"
@@ -395,6 +400,7 @@ function Storage({ onError }) {
     <div className="folder-list">
       {FOLDERS.map(([name, label]) => <Button key={name} small icon="folder" onClick={() => open(name)}> {label}</Button>)}
     </div>
+    <LoadError request={diagnostics} label="storage details" />
     {data && <p className="settings-empty">Orion keeps 30 days of event logs ({logSize}) and has saved {data.packs.length} debug {data.packs.length === 1 ? 'pack' : 'packs'}.</p>}
     <HistoryBudget />
   </SettingsGroup>;
@@ -403,8 +409,9 @@ function Storage({ onError }) {
 // History's budget: what it holds and the limits past which the oldest
 // conversations that are not kept are removed.
 function HistoryBudget() {
-  const { data } = useLoader(api.historyStorage);
-  if (!data) return null;
+  const history = useLoader(api.historyStorage);
+  const { data } = history;
+  if (!data) return <LoadError request={history} label="History size" />;
   const { conversations, kept, bytes, limits } = data;
   return <p id="history-budget" className="settings-empty">
     History uses {byteLabel(bytes)} of {byteLabel(limits.bytes)} and {conversations.toLocaleString()} of {limits.conversations.toLocaleString()} entries ({kept.toLocaleString()} kept).
@@ -419,8 +426,9 @@ export function SettingsStatus({ saving, error, saved }) {
   </p>;
 }
 
-export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTab, onSave: commit, bot, onManageBot, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, update, values = initial, onError, refresh,
+export const SettingsPanel = memo(function SettingsPanel({ loads, target, onTab, onSave: commit, bot, onManageBot, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, update, values, onError, refresh,
   preferences = null, onPreferences = null, unknownWindows = [], textSize = null, onTextSize = null, configWarnings = [] }) {
+  const initial = loads.config.data;
   const [id, label] = settingsTab(target.tab) ?? SETTINGS_TABS[0];
   const page = useRef(null);
   useLayoutEffect(() => {
@@ -470,6 +478,9 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTa
       <div id={`settings-panel-${id}`} className="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${id}`}>
         <h2 className="settings-panel-title">{label}</h2>
         <ConfigWarnings warnings={configWarnings} />
+        {needsValues && <LoadError request={loads.config} label="settings" />}
+        {(id === 'general' || id === 'bots') && <LoadError request={loads.appearance} label="your preferences" />}
+        {id === 'general' && <LoadError request={loads.zoom} label="text size" />}
         {id === 'general' && <Appearance bot={bot} preferences={preferences} onPreferences={onPreferences} textSize={textSize} onTextSize={onTextSize} />}
         {id === 'models' && <ProvidersSettings view={providers} onChanged={onProvidersChanged} onUse={onUseModel} onError={onError} />}
         {id === 'models' && <ContextWindowSettings requested={target.anchor === 'context-window'} unknown={unknownWindows} view={providers} onChanged={onProvidersChanged} onError={onError} />}
@@ -479,7 +490,8 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTa
         {id === 'permissions' && <Permissions onError={onError} />}
         {id === 'system' && <><Storage onError={onError} /><DataTransferSettings onError={onError} /><CustomToolsSettings onError={onError} /></>}
         {id === 'usage' && <UsageSettings refresh={refresh} />}
-        {needsValues && (!settingsReady ? <p className="page-note">Loading settings…</p> : <>
+        {needsValues && !settingsReady && !loads.config.error && <p className="page-note">Loading settings…</p>}
+        {needsValues && settingsReady && <>
           {id === 'general' && values.onClose !== undefined && <WindowSettings values={values} commit={commit} />}
           {id === 'bots' && <BotSettings bot={bot} onManageBot={onManageBot} values={values} commit={commit}
             onEditGuidance={onEditGuidance} preferences={preferences} onPreferences={onPreferences} />}
@@ -487,7 +499,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTa
           {id === 'model-details' && <ContextSettings values={values} saved={initial} commit={commit} />}
           {id === 'web' && <WebSettings values={values} saved={initial} commit={commit} />}
           {id === 'learning' && <LearningSettings values={values} commit={commit} />}
-        </>)}
+        </>}
         {id === 'general' && settingsReady && <DictationSettings onError={onError} requested={target.anchor === 'dictation'} />}
       </div>
     </div>

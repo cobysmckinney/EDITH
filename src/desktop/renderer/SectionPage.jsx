@@ -31,7 +31,7 @@ function placeContent({ page, bot, refresh, featurePacks, sessions, requests, ha
     case 'history': return <HistoryPage sessions={sessions} list={list} bots={directory.data?.bots} savedDraft={handlers.savedDraft} onResume={handlers.resumeFromHistory} onDelete={handlers.deleteSession}
       onRename={handlers.renameSession} onKeep={handlers.keepSession} onSearch={handlers.searchSessions} focusSearch={requests.historySearch} />;
     case 'help': return <HelpPage request={requests.helpRequest} onError={onError} />;
-    case 'settings': return <SettingsPanel initial={requests.settings} target={requests.settingsTarget} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}
+    case 'settings': return <SettingsPanel loads={requests.loads} target={requests.settingsTarget} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}
       bot={bot} onManageBot={handlers.manageBot} onEditGuidance={handlers.editGuidance} refresh={refresh} configWarnings={requests.configWarnings}
       providers={providers} onProvidersChanged={onProvidersChanged} onUseModel={handlers.switchModel} onStartTour={onStartTour}
       update={update} values={requests.displayed.settings} unknownWindows={unknownWindows}

@@ -14,8 +14,10 @@ const { SettingsPanel } = await import("../src/desktop/renderer/SettingsPanel.js
 const settings = await window.orion.getSettings();
 const noop = () => {};
 
-const render = (tab, values = settings, props = {}) => markup(SettingsPanel, { initial: values, target: { tab }, onTab: noop, onSave: noop,
-  onError: noop, error: "", providers: null, update: {}, preferences: {}, onPreferences: noop, ...props });
+const render = (tab, values = settings, props = {}) => markup(SettingsPanel, {
+  values, loads: { config: { data: values }, appearance: {}, zoom: {} }, target: { tab },
+  onTab: noop, onSave: noop, onError: noop, providers: null, update: {}, preferences: {}, onPreferences: noop, ...props,
+});
 const shown = (html) => new Set([...html.matchAll(/data-setting="([^"]+)"/g)].flatMap((match) => match[1].split(" ")));
 
 // The tab a changedIn names: "Settings, Model details" (and anything after a
@@ -173,6 +175,19 @@ test("every old tab id still opens the right place", () => {
   }
   // An id no tab has opens General rather than nothing.
   assert.match(render("storage"), /<h2 class="settings-panel-title">General<\/h2>/);
+});
+
+test("failed settings reads replace loading text and offer separate retries only where needed", () => {
+  const error = "Unavailable <img src=x>";
+  const loads = { config: { error }, appearance: { error }, zoom: { error } };
+  const general = render("general", null, { loads });
+  assert.doesNotMatch(general, /Loading settings|<img src=x>/);
+  for (const label of ["settings", "your preferences", "text size"]) assert.ok(general.includes(`Retry loading ${label}`));
+  assert.match(general, /id="animate-bots"/);
+  const bots = render("bots", null, { loads });
+  assert.match(bots, /Retry loading settings/);
+  assert.doesNotMatch(bots, /Retry loading text size/);
+  assert.doesNotMatch(render("usage", null, { loads }), /Retry loading settings/);
 });
 
 test("a problem in the settings file is listed above every tab", () => {

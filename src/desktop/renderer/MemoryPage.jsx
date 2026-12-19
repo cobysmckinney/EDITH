@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, memo } from 'react';
+import { LoadError } from './LoadError.jsx';
 import { inputsFor, useSubmission } from './EditorForm.jsx';
 import { Button, PageHeader, Field, Empty, ConfirmButton, CopyButton, ExpandableRow, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
@@ -210,8 +211,10 @@ export function MemoryFilters({ sources, source, onSource, scopes, scope, onScop
 
 // focus: { name, nonce } opens the page on one memory. onOpenSession(id) resumes a saved conversation.
 export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, onChanged, onOpenSession }) {
-  const { data, error, setData, reload } = useLoader(api.memories, refresh);
-  const { data: learning, error: learningError, reload: reloadLearning } = useLoader(api.learning.view, refresh);
+  const memories = useLoader(api.memories, refresh);
+  const lessons = useLoader(api.learning.view, refresh);
+  const { data, setData, reload } = memories;
+  const { data: learning, reload: reloadLearning } = lessons;
   const [query, setQuery] = useState('');
   const [type, setType] = useState('all');
   const [sort, setSort] = useState('newest');
@@ -396,11 +399,8 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
     </PageHeader>
     {editing && !editing.name && <MemoryEditor key="new" memory={null} memories={data ?? []} onSave={save} onCancel={() => setEditing(null)} onDraft={rememberDraft}
       onEditExisting={existing => jumpToMemory(existing.name, { edit: true })} />}
-    {error && <div className="load-error memory-load-error spread">
-      <span>{error}</span>
-      <Button small onClick={reload}>Retry</Button>
-    </div>}
-    {learningError && <p className="load-error">{learningError}</p>}
+    <LoadError request={memories} label="memories" />
+    <LoadError request={lessons} label="suggestions" />
     {suggestions.length > 0 && <section aria-label="Suggested memories">
       <h2 className="section-title">Suggested</h2>
       <div className="rows">{suggestions.map(item => <SuggestedMemory key={item.id} item={item} pending={pendingSuggestions.has(item.id)} onDecide={decide} />)}</div>

@@ -5,7 +5,6 @@
 // search match to reveal. Each request is { ..., nonce } and lasts one visit.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLoader, useStableCallback } from './ui.jsx';
-import { latestOnly } from './latest-only.js';
 import { orion } from './bots-view.js';
 import { USAGE_SETTINGS_TAB, SCHEDULE_PLACE } from './nav-view.js';
 
@@ -17,10 +16,13 @@ const warningList = value => (Array.isArray(value) ? value.filter(item => typeof
 // page: what the window shows (useWorkspaceLayout); openPage shows a page;
 // closeSidebarIfNarrow makes room for it; storeRef: the chat store, current.
 export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef }) {
-  const { data: preferences, setData: setPreferences } = useLoader(api.preferences);
-  const { data: textSize, setData: setTextSize } = useLoader(api.textSize);
-  const [settings, setSettings] = useState(null);
-  const [settingsReads] = useState(latestOnly);
+  const config = useLoader(api.getSettings);
+  const appearance = useLoader(api.preferences);
+  const zoom = useLoader(api.textSize);
+  const loads = useMemo(() => ({ config, appearance, zoom }), [config, appearance, zoom]);
+  const { data: settings, reload: readSettings } = config;
+  const { data: preferences } = appearance;
+  const { data: textSize, setData: setTextSize } = zoom;
   const [settingsError, setSettingsError] = useState('');
   const [pendingSettings, setPendingSettings] = useState([]);
   const [settingsSaved, setSettingsSaved] = useState(false);
@@ -34,7 +36,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   // Problems in the settings file (#756): from the settings Orion read
   // last, or from a chat's request that found them. The sidebar marks Settings.
   const [configWarnings, setConfigWarnings] = useState([]);
-  const receiveSettings = useCallback(view => { setSettings(view); setConfigWarnings(warningList(view?.configWarnings)); }, []);
+  useEffect(() => { if (settings) setConfigWarnings(warningList(settings.configWarnings)); }, [settings]);
   const [composeRequest, setComposeRequest] = useState(null);
   const [revealRequest, setRevealRequest] = useState(null); // { chatId, query, nonce }: a chat opened from History's search, shown at its match
   const [attachRequest, setAttachRequest] = useState(null);
@@ -58,12 +60,8 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
     setSettingsTab(tab ?? (storeRef.current.setupRequired ? 'models' : undefined), anchor);
     setSettingsError('');
     setSettingsSaved(false);
-    const current = settingsReads.start();
-    try {
-      const view = await api.getSettings();
-      if (current()) receiveSettings(view);
-    } catch (error) { if (current()) setSettingsError(error.message); }
-  }, []);
+    return readSettings();
+  }, [readSettings]);
   // Overlay edits in submission order until their own replies arrive.
   // A rejected edit then reveals only that field's last saved value.
   const commit = useStableCallback(async (group, values) => {
@@ -73,13 +71,9 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
     setPendingSettings(pending => [...pending, edit]);
     setSettingsError('');
     try {
-      if (group === 'preferences') setPreferences(await api.setPreferences(values));
+      if (group === 'preferences') appearance.setData(await api.setPreferences(values));
       else if (group === 'textSize') setTextSize(await api.setTextSize(values.size));
-      else {
-        const view = await api.saveSettings(values);
-        settingsReads.start(); // An earlier read may still be on its way.
-        receiveSettings(view);
-      }
+      else config.setData(await api.saveSettings(values));
       setSettingsSaved(true);
       return true;
     } catch (error) { setSettingsError(error.message); return false; }
@@ -128,10 +122,6 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   useEffect(() => { if (page !== 'memory') setMemoryFocus(null); }, [page]);
   // /help and /docs in the shown chat open Help instead of filling the
   // conversation. /schedule opens Tasks for the selected bot.
-  useEffect(() => {
-    const current = settingsReads.start();
-    api.getSettings().then(view => { if (current()) setConfigWarnings(warningList(view?.configWarnings)); }, () => {});
-  }, []);
   useEffect(() => api.chats.onEvent(event => {
     if (event?.type === 'config-warnings') { setConfigWarnings(warningList(event.warnings)); return; }
     if (event?.type === 'open-schedule' && event.chatId === storeRef.current.selectedChatId) {
@@ -144,7 +134,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   }), []);
 
   return {
-    navigate, settings, displayed, settingsError, settingsSaved, configWarnings, saving: pendingSettings.length > 0,
+    navigate, loads, displayed, settingsError, settingsSaved, configWarnings, saving: pendingSettings.length > 0,
     settingsTarget, setSettingsTab, saveSettings, savePreferences, setTextSize, chooseTextSize,
     composeRequest, compose, consumeCompose, revealRequest, revealIn, consumeReveal, attachRequest, requestAttach,
     botFocus, showBots, memoryFocus, showMemory, helpRequest, showHelp, historySearch, searchHistory,

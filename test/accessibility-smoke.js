@@ -515,6 +515,26 @@ async function checkThemeChanges() {
   } finally { await js(`${calls}.restore()`); }
 }
 
+// A failed read must leave the rule editor locked until the list is known.
+// Double-clicking Retry makes one request and never submits a rule.
+async function checkRulesRetry() {
+  const calls = 'window.a11yDemo.calls';
+  const retry = "document.querySelector('#settings-permissions .load-error button')";
+  const add = "document.querySelector('#settings-permissions .settings-group-head button')";
+  await js("window.a11yDemo.holdRequests('rules')");
+  try {
+    await js("document.getElementById('settings-tab-permissions').click()");
+    await until(`${calls}.length === 1`, 'read saved rules');
+    await js(`${calls}[0](null)`);
+    await until(`${retry} && ${add}?.disabled`, 'offer a retry before editing rules');
+    await check('settings: retry rules', { from: 'place-back', required: ['#settings-permissions .load-error button'] });
+    await js(`${retry}.click(); ${retry}.click()`);
+    await until(`${calls}.length === 2 && ${retry}?.disabled`, 'one retry in progress');
+    await js(`${calls}.restore(); window.orion.permissions().then(value => ${calls}[1](value))`);
+    await until(`!${retry} && !${add}.disabled`, 'the loaded list can be edited');
+  } finally { await js(`${calls}.restore()`); }
+}
+
 async function checkSettingsSearch() {
   const size = window.getContentSize();
   window.setContentSize(320, 430);
@@ -949,7 +969,8 @@ async function run() {
     }
     const tabs = await js("[...document.querySelectorAll('.settings-tabs [role=tab]')].map(tab => tab.id)");
     for (const tab of tabs) {
-      await js(`document.getElementById(${JSON.stringify(tab)}).click()`);
+      if (tab === 'settings-tab-permissions') await checkRulesRetry();
+      else await js(`document.getElementById(${JSON.stringify(tab)}).click()`);
       await until(`document.getElementById(${JSON.stringify(tab)})?.getAttribute('aria-selected') === 'true'`, `${tab} opens`);
       await check(`settings: ${tab.replace(/^settings-tab-/, '')}`);
       if (tab === 'settings-tab-general') {

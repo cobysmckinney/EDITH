@@ -827,6 +827,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .page-note button { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .section-title { margin: 26px 0 8px; font-size: var(--t-ui); font-weight: 600; color: var(--muted); }
 .load-error { padding: 12px 14px; border-radius: var(--radius); background: var(--danger-tint); color: var(--danger); }
+.load-error.spread { flex-wrap: wrap; gap: 8px 12px; overflow-wrap: anywhere; }
 .load-error + .load-error, .load-error + .rows { margin-top: 12px; }
 /* A part of the window that hit an error (ErrorBoundary.jsx); an overlay's shows as a card. */
 .view-error { gap: 10px 14px; margin: 12px; padding: 12px 14px; border-radius: var(--radius); background: var(--danger-tint); color: var(--danger); font-size: var(--t-ui); }
@@ -867,7 +868,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .session-delete.armed, .session-delete.armed:hover:not(:disabled) { width: auto; padding: 0 9px; background: var(--danger-tint); color: var(--danger); font-size: var(--t-small); white-space: nowrap; }
 
 .rows { display: flex; flex-direction: column; }
-.rows > .row + .row, .settings-card > * + * { border-top: 1px solid var(--line); }
+.rows > .row + .row, .settings-card > * + :where(:not(.load-error)) { border-top: 1px solid var(--line); }
 .row-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 12px; border-radius: var(--radius); text-align: left; }
 .row-head:hover { background: var(--hover); }
 .row-head > svg:last-child { flex: none; color: var(--faint); transform: rotate(-90deg); }
@@ -1210,7 +1211,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .settings-group-head h3 { font-size: var(--t-body); font-weight: 600; color: var(--ink); }
 .settings-group-head p { margin-top: 3px; color: var(--faint); font-size: var(--t-ui); line-height: 1.45; max-width: 46em; }
 .settings-group-head > button { flex-shrink: 0; }
-.settings-card > * { padding: 15px 0; }
+.settings-card > :where(:not(.load-error)) { padding: 15px 0; }
 .settings-card > .editor { margin: 0; border-inline: 0; border-bottom: 0; border-radius: 0; background: var(--ground); }
 .settings-card > p, .settings-card > .page-note { margin: 0; }
 .settings-empty { color: var(--faint); font-size: var(--t-ui); }
@@ -1965,7 +1966,6 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .memory-notice-attention { border-left: 3px solid var(--attention); }
 .memory-notice-text { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 .memory-notice-actions { gap: 6px; }
-.memory-load-error { flex-wrap: wrap; gap: 8px 12px; }
 .memory-inline-editor { margin: 4px 0 0; padding: 16px; border: 1px solid var(--line); background: var(--ground); }
 .memory-file { margin: 8px 0 0; overflow-wrap: anywhere; }
 .memory-file code { font-family: var(--mono); color: var(--muted); }
