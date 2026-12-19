@@ -13,6 +13,7 @@ import { createFileRecord } from './turn-files.js';
 import { isArtifactType } from '../artifacts/kinds.js';
 import { ARTIFACT_ID } from '../artifacts/store.js';
 import { configWarningList } from './config-warnings.js';
+import { botKnowledge } from '../bot-knowledge.js';
 
 // A subagent's report counts as a failed step when it failed or was stopped.
 function stepFailed(result) {
@@ -95,7 +96,9 @@ const LEARNED_KINDS = new Set(['skill', 'memory', 'merge', 'archive', 'curator',
 export function learnedNotice(notice, id) {
   const text = (value, limit) => (typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, limit) : '');
   return {
-    id, kind: LEARNED_KINDS.has(notice.kind) ? notice.kind : 'skill', status: notice.status === 'queued' ? 'queued' : 'applied',
+    // Undo always addresses the bot that learned it, including after a
+    // chat was detached or the user switched away during a review.
+    id, botId: botKnowledge().id, kind: LEARNED_KINDS.has(notice.kind) ? notice.kind : 'skill', status: notice.status === 'queued' ? 'queued' : 'applied',
     action: text(notice.action, 20), name: text(notice.name, 64), version: Number.isSafeInteger(notice.version) ? notice.version : null,
     suggestionId: text(notice.suggestionId, 40) || null, text: text(notice.text, 300),
   };

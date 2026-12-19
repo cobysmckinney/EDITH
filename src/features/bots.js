@@ -62,14 +62,14 @@ const definitions = [
     // approval mode (#993). Unattended runs other than the bot's own are
     // refused (assessUnattended).
     ["id", "notebook"], { approval: (args) => (isBotId(args?.id) && getActiveBotRun() === args.id ? "never" : undefined), evidence: false }),
-  definition("bot_delete", "Delete a bot, its scheduled tasks, notebook and run records. Saved conversations move to History. Confirm first.", ID, ["id"], {
+  definition("bot_delete", "Delete a bot, its scheduled tasks, notebook, personal skills, memories and run records. Saved conversations stay on disk. Confirm first.", ID, ["id"], {
     approval: "always",
     approvalDetail: args => {
       const bot = requireBot(args.id);
       const check = botRemovalCheck(bot);
       const count = check();
       deletionReviews.set(args, check);
-      return { approval_text: `Delete ${bot.name} and its ${count} scheduled ${count === 1 ? "task" : "tasks"}? Its notebook and run records will also be removed. Saved messages stay in History.` };
+      return { approval_text: `Delete ${bot.name} and its ${count} scheduled ${count === 1 ? "task" : "tasks"}? Its notebook, personal skills, memories and run records will also be removed. Saved messages stay on disk.` };
     },
   }),
 ];
