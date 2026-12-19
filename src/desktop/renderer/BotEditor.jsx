@@ -3,6 +3,7 @@ import { Icon } from './Icons.jsx';
 import { Button, FormError, Field, Toggle, SettingRow, SettingsGroup } from './ui.jsx';
 import { EditorForm, useFields, useSubmission } from './EditorForm.jsx';
 import { MAIN_BOT } from './bot-appearance.js';
+import { taskCount, taskCountText } from './bots-view.js';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor, AvatarPicker } from './AvatarPicker.jsx';
 import { WhenFields } from './ScheduleParts.jsx';
@@ -45,7 +46,7 @@ function Starters({ selected, onChoose }) {
 
 // Drafts stay here until Save. A profile edit never rewrites a task or
 // reschedules the original mission, even when another process changed it.
-export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplicate }) {
+export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplicate, onRemove }) {
   const { lookFor } = useBotProfiles();
   const { values: form, setValues: setForm, input } = useFields(() => editorForm(entry, lookFor, duplicate));
   const [expanded, setExpanded] = useState(false);
@@ -55,7 +56,10 @@ export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplic
   return <>
     <EditorForm className="bot-editor" onSubmit={() => onSave({ ...form, name: form.name.trim(), instructions: form.instructions.trim() || DEFAULT_MISSION })}
       onCancel={onCancel} submitLabel={creating ? 'Create bot' : 'Save changes'}
-      actions={!creating && onDuplicate && <Button variant="text" className="duplicate" icon="copy" iconSize={16} onClick={onDuplicate}>Duplicate</Button>}>
+      actions={!creating && <>
+        <Button variant="text" className="duplicate" icon="copy" iconSize={16} onClick={onDuplicate}>Duplicate</Button>
+        <Button variant="text" icon="trash" className="delete-profile" onClick={onRemove}>Delete bot</Button>
+      </>}>
       {creating && <Starters selected={form.label} onChoose={change} />}
       {duplicate && <p className="page-note">The copy starts with a fresh notebook, no messages or scheduled tasks, and Asks first for unattended runs.</p>}
       <div className="bot-form">
@@ -85,6 +89,22 @@ export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplic
       <AvatarEditor name={form.name} initial={form.look} onCancel={closePreview} onSave={look => { change({ look }); closePreview(); }} />
     </EditorDialog>}
   </>;
+}
+
+export function DeleteBotDialog({ bot, onDelete, onCancel }) {
+  const [clear, setClear] = useState(false);
+  const tasks = taskCount(bot);
+  const label = `Delete ${bot.name}?`;
+  return <EditorDialog label={label} className="task-dialog" onCancel={onCancel}>
+    <EditorForm className="delete-bot" onCancel={onCancel} submitVariant="danger" submitLabel="Delete bot" savingLabel="Deleting…"
+      onSubmit={() => onDelete({ tasks, clearBrowser: Boolean(clear && bot.hasPrivateBrowser) })}>
+      <div className="profile-header"><h2><BotAvatar id={bot.id} size={36} />{label}</h2></div>
+      <p className="row-text">This stops work in progress and deletes {tasks ? `${taskCountText(bot)}, the notebook and run records` : 'the notebook and run records'}.</p>
+      <p className="row-text">Saved messages move to History. Files and shared sign-ins stay on this computer.</p>
+      {bot.hasPrivateBrowser && <Toggle id="delete-bot-browser" label="Clear this bot’s separate browser" checked={clear} onChange={setClear}
+        description="Sign out of websites and clear site data, cache and browsing history for this bot only." />}
+    </EditorForm>
+  </EditorDialog>;
 }
 
 function ComputerOptions({ settings, onChange, disabled }) {

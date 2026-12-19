@@ -53,8 +53,10 @@ export function botRoster(data, jobs) {
   return { bots, mainBot, entries, profiles };
 }
 
+export const taskCount = bot => (bot.tasks?.length ?? 0) + Number(Boolean(bot.schedule));
+
 export function taskCountText(bot, empty = 'No scheduled tasks') {
-  const count = (bot.tasks?.length ?? 0) + Number(Boolean(bot.schedule));
+  const count = taskCount(bot);
   return count === 0 ? empty : count === 1 ? '1 task' : `${count} tasks`;
 }
 

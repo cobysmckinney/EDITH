@@ -1093,9 +1093,9 @@ function installDataHandlers() {
   handle('bot-notebook-history', id => bots.notebookHistoryView(id));
   handle('bot-folder', id => openWorkingFolder(bots.botFolder(id)));
   handle('bot-action', async (id, action, payload) => {
-    // Deleting a bot closes its chat first; its conversations move to History.
-    if (action === 'remove' && bots.validBotId(id)) await chats.closeBot(id);
-    const view = await bots.botActionFromDesktop(id, action, payload, action === 'computer' ? chats.computerChange(id) : undefined);
+    const controls = action === 'remove' ? { closeBot: chats.closeBot, clearBotProfile: browser.clearBotProfile }
+      : action === 'computer' ? chats.computerChange(id) : undefined;
+    const view = await bots.botActionFromDesktop(id, action, payload, controls);
     if (action === 'remove') sendSessions();
     return withBackground(view);
   });

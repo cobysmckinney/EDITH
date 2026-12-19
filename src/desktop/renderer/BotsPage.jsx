@@ -1,9 +1,9 @@
 import React, { useContext, useEffect, useRef, useState, memo } from 'react';
 import { Markdown } from './Markdown.jsx';
-import { Button, FormError, ConfirmButton, Empty, ExpandableRow, NavigationContext, SearchField, useMinute, whenLabel } from './ui.jsx';
+import { Button, FormError, Empty, ExpandableRow, NavigationContext, SearchField, useMinute, whenLabel } from './ui.jsx';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor } from './AvatarPicker.jsx';
-import { BotEditor, Computer, EditorDialog, TaskEditor } from './BotEditor.jsx';
+import { BotEditor, Computer, DeleteBotDialog, EditorDialog, TaskEditor } from './BotEditor.jsx';
 import { RunControls, ScheduleReports, SchedulerLine, NotebookDiff, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { ScheduleRow } from './ScheduleRow.jsx';
 import { scheduleLoadError, describeSchedule, isHealthJob } from './schedule-view.js';
@@ -92,10 +92,9 @@ function Upcoming({ entries, onShow }) {
 
 const VIEWS = [['all', 'Bots'], ['tasks', 'Tasks'], ['upcoming', 'Upcoming']];
 
-function ProfileRow({ bot, chat, focused, onChat, onEdit, onTeach, onAction }) {
+function ProfileRow({ bot, chat, focused, onChat, onEdit, onTeach, onRemove }) {
   const primary = bot.id === orion.id;
   const presence = botPresence(bot, chat, whenLabel);
-  const count = bot.tasks.length;
   const results = bot.unreadReports;
   return <ExpandableRow icon={<BotAvatar id={bot.id} size={44} state={presence.state} />} data-bot-id={bot.id}
     focused={focused} onSelect={() => onChat(bot.id)} detailsLabel={`More about ${bot.name}`}
@@ -113,8 +112,7 @@ function ProfileRow({ bot, chat, focused, onChat, onEdit, onTeach, onAction }) {
         <Button small icon="bot" onClick={() => onTeach(bot)}> Teach bot</Button>
         <Button small icon="copy" onClick={() => onEdit(bot.id, 'duplicate')}> Duplicate</Button>
         <Button variant="text" onClick={() => onEdit(bot.id, 'runs')}>Run history</Button>
-        <ConfirmButton confirmLabel={count ? `Delete bot and ${count} ${count === 1 ? 'task' : 'tasks'}` : 'Confirm delete'}
-          onConfirm={() => onAction(bot.id, 'remove')}>Delete bot</ConfirmButton>
+        <Button small variant="danger" onClick={() => onRemove(bot.id)}>Delete bot</Button>
       </div>
     </>}
   </ExpandableRow>;
@@ -155,6 +153,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
   const [query, setQuery] = useState('');
   const { target, section, nonce, view = 'all' } = focus ?? {};
   const [draft, setDraft] = useState(null);
+  const [removing, setRemoving] = useState(null);
   const editorNumber = useRef(0);
   const closeTask = () => setDraft(null);
   const editTask = (entry, owner, chooseOwner = false) => {
@@ -173,6 +172,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
   const { entries, profiles } = bots;
   const entry = entries.find(item => item.id === target);
   const profile = profiles.find(bot => bot.id === target);
+  const review = removing && profiles.find(bot => bot.id === removing);
   const save = async ({ name, instructions, approvalMode, look, computer }) => {
     const fields = { name, mission: instructions, approvalMode };
     const creating = target === 'new' || section === 'duplicate';
@@ -205,9 +205,15 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
   const act = async (id, action, payload) => {
     try {
       bots.setData(await api.bots.action(id, action, payload));
-      if (action === 'remove') saveLook(id, null);
-      if (action === 'remove' || action === 'computer') await tasks.reload();
+      if (action === 'computer') await tasks.reload();
     } catch (problem) { onError(problem); throw problem; }
+  };
+  const removeBot = async options => {
+    bots.setData(await api.bots.action(removing, 'remove', options));
+    saveLook(removing, null);
+    tasks.reload();
+    setRemoving(null);
+    if (section && current.current === focus) onShow(null, 'all');
   };
   const quietAct = (id, action, payload) => act(id, action, payload).catch(() => {});
   const taskAct = async (id, action) => {
@@ -238,7 +244,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
         </div>}
       </AvatarEditor>
       : <BotEditor entry={entry} duplicate={section === 'duplicate'} limits={limits} onSave={save} onCancel={onCancel}
-          onDuplicate={() => onEdit(target, 'duplicate')} />;
+          onDuplicate={() => onEdit(target, 'duplicate')} onRemove={() => setRemoving(target)} />;
     if (target === 'new' || ['duplicate', 'appearance'].includes(section)) return form;
     return <BotDetails bot={profile} section={section} profile={form} onComputer={act} onEditTask={editTask} onAction={quietAct}
       onOpenSession={onOpenSession} notebook={!main && <Notebook bot={profile} limits={limits} onAction={act} />}>
@@ -271,10 +277,11 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
         : shown.length ? <div className="rows">
           {shown.map(({ item }) => <ProfileRow key={item.id} bot={item} focused={target === item.id ? nonce : 0}
             chat={botChatOf(list, item.id)} onChat={item.id === orion.id ? onMain : onChat} onEdit={onEdit}
-            onTeach={onTeach} onAction={quietAct} />)}
+            onTeach={onTeach} onRemove={setRemoving} />)}
         </div> : <Empty title="Nothing matches">Try other words.</Empty>}
       {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={entries.length} rename={botsPageNotice} />}
     </>}
+    {review && <DeleteBotDialog bot={review} onDelete={removeBot} onCancel={() => setRemoving(null)} />}
     {draft && <EditorDialog key={draft.number} className="task-dialog" label={draft.entry ? 'Edit task' : 'New task'} onCancel={closeTask}>
       <TaskEditor {...draft} onSave={saveTask} onCancel={closeTask} choices={draft.chooseOwner && profiles} onOwner={owner => setDraft({ ...draft, owner })} />
     </EditorDialog>}

@@ -3,13 +3,14 @@
 // never trusted.
 import { isRecord as record } from '../is-record.js';
 import {
-  listBots, findBot, createBotAsync, updateBotAsync, changeBotComputer, queueBotRunAsync, deleteBotAsync, writeNotebookAsync, restorePreviousNotebookAsync, restoreNotebookVersionAsync, notebookHistory,
+  listBots, tasksOf, findBot, createBotAsync, updateBotAsync, changeBotComputer, queueBotRunAsync, deleteBotAsync, writeNotebookAsync, restorePreviousNotebookAsync, restoreNotebookVersionAsync, notebookHistory,
   notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReportedAsync, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
 import { intactJobs, readJobs } from '../schedule.js';
 import { ownerOf } from '../bot-tasks.js';
-import { botComputer, checkBotFolder, computerSettings } from '../bot-computer.js';
+import { botComputer, checkBotFolder, computerSettings, checkProfileKey } from '../bot-computer.js';
+import { hasBotProfile } from './browser-profiles.js';
 import { listSessions } from '../sessions.js';
 import { schedulerView, shortText, jobModeView, jobTimingView, editorApprovalMode } from './data.js';
 
@@ -93,6 +94,7 @@ function botView(bot, jobs) {
     ...jobTimingView(bot), computer: computerSettings(bot), ...(folderUnavailable ? { folderUnavailable } : {}),
     lastStatus: bot.last_status, lastError: typeof bot.last_error === 'string' ? bot.last_error : null,
     lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null, ...jobModeView(bot),
+    ...(hasBotProfile(bot.computer?.key) ? { hasPrivateBrowser: true } : {}),
     notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,
     recentRuns: recentRuns(bot.id, 8, jobs), teachPrompt: botTeachPrompt(),
     // Run reports the bot's chat has not been given yet (it gets them when it opens).
@@ -128,17 +130,38 @@ export async function createBotFromDesktop(fields, workspace) {
   return { ...botsView(), created: bot.id };
 }
 
+// Review the current task list before closing the bot. The renderer
+// chooses whether to sign out, never which profile to clear.
+function removalProfile(bot, review) {
+  if (review == null) return null;
+  if (!record(review) || typeof review.clearBrowser !== 'boolean' || !Number.isSafeInteger(review.tasks)) throw new Error('Invalid bot removal.');
+  const jobs = readJobs();
+  if (tasksOf(bot.id, jobs).length + Number(Boolean(bot.schedule)) !== review.tasks) {
+    throw new Error('The task list changed. Review this bot’s tasks before deleting it.');
+  }
+  if (!review.clearBrowser) return null;
+  const key = checkProfileKey(bot.computer?.key);
+  if (listBots(jobs).some(other => other.id !== bot.id && other.computer?.key === key)) throw new Error('Another bot uses this browser profile.');
+  return key;
+}
+
 // action: run | pause | resume | remove | edit (payload: fields) |
 // notebook (payload: text) | restore-notebook (payload: null, or the version
 // of the notebook a chat notice was about, when its Undo asks) |
 // restore-notebook-version (payload: a version number from the history)
-export async function botActionFromDesktop(id, action, payload, { checkIdle, computerChanged } = {}) {
-  if (!validBotId(id) || !findBot(id)) throw new Error('That bot no longer exists.');
+export async function botActionFromDesktop(id, action, payload, { checkIdle, computerChanged, closeBot, clearBotProfile } = {}) {
+  const bot = validBotId(id) && findBot(id);
+  if (!bot) throw new Error('That bot no longer exists.');
   if (action === 'run') await queueBotRunAsync(id);
   else if (action === 'pause') await updateBotAsync(id, { enabled: false });
   else if (action === 'resume') await updateBotAsync(id, { enabled: true });
-  else if (action === 'remove') await deleteBotAsync(id);
-  else if (action === 'computer') {
+  else if (action === 'remove') {
+    const profile = removalProfile(bot, payload);
+    if (profile && !clearBotProfile) throw new Error('The bot’s browser is unavailable.');
+    await closeBot?.(id);
+    if (profile) await clearBotProfile(profile);
+    await deleteBotAsync(id);
+  } else if (action === 'computer') {
     const updated = await changeBotComputer(id, payload, checkIdle);
     computerChanged?.(defaultFolder(updated));
   } else if (action === 'timing') {

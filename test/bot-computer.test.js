@@ -9,7 +9,7 @@ const { home, workspace, root } = fixtureHome("bot-computer", { workspace: true 
 const bots = await import("../src/bots.js");
 const schedule = await import("../src/schedule.js");
 const { botComputer, checkProfileKey, childDirectory, withComputer, isManagedFolder } = await import("../src/bot-computer.js");
-const { SCHEDULE_PATH } = await import("../src/constants.js");
+const { SCHEDULE_PATH, BROWSER_PROFILE_DIR } = await import("../src/constants.js");
 const api = await import("../src/desktop/bots-data.js");
 const { createBrowserProfiles } = await import("../src/desktop/browser-profiles.js");
 const { createVisitStore } = await import("../src/browser/visits.js");
@@ -163,9 +163,49 @@ test("tab scopes share a profile only with their own runs or by explicit choice"
   assert.deepEqual(second.cleared, []);
   assert.deepEqual(main.cleared, []);
   assert.deepEqual([...timelines], [["chat:two", [2]]]);
+  profiles.end("chat:one");
+  await assert.rejects(profiles.clearBot(one.profile), /still in use/, "the scheduled run still owns this session");
   profiles.end("run:a");
   assert.throws(() => profiles.session("run:a"), /closed/);
+  await assert.rejects(profiles.clearBot(null), /Invalid browser profile/);
+  await assert.rejects(profiles.clearBot("../shared"), /Invalid browser profile/);
+  const clearing = profiles.clearBot(one.profile);
+  assert.throws(() => profiles.session("chat:one"), /being cleared/);
+  await clearing;
+  assert.deepEqual(first.cleared, ["storage", "cache", "storage", "cache"]);
+  assert.deepEqual(second.cleared, []);
+  assert.deepEqual(main.cleared, []);
   profiles.dispose(() => {});
+});
+
+test("removing a bot can clear only its own browser, including after switching to shared", async () => {
+  const bot = make("Removal"), other = make("Keep");
+  const task = add(bot);
+  const profile = bot.computer.key;
+  const fields = { tasks: 1, clearBrowser: true };
+  const removed = [];
+  const controls = { closeBot: id => removed.push(id), clearBotProfile: key => removed.push(key) };
+  const view = () => api.botsView().bots.find(item => item.id === bot.id);
+  const remove = (review, hooks = controls) => api.botActionFromDesktop(bot.id, "remove", review, hooks);
+  assert.ok(!view().hasPrivateBrowser);
+  mkdirSync(BROWSER_PROFILE_DIR, { recursive: true });
+  childDirectory(BROWSER_PROFILE_DIR, "bots", profile, "sites");
+  assert.equal(view().hasPrivateBrowser, true);
+  await api.botActionFromDesktop(bot.id, "computer", shared);
+  assert.equal(view().hasPrivateBrowser, true);
+  assert.ok(!JSON.stringify(view()).includes(profile));
+  await assert.rejects(remove({ ...fields, clearBrowser: other.computer.key }), /Invalid bot removal/);
+  await assert.rejects(remove({ ...fields, tasks: 0 }), /task list changed/);
+  await assert.rejects(remove(fields, {}), /browser is unavailable/);
+  assert.deepEqual(removed, [], "a rejected review never closes the bot");
+  await assert.rejects(remove(fields, { clearBotProfile: async () => { throw new Error("in use"); } }), /in use/);
+  assert.ok(view() && schedule.findJob(task.id), "leave the bot available for a retry");
+  await remove(fields);
+  assert.deepEqual(removed, [bot.id, profile]);
+  assert.ok(!view() && !schedule.findJob(task.id));
+  assert.ok(existsSync(bot.workspace) && bots.findBot(other.id));
+  await api.botActionFromDesktop(other.id, "remove", { tasks: 0, clearBrowser: false }, controls);
+  assert.deepEqual(removed, [bot.id, profile, other.id]);
 });
 
 test("switching back during a profile write keeps new visits visible and never restores a cleared list", async () => {

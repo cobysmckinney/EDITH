@@ -18,6 +18,11 @@ function wrap(value) {
     return () => { listeners.delete(callback); off(); };
   };
   value.saveProvider = async (fields) => ({ providers: [{ id: 'a11y-check', name: fields.name, kind: fields.kind, models: [fields.model] }] });
+  const profiles = value.bots.view;
+  value.bots.view = async () => {
+    const data = await profiles();
+    return { ...data, bots: data.bots.map(bot => ({ ...bot, hasPrivateBrowser: true })) };
+  };
   const overview = value.overview;
   value.overview = async (...args) => {
     const data = await overview(...args);

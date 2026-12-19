@@ -85,7 +85,12 @@ specialist's task has a `botId`, and its reports and notifications lead to
 that bot. A `bots.action` of `profile` changes name, instructions and default
 run mode. A `timing` action changes only the original mission's schedule
 (text, or null to stop scheduling it). Removing a profile stops and removes
-its own tasks, leaving saved conversations in History.
+its own tasks, leaving saved conversations in History. The desktop sends
+`remove` with `{ tasks, clearBrowser }` after review. The count includes
+the original mission if scheduled. An outdated count aborts the request.
+`hasPrivateBrowser: true` means a dedicated profile exists, including one
+left after switching to shared. Only an explicit `clearBrowser: true` also
+clears that dedicated profile. Its key stays in main.
 
 A profile has a `workspace` and `computer: { ownFolder, ownBrowser }`.
 `folderUnavailable: true` means its managed folder cannot be used.

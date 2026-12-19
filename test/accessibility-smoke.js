@@ -124,7 +124,7 @@ async function reflow(screen) {
     const overflow = await js(`(() => {
       // The app shell clips overflow. A page can be too wide even when
       // the document itself has no horizontal scrollbar.
-      const root = [...document.querySelectorAll('html, .app-shell, .workspace, .place, .page')].find(el => el.scrollWidth > el.clientWidth + 1);
+      const root = [...document.querySelectorAll('html, .app-shell, .workspace, .place, .page, dialog[open]')].find(el => el.scrollWidth > el.clientWidth + 1);
       if (!root) return '';
       const edge = root.getBoundingClientRect().right;
       const wide = [...root.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > edge + 1 && node.getClientRects().length)
@@ -516,6 +516,18 @@ async function checkBotProfiles() {
     await click(selector);
     await until(`document.querySelector('${selector}').getAttribute('aria-pressed') === 'true'`, 'the selected section');
     await check('bot ' + await js(`document.querySelector('${selector}').textContent`), { from: 'place-back' });
+    if (index === 1) {
+      await js("document.querySelector('.delete-profile').focus()");
+      await press(' ', 32);
+      await until("document.activeElement.id === 'delete-bot-browser'", 'review starts on the optional switch, away from Delete');
+      await press(' ', 32);
+      await until("document.getElementById('delete-bot-browser').checked", 'only the separate browser is selected');
+      const size = window.getContentSize();
+      window.setContentSize(660, 860);
+      try { await check('delete bot review', { keys: false }); } finally { window.setContentSize(...size); }
+      await press('Escape', 27);
+      await until("!document.querySelector('dialog[open]') && document.activeElement.matches('.delete-profile')", 'Escape keeps the bot and returns focus');
+    }
     if (index === 2) {
       await js("document.getElementById('new-task').focus()");
       await press(' ', 32);

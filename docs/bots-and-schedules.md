@@ -19,7 +19,9 @@ New specialists start with a separate working folder and browser profile. Older 
 - **Browser profile** keeps website sign-ins and browsing history together. Open **Browser** while messaging the bot to sign in yourself. Sharing Orion's profile gives this bot and its tasks access to the same signed-in sites as Orion and any other bots using that profile. Bookmarks are shared by everyone. Each task gets fresh tabs and closes them when it finishes.
 - **Permissions** come from the user account running Orion. These settings organize files and website sessions. All bots still run on your device and can access files allowed by your account and Orion's tools. They share system resources, connections and installed skills.
 
-Finish any work in progress before switching. Saving closes the bot's tabs and stops its active browser downloads. Switching back restores its previous folder and browser profile. Renaming or deleting the bot leaves its files in place. To sign out of sites before deleting a specialist, clear its browser data while its separate profile is selected. Clearing data in a shared profile signs out everyone using it.
+Finish any work in progress before switching. Saving closes the bot's tabs and stops its active browser downloads. Switching back restores its previous folder and browser profile. Renaming or deleting the bot leaves its files in place. Clearing data in a shared profile signs out everyone using it.
+
+To remove a specialist, choose **Manage → Profile → Delete bot**. Review the task count and what will be kept. If the bot has used a separate browser, you can clear its site data, cache and browsing history here, even after switching to shared sign-ins. Shared browser data stays in place.
 
 ## Scheduled tasks
 

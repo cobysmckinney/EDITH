@@ -1780,6 +1780,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   return {
     user, run, describe, pageSite, view, waitingChats, pausedChats, showChat,
+    clearBotProfile: profiles.clearBot,
     // The window whose Browser panel shows the active tab (null: none).
     attachWindow(window) {
       mainWindow = window;

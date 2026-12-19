@@ -944,7 +944,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .bots-page h2, .avatar-editor h2 { font-size: var(--t-title); overflow-wrap: anywhere; }
 .bot-sections { margin: 18px 0 20px; }
 .bot-sections button { height: 32px; font-size: var(--t-ui); padding-inline: 16px; }
-.editor.bot-editor { background: transparent; padding: 0; margin: 0; }
+.editor.bot-editor, .editor.delete-bot { background: transparent; padding: 0; margin: 0; }
 .bot-starters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
 .bot-starters button, .avatar-shapes button, .avatar-expressions button {
   display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 12px;
@@ -967,7 +967,10 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .bot-editor .editor-actions, .avatar-editor .editor-actions {
   align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 20px; margin-top: 24px;
 }
-.duplicate { margin-right: auto; }
+.delete-profile { margin-right: auto; }
+.delete-profile:hover { color: var(--danger); }
+.delete-bot .row-text + .row-text { margin-top: 8px; }
+.delete-bot .setting-toggle { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
 
 /* One palette for a new bot, a profile and the full motion preview. */
 .avatar-dialog, .task-dialog {
@@ -1195,7 +1198,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .subagent-description { margin-top: 3px; line-height: 1.45; }
 .subagent-head .row-sub { color: var(--faint); font-size: var(--t-small); }
 .subagent-tools { overflow-wrap: anywhere; }
-.editor-actions .danger-button { margin-right: auto; }
+.editor-actions .danger-button:not([type="submit"]) { margin-right: auto; }
 
 /* Activity drawer: on demand. Context, usage and the log scroll; debug packs
    stay at the foot. */
