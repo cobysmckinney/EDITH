@@ -4,9 +4,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 import { join, resolve } from "node:path";
 import { downloadBuffer } from "../src/update/transport.js";
 import { generateReleaseKeyPair, signRelease, verifyRelease } from "../src/update/signing.js";
@@ -122,7 +122,7 @@ test("channel manifests list every file safely and expire", () => {
   const duplicate = channelRelease({ "src/main.js": "a" }, { files: [["src/main.js", sha(Buffer.from("a")), 1], ["SRC/Main.js", sha(Buffer.from("a")), 1]] });
   assert.throws(() => parseChannelManifest(duplicate.bytes, "stable"), /twice/);
   const noMain = channelRelease({ "README": "docs" });
-  assert.throws(() => parseChannelManifest(noMain.bytes, "stable"), /does not contain Wingman/);
+  assert.throws(() => parseChannelManifest(noMain.bytes, "stable"), /does not contain Orion/);
   const badModules = channelRelease({ "src/main.js": "a" }, { modules: { fingerprint: "a".repeat(64), builds: { "win32-x64": { file: "../x.zip", size: 1, sha256: "b".repeat(64) } } } });
   assert.throws(() => parseChannelManifest(badModules.bytes, "stable"), /invalid values/);
   // The source archive is optional, and named by its own SHA-256.
@@ -144,8 +144,7 @@ function archivedRelease(files, { archived = files, ...options } = {}) {
 }
 
 test("a release with a source archive stages from that one download, checked file by file", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-source-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-update-source-", t);
   installedCopy(root, { files: { "src/same.js": "// unchanged" } });
   const files = { "src/main.js": "// new main", "src/same.js": "// unchanged", "src/empty.txt": "", "docs/a b.txt": "spaced",
     "scripts/run.cmd": "@echo off\r\n", "package-lock.json": lockText(), "package.json": JSON.stringify({ version: "5.2.0" }) };
@@ -182,8 +181,7 @@ test("a release with a source archive stages from that one download, checked fil
 });
 
 test("checking a channel verifies its manifest and picks the newer of beta and stable", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-check-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-update-check-", t);
   installedCopy(root);
   const stable = channelRelease({ "src/main.js": "// stable" });
   const beta = channelRelease({ "src/main.js": "// beta" }, { channel: "beta", commit: "beefbeef1234", releasedAt: "2026-11-26T10:00:00Z" });
@@ -197,20 +195,19 @@ test("checking a channel verifies its manifest and picks the newer of beta and s
   server.files["channels/beta.json"] = channelRelease({ "src/main.js": "// old beta" }, { channel: "beta", commit: "beefbeef1234", releasedAt: "2026-11-20T10:00:00Z" }).bytes;
   server.files["channels/beta.json.sig"] = Buffer.from(signRelease(server.files["channels/beta.json"], keys.privateKey));
   assert.equal((await checkChannel(root, "beta", options)).latest.commit, "abcdef123456", "a newer stable reaches beta users too");
-  await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS, signatureRetryMs: 0 }), /not signed by the Wingman release key/);
+  await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS, signatureRetryMs: 0 }), /not signed by the Orion release key/);
   await assert.rejects(channelManifest("stable", { ...options, now: Date.parse("2027-06-01T00:00:00Z") }), /expired on 2027-05-01/);
   // A server with no channel manifest has no release.
   const empty = await releaseServer(t, {});
   assert.equal(await channelManifest("stable", { baseUrl: empty.baseUrl, publicKeys: [keys.publicKey] }), null);
   assert.equal(await channelManifest("beta", { baseUrl: empty.baseUrl, publicKeys: [keys.publicKey] }), null);
-  await assert.rejects(checkChannel(root, "stable", { baseUrl: empty.baseUrl, publicKeys: [keys.publicKey] }), /No Wingman release has been published/);
+  await assert.rejects(checkChannel(root, "stable", { baseUrl: empty.baseUrl, publicKeys: [keys.publicKey] }), /No Orion release has been published/);
   assert.match(installBlocker({ checkout: true }, { EDITH_NODE: "node" }), /git checkout/);
   assert.match(installBlocker({ checkout: false }, {}), /shortcut/);
 });
 
 test("a download that does not match the signed checksum is discarded", async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "edith-update-download-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = temporaryFolder("orion-update-download-", t);
   const { manifest } = release(Buffer.from("expected bytes"));
   const retrieve = async (_url, onChunk) => { onChunk(Buffer.from("tampered bytes")); };
   await assert.rejects(downloadRelease(manifest, join(directory, "r.zip"), { baseUrl: "https://x/", retrieve }), /did not match its signed checksum/);
@@ -218,8 +215,7 @@ test("a download that does not match the signed checksum is discarded", async (t
 });
 
 test("a download cancelled at the last chunk cannot replace the earlier file", async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "wingman-update-cancel-"));
-  t.after(() => removeTree(directory));
+  const directory = temporaryFolder("orion-update-cancel-", t);
   const target = join(directory, "r.zip");
   const bytes = Buffer.from("valid new copy");
   const { manifest } = release(bytes);
@@ -236,8 +232,7 @@ test("a download cancelled at the last chunk cannot replace the earlier file", a
 });
 
 test("cancelling a file hash closes the file before reporting the cancellation", async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "wingman-hash-cancel-"));
-  t.after(() => removeTree(directory));
+  const directory = temporaryFolder("orion-hash-cancel-", t);
   const file = join(directory, "pending.zip");
   writeFileSync(file, "file to verify");
   const controller = new AbortController();
@@ -250,8 +245,7 @@ test("cancelling a file hash closes the file before reporting the cancellation",
 });
 
 test("staging downloads only changed files, reuses dependencies and prepares the runtime", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-stage-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-update-stage-", t);
   installedCopy(root, { files: { "src/same.js": "// unchanged", "src/old-only.js": "// removed in the release" } });
   const files = { "src/main.js": "// new main", "src/same.js": "// unchanged", "src/added.js": "// added", "src/empty.txt": "",
     "src/copy.js": "// added", "package-lock.json": lockText(), "package.json": JSON.stringify({ version: "5.2.0" }),
@@ -308,10 +302,9 @@ test("staging downloads only changed files, reuses dependencies and prepares the
 // #630: the dependencies archive is unpacked into the folder that already
 // holds the checked release. Windows' programs stand in as `run`.
 test("when tar.exe fails, the fallback unpack keeps what the folder already held", (t) => {
-  const staging = mkdtempSync(join(tmpdir(), "edith-update-unpack-"));
-  t.after(() => rmSync(staging, { recursive: true, force: true }));
+  const staging = temporaryFolder("orion-update-unpack-", t);
   mkdirSync(join(staging, "src"));
-  writeFileSync(join(staging, "src", "main.js"), "// Wingman");
+  writeFileSync(join(staging, "src", "main.js"), "// Orion");
   const windows = { env: { SystemRoot: String.raw`C:\Windows` }, platform: "win32", exists: () => true };
   const failingTar = (leaves) => (command, args) => {
     if (!command.endsWith("tar.exe")) return { status: 0 };
@@ -319,7 +312,7 @@ test("when tar.exe fails, the fallback unpack keeps what the folder already held
     return { status: 1, stderr: "tar.exe: Can't unlink already-existing object" };
   };
   assert.equal(extractZip("modules.zip", staging, { ...windows, run: failingTar("half-unpacked") }), "Expand-Archive");
-  assert.equal(readFileSync(join(staging, "src", "main.js"), "utf8"), "// Wingman");
+  assert.equal(readFileSync(join(staging, "src", "main.js"), "utf8"), "// Orion");
 
   // A folder that was empty is still cleared of what tar.exe left.
   const empty = join(staging, "empty");
@@ -328,8 +321,7 @@ test("when tar.exe fails, the fallback unpack keeps what the folder already held
 });
 
 test("one failed download stops the others, and staging fails with its error once they have ended", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-parallel-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-update-parallel-", t);
   installedCopy(root);
   const staged = channelRelease({ "src/main.js": "// new main", "src/a.js": "// a", "src/b.js": "// b", "src/c.js": "// c" }, { commit: "feedfeed1234" });
   const wrong = `objects/${sha(Buffer.from("// new main"))}`;
@@ -361,8 +353,7 @@ test("one failed download stops the others, and staging fails with its error onc
 });
 
 test("cancellation during runtime preparation cannot publish or restamp a release", async t => {
-  const root = mkdtempSync(join(tmpdir(), "wingman-stage-abort-"));
-  t.after(() => removeTree(root));
+  const root = temporaryFolder("orion-stage-abort-", t);
   installedCopy(root);
   const staged = channelRelease({ "src/main.js": "// new", "src/desktop/electron-runtime.json": "{}" });
   const manifest = parseChannelManifest(staged.bytes, "stable");
@@ -381,8 +372,7 @@ test("cancellation during runtime preparation cannot publish or restamp a releas
 });
 
 test("channels keep their own release, the launcher picks the active one, and unused releases are pruned", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-versions-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-update-versions-", t);
   installedCopy(root);
   const fakeVersion = (commit) => {
     const directory = versionPath(root, commit);
@@ -449,8 +439,7 @@ test("channels keep their own release, the launcher picks the active one, and un
 // Program Files\Wingman, or the shared folder could not be made; or naming a
 // folder that is no longer the recorded one) removes no release in that run.
 test("without running records to rely on, pruning removes no release", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "wingman unknown running "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion unknown running ", t);
   const release = (commit) => {
     const directory = versionPath(root, commit);
     mkdirSync(join(directory, "src"), { recursive: true });
@@ -462,8 +451,7 @@ test("without running records to rely on, pruning removes no release", (t) => {
   writeActive(root, { channel: "stable", stable: "bbbbbbbbbbbb", beta: null });
   mkdirSync(join(root, "versions", ".staging-1"), { recursive: true });
   const pointer = join(root, "versions", "running");
-  const elsewhere = mkdtempSync(join(tmpdir(), "wingman records "));
-  t.after(() => rmSync(elsewhere, { recursive: true, force: true }));
+  const elsewhere = temporaryFolder("orion records ", t);
   for (const [what, text] of [["a pointer naming no folder", runningPointerText(null)],
     ["a pointer naming a folder that is no longer the recorded one", runningPointerText({ folder: elsewhere, id: "0:1" })],
     ["a pointer in a format this release does not know", JSON.stringify({ format: 99, folder: elsewhere, id: "0:1" })]]) {
@@ -484,8 +472,7 @@ test("without running records to rely on, pruning removes no release", (t) => {
 });
 
 test("a desktop process started detached keeps its release installed until it exits (#381)", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith detached "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion detached ", t);
   const release = (commit) => {
     const directory = versionPath(root, commit);
     mkdirSync(join(directory, "src"), { recursive: true });
@@ -523,8 +510,7 @@ test("a desktop process started detached keeps its release installed until it ex
 // there (or a record that is not one) must never have it read, write or
 // remove anything elsewhere. Junctions need no administrator.
 test("running records are read, written and removed only in the folder itself, and only records", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "wingman running records "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion running records ", t);
   const link = process.platform === "win32" ? "junction" : "dir";
   const victim = join(root, "admin-only");
   mkdirSync(victim);
@@ -566,8 +552,7 @@ test("running records are read, written and removed only in the folder itself, a
 });
 
 test("the launcher starts the active release, and the install folder's copy when it cannot load", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith launcher "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion launcher ", t);
   mkdirSync(join(root, "src", "update"), { recursive: true });
   cpSync(new URL("../src/main.js", import.meta.url), join(root, "src", "main.js"));
   cpSync(new URL("../src/entry-point.js", import.meta.url), join(root, "src", "entry-point.js"));
@@ -600,14 +585,13 @@ test("the launcher starts the active release, and the install folder's copy when
   writeFileSync(join(root, "versions", "active.json"), JSON.stringify({ channel: "stable", stable: "abcdef123456", beta: null, previous: { stable: "0123456789ab" } }));
   const fellBack = run();
   assert.equal(fellBack.stdout.trim(), "previous desktop");
-  assert.match(fellBack.stderr, /could not load .*; starting Wingman 5\.1\.0\./);
+  assert.match(fellBack.stderr, /could not load .*; starting Orion 5\.1\.0\./);
   const update = spawnSync(process.execPath, [join(root, "src", "main.js"), "update", "--channel", "stable", "--future-flag", "1"], { encoding: "utf8" });
   assert.equal(update.stdout.trim(), "previous update --channel stable", "an older release gets only the update options it knows");
 });
 
 test("a failed release selection leaves the previous destination alone and no partial file", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "wingman-release-selection-"));
-  t.after(() => removeTree(root));
+  const root = temporaryFolder("orion-release-selection-", t);
   const versions = join(root, "versions");
   mkdirSync(join(versions, "active.json"), { recursive: true });
   assert.throws(() => writeActive(root, { channel: "beta" }));
@@ -615,8 +599,7 @@ test("a failed release selection leaves the previous destination alone and no pa
 });
 
 test("the Updates controller checks, downloads in the background, switches channels and restarts", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-controller-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-update-controller-", t);
   installedCopy(root);
   const releases = { stable: { commit: "aaaaaaaaaaaa", channel: "stable", version: "5.2.0", releasedAt: "2026-11-25T00:00:00Z", notes: "n", files: [] },
     beta: { commit: "bbbbbbbbbbbb", channel: "beta", version: "5.3.0-beta.1", releasedAt: "2026-11-26T00:00:00Z", notes: "b", files: [] } };
@@ -672,8 +655,7 @@ test("the Updates controller checks, downloads in the background, switches chann
   await assert.rejects(controller.setChannel("nightly"), /stable or beta/);
 
   // A git checkout neither checks on its own nor switches channels.
-  const checkout = mkdtempSync(join(tmpdir(), "edith-update-checkout-"));
-  t.after(() => rmSync(checkout, { recursive: true, force: true }));
+  const checkout = temporaryFolder("orion-update-checkout-", t);
   installedCopy(checkout);
   rmSync(join(checkout, "release.json"));
   mkdirSync(join(checkout, ".git"));
@@ -694,8 +676,7 @@ const noUpdateTask = {
 };
 
 function controllerFor(t, overrides = {}) {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-controller-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-update-controller-", t);
   installedCopy(root);
   const latest = { commit: "aaaaaaaaaaaa", channel: "stable", version: "5.2.0", releasedAt: "2026-11-25T00:00:00Z", notes: "n", files: [] };
   const staged = [];
@@ -802,8 +783,7 @@ test("a late stage completion after the window closes cannot switch releases or 
 });
 
 test("a version bump alone does not count as changed dependencies", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-lock-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-update-lock-", t);
   const lock = (version, dependency = "1.0.0") => JSON.stringify({ name: "EDITH", version, lockfileVersion: 3,
     packages: { "": { name: "EDITH", version }, "node_modules/x": { version: dependency } } });
   const write = (name, text) => { writeFileSync(join(root, name), text); return join(root, name); };
@@ -874,7 +854,7 @@ test("an update that needs an administrator waits for Install update and runs up
   assert.equal(elevations.length, 1);
   assert.deepEqual(elevations[0].args, [join(root, "src", "main.js"), "update", "--channel", "stable", "--runtime-dir", "C:\\Program Files\\Wingman\\electron"]);
   // Under both names: the elevated launcher may start a release before 27.1.
-  assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1", WINGMAN_UPDATE_URL: "https://example.test/content/", EDITH_UPDATE_URL: "https://example.test/content/" });
+  assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1", ORION_UPDATE_URL: "https://example.test/content/", WINGMAN_UPDATE_URL: "https://example.test/content/", EDITH_UPDATE_URL: "https://example.test/content/" });
   assert.equal(controller.view().phase, "idle");
   assert.equal(controller.view().available, false);
   assert.throws(() => controller.install(), /No update is waiting/);
@@ -961,7 +941,7 @@ test("an http:// EDITH_UPDATE_URL is refused for the elevated update", async (t)
   controller.dispose();
 });
 
-// The Wingman Update task (#729, #739) as the desktop drives it: a stand-in
+// The Orion Update task (#729, #739) as the desktop drives it: a stand-in
 // for Task Scheduler and the inbox. start() makes the next status reads say
 // what runs(started) returns for each read.
 function taskStandIn({ query = { exists: true, enabled: true }, runs = null, startError = null } = {}) {
@@ -1067,7 +1047,7 @@ test("when Windows does not start the task, or its run fails, Install update is 
   await taskSettled(controller);
   let view = controller.view();
   assert.deepEqual([view.phase, view.available, view.needsAdmin], ["error", true, "install-folder"]);
-  assert.equal(view.error, "Windows did not start the Wingman Update task: ERROR: Access is denied.");
+  assert.equal(view.error, "Windows did not start the Orion Update task: ERROR: Access is denied.");
   controller.dispose();
 
   const failing = taskStandIn({ runs: ({ startedAt }) => [{ state: "failed", startedAt, message: "The release is not signed" }] });
@@ -1076,7 +1056,7 @@ test("when Windows does not start the task, or its run fails, Install update is 
   await taskSettled(second.controller);
   view = second.controller.view();
   assert.deepEqual([view.phase, view.needsAdmin], ["error", "install-folder"]);
-  assert.equal(view.error, "The Wingman Update task did not install it: The release is not signed");
+  assert.equal(view.error, "The Orion Update task did not install it: The release is not signed");
   second.controller.dispose();
 });
 
@@ -1123,7 +1103,7 @@ test("until the task is on, Install update; Turn on automatic updates runs updat
   await taskSettled(second.controller);
   assert.deepEqual([second.controller.view().automatic, second.controller.view().needsAdmin, off.calls.start], ["off", "install-folder", 0]);
   second.controller.dispose();
-  // Where Wingman updates itself there is nothing to turn on.
+  // Where Orion updates itself there is nothing to turn on.
   const own = controllerFor(t, { updateTask: off.task });
   assert.equal(own.controller.view().automatic, null);
   await assert.rejects(own.controller.turnOnAutomatic(), /automatic updates are for a copy under Program Files/);
@@ -1157,8 +1137,7 @@ const writeActive64 = (root, active) => writeFileSync(join(root, "versions", "ac
   `${JSON.stringify({ channel: active.channel, stable: active.stable, beta: active.beta }, null, 2)}\n`);
 
 test("each channel remembers the release it ran before, which pruning keeps and 6.4 can read past", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-previous-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-update-previous-", t);
   const staged = (commit) => {
     mkdirSync(join(versionPath(root, commit), "src"), { recursive: true });
     writeFileSync(join(versionPath(root, commit), "src", "main.js"), "");
@@ -1216,7 +1195,7 @@ test("a manifest whose signature does not match is read once more before it is r
   assert.deepEqual(once.reads, ["stable.json", "stable.json.sig", "stable.json", "stable.json.sig"]);
   const twice = serving([[good.bytes, stale.signature]]);
   await assert.rejects(channelManifest("stable", { ...options, download: twice.download }),
-    /^Error: The release on the update server is not signed by the Wingman release key, so it was not used\./);
+    /^Error: The release on the update server is not signed by the Orion release key, so it was not used\./);
   assert.equal(twice.reads.length, 4, "one retry, not a new retry budget");
   // A cancelled check does not wait for the retry.
   const stop = new AbortController();
@@ -1229,8 +1208,7 @@ test("a manifest whose signature does not match is read once more before it is r
 // release that did not start is still the channel's release, and no updater
 // (this one or 6.4's) stages it again; a newer release is.
 test("a release the boot guard fell back from is not staged again until a newer one is published", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-fellback-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder("orion-update-fellback-", t);
   installedCopy(root);
   const bad = channelRelease({ "src/main.js": "// 27.2" }, { commit: "bbbbbbbbbbbb", releasedAt: "2026-12-10T00:00:00Z" });
   const staged = versionPath(root, "bbbbbbbbbbbb");

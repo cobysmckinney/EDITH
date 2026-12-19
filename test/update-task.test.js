@@ -1,5 +1,5 @@
-// The Wingman Update task (#729) and its inbox (#739): the scheduled task
-// that installs updates as SYSTEM where Wingman is under Program Files, and
+// The Orion Update task (#729) and its inbox (#739): the scheduled task
+// that installs updates as SYSTEM where Orion is under Program Files, and
 // the folder the desktop leaves checked downloads in for it. Program Files
 // and ProgramData are folders of this test's own; Task Scheduler and icacls
 // are stand-ins, apart from one test of icacls' grants on a folder of this
@@ -8,9 +8,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, utimesSync,
+import { existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, symlinkSync, utimesSync,
   writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { temporaryFolder, removeTree } from "./helpers/fixture-home.js";
 import { dirname, join, win32 } from "node:path";
 import { EVERY_RELEASE_UPDATE_OPTIONS } from "../src/update/boot-guard.js";
 import { generateReleaseKeyPair } from "../src/update/signing.js";
@@ -28,12 +28,8 @@ const PF = "C:\\Program Files";
 const PATHS = { runtime: `${PF}\\Wingman\\electron\\win32-x64-v44.4.5-8ea7670d94e5\\electron.exe`, launcher: `${PF}\\Wingman\\app\\src\\main.js`,
   runtimeDirectory: `${PF}\\Wingman\\electron` };
 
-function folder(t, prefix = "wingman-task-") {
-  // Its real path: the task refuses a path reached any other way (a short
-  // 8.3 name, as some temporary folders have, included).
-  const path = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
-  t.after(() => rmSync(path, { recursive: true, force: true }));
-  return path;
+function folder(t, prefix = "orion-task-") {
+  return temporaryFolder(prefix, t);
 }
 
 // Task Scheduler and icacls as the code calls them (by their System32 path):
@@ -266,7 +262,7 @@ test("whatever else is at ProgramData\\Wingman is moved aside, never opened, use
   const victim = join(base, "victim");
   mkdirSync(join(victim, "inbox"), { recursive: true });
   writeFileSync(join(victim, "inbox", "secret.txt"), "admin data");
-  rmSync(join(programData, "Wingman"), { recursive: true });
+  removeTree(join(programData, "Wingman"));
   rmSync(inboxRecordPath(root));
   symlinkSync(victim, join(programData, "Wingman"), "junction");
   assert.equal(ensureUpdateInbox({ root, folders, run: tools.run, platform: "win32" }).status, "created");
@@ -288,7 +284,7 @@ test("an inbox other than the recorded one, or reached through a junction, is no
   mkdirSync(inbox);
   assert.equal(verifiedInbox(root, folders), null);
   // A junction where the inbox was.
-  rmSync(inbox, { recursive: true });
+  removeTree(inbox);
   const elsewhere = join(base, "elsewhere");
   mkdirSync(elsewhere);
   symlinkSync(elsewhere, inbox, "junction");
@@ -349,7 +345,7 @@ function checkInboxGrants({ root, folders, inbox, icacls, run }) {
 // --- The task reading the inbox ---------------------------------------------------
 
 test("the task copies a file from the inbox only when it is a plain file with the signed size and SHA-256", (t) => {
-  const inbox = folder(t, "wingman-inbox-"), out = folder(t, "wingman-out-");
+  const inbox = folder(t, "orion-inbox-"), out = folder(t, "orion-out-");
   const bytes = Buffer.from("the release's source archive");
   const hash = sha(bytes);
   const destination = join(out, "release.zip.part");
@@ -369,7 +365,7 @@ test("the task copies a file from the inbox only when it is a plain file with th
 });
 
 test("the task refuses a hard link, a symbolic link and a folder or junction in the inbox", (t) => {
-  const inbox = folder(t, "wingman-inbox-"), out = folder(t, "wingman-out-"), elsewhere = folder(t, "wingman-elsewhere-");
+  const inbox = folder(t, "orion-inbox-"), out = folder(t, "orion-out-"), elsewhere = folder(t, "orion-elsewhere-");
   const bytes = Buffer.from("an administrator's file");
   const hash = sha(bytes);
   const want = { sha256: hash, size: bytes.length, destination: join(out, "x.part") };
@@ -402,7 +398,7 @@ const releaseOf = (channel, releasedAt, signer = keys) => Buffer.from(signedEnve
   assets: { tag: "v27.1.0", files: { [`source/${SOURCE_SHA}.zip`]: `source-${SOURCE_SHA}.zip` } } }, signer.privateKey));
 
 test("the task takes signed release information from the inbox only when the server does not answer", async (t) => {
-  const inbox = folder(t, "wingman-inbox-");
+  const inbox = folder(t, "orion-inbox-");
   const url = "https://agent.ascii.computer/releases/stable.json";
   const older = releaseOf("stable", "2026-12-01T00:00:00Z"), newer = releaseOf("stable", "2026-12-10T00:00:00Z");
   putInboxEnvelope(inbox, "stable", older);
@@ -426,12 +422,12 @@ test("the task takes signed release information from the inbox only when the ser
   // Anything else, and a channel the inbox has nothing for, only from the server.
   answer = async () => { throw new Error("could not connect"); };
   await assert.rejects(downloads.download("https://agent.ascii.computer/content/channels/stable.json", {}), /could not connect/);
-  await assert.rejects(inboxDownloads(network, folder(t, "wingman-empty-"), { publicKeys }).download(url, { maxBytes: 9 }), /could not connect/);
+  await assert.rejects(inboxDownloads(network, folder(t, "orion-empty-"), { publicKeys }).download(url, { maxBytes: 9 }), /could not connect/);
   assert.deepEqual(asked.at(-1).options, { maxBytes: 9 }, "the usual tries without one");
 });
 
 test("the task copies a file the signed manifest names from the inbox, and downloads anything else", async (t) => {
-  const inbox = folder(t, "wingman-inbox-"), out = folder(t, "wingman-out-");
+  const inbox = folder(t, "orion-inbox-"), out = folder(t, "orion-out-");
   const bytes = Buffer.from("dependencies");
   writeFileSync(join(inbox, `blob-${sha(bytes)}-00000000-0000-0000-0000-000000000002`), bytes);
   const fetched = [], progress = [];
@@ -445,7 +441,7 @@ test("the task copies a file the signed manifest names from the inbox, and downl
 });
 
 test("the inbox stays under its cap, and the task empties it of what was there before its run", (t) => {
-  const inbox = folder(t, "wingman-inbox-");
+  const inbox = folder(t, "orion-inbox-");
   const at = (seconds) => new Date(Date.UTC(2026, 11, 12, 0, 0, seconds));
   const put = (name, size, seconds) => { writeFileSync(join(inbox, name), Buffer.alloc(size)); utimesSync(join(inbox, name), at(seconds), at(seconds)); };
   put(".keep-00000000-0000-0000-0000-000000000000", 10, 0);
@@ -460,7 +456,7 @@ test("the inbox stays under its cap, and the task empties it of what was there b
 });
 
 test("the desktop puts a file in the inbox only once it matches the signed manifest, and within the cap", async (t) => {
-  const inbox = folder(t, "wingman-inbox-");
+  const inbox = folder(t, "orion-inbox-");
   const bytes = Buffer.from("source archive");
   const file = { url: "https://github.com/x/source.zip", size: bytes.length, sha256: sha(bytes) };
   const fake = (content) => ({ downloadFile: async (url, path) => writeFileSync(path, content) });
@@ -516,7 +512,7 @@ test("the update as the task runs it: only under Program Files, with the inbox, 
   assert.deepEqual([done.state, done.result, done.version], ["done", "updated", "27.1.5"]);
   assert.ok(done.finishedAt);
   assert.deepEqual(readdirSync(inbox).filter((name) => !name.startsWith(".keep-")), [], "emptied after the update");
-  assert.ok(lines.includes("Updated Wingman 27.1 to 27.1.5  stable channel"), lines.join("\n"));
+  assert.ok(lines.includes("Updated Orion 27.1 to 27.1.5  stable channel"), lines.join("\n"));
   // The task is registered for the runtime it ran on.
   assert.match(tools.state.task, new RegExp(runtime.replaceAll("\\", "\\\\")));
 
@@ -534,7 +530,7 @@ test("the update as the task runs it: only under Program Files, with the inbox, 
 
 test("the task refuses to run a copy, or a runtime, outside Program Files\\Wingman", windowsOnly, async (t) => {
   const { folders, root, runtime, runtimeDirectory, env } = machine(t);
-  const elsewhere = folder(t, "wingman-user-");
+  const elsewhere = folder(t, "orion-user-");
   mkdirSync(join(elsewhere, "src"));
   writeFileSync(join(elsewhere, "src", "main.js"), "");
   const installs = [];
@@ -561,7 +557,7 @@ test("an update an administrator approves turns the task on; update-task on, off
   tools.state.task = tools.state.task.replace("<Enabled>true</Enabled>\r\n    <Hidden>", "<Enabled>false</Enabled>\r\n    <Hidden>");
   lines.length = 0;
   await runUpdate(["--runtime-dir", runtimeDirectory], { root, write: (line) => lines.push(line), install, platform: "win32", run: tools.run, env, folders, execPath: runtime });
-  assert.ok(lines.includes("Automatic updates stay off: an administrator turned the Wingman Update task off."), lines.join("\n"));
+  assert.ok(lines.includes("Automatic updates stay off: an administrator turned the Orion Update task off."), lines.join("\n"));
   // update-task on: an administrator asks for it.
   lines.length = 0;
   const cli = (args) => runUpdateTask(args, { root, write: (line) => lines.push(line), env, folders, platform: "win32", run: tools.run, execPath: runtime });
@@ -569,7 +565,7 @@ test("an update an administrator approves turns the task on; update-task on, off
   assert.match(lines.join("\n"), /^Automatic updates are on: Windows installs/);
   assert.equal(queryUpdateTask({ run: tools.run, platform: "win32", env }).enabled, true);
   assert.equal(await cli(["on"]), 2, "--runtime-dir is needed");
-  assert.equal(await cli(["on", "--runtime-dir", folder(t, "wingman-rt-")]), 1, "only for a copy under Program Files");
+  assert.equal(await cli(["on", "--runtime-dir", folder(t, "orion-rt-")]), 1, "only for a copy under Program Files");
   lines.length = 0;
   assert.equal(await cli(["status"]), 0);
   const status = JSON.parse(lines.join("\n"));
