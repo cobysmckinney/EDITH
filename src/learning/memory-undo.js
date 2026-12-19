@@ -3,11 +3,10 @@
 // the list below names those (name and saved time, never their text), and a
 // memory that changed since is left alone.
 import { join } from "node:path";
-import { readMemory, deleteMemory, deleteMemoryAsync } from "../memory.js";
+import { readMemory, memoryRevision, deleteMemory, deleteMemoryAsync } from "../memory.js";
 import { defineStore } from "../core/store.js";
-import { LEARNING_DIR } from "./skill-store.js";
+import { botKnowledge } from "../bot-knowledge.js";
 
-const UNDO_PATH = join(LEARNING_DIR, "memory-undo.json");
 const MAX_UNDOABLE = 50;
 
 // The list on the store layer (src/core/store.js), as a record: a damaged
@@ -19,7 +18,7 @@ function parseList(text) {
   if (!Array.isArray(list)) throw new Error("Not a list of learned memories.");
   return list;
 }
-const undoStore = () => defineStore({ name: "memory-undo", path: UNDO_PATH, kind: "record", parse: parseList,
+const undoStore = () => defineStore({ name: "memory-undo", path: join(botKnowledge().learning, "memory-undo.json"), kind: "record", parse: parseList,
   format: (list) => JSON.stringify(list), empty: () => [] });
 
 const validEntries = (list) => list.filter((item) => typeof item?.name === "string" && Number.isSafeInteger(item.stamp));
@@ -63,9 +62,9 @@ export function undoLearnedMemory(name, stamp) {
 // The same for the desktop's main process: waiting for another process's
 // lock on the memory or the list never holds up the window (#915).
 export async function undoLearnedMemoryAsync(name, stamp) {
-  checkUndoable(name, stamp);
-  const { reactivated } = await deleteMemoryAsync(name);
-  await changeUndoableAsync((list) => list.filter((item) => item.name !== name));
+  const memory = checkUndoable(name, stamp);
+  const { reactivated } = await deleteMemoryAsync(name, memoryRevision(memory));
+  await changeUndoableAsync((list) => list.filter((item) => item.name !== name || item.stamp !== stamp));
   return { action: "memory_deleted", name, reactivated: reactivated ?? null };
 }
 
@@ -77,4 +76,5 @@ function checkUndoable(name, stamp) {
   if (current === null || current !== stamp) {
     throw new Error("This memory changed after Orion saved it. Edit or forget it on the Memory page.");
   }
+  return memory;
 }

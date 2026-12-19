@@ -6,11 +6,10 @@ import { randomUUID } from "node:crypto";
 import { readSavedConfig } from "../config.js";
 import { LEARNING_MODES, readSetting } from "../settings-registry.js";
 import { LEARNING_DIR } from "./skill-store.js";
+import { botKnowledge } from "../bot-knowledge.js";
 import { defineStore, jsonObjectParser } from "../core/store.js";
 
 export { LEARNING_MODES };
-const STATE_PATH = join(LEARNING_DIR, "state.json");
-const QUEUE_PATH = join(LEARNING_DIR, "suggestions.json");
 export const MAX_SUGGESTIONS = 50;
 
 // LEARNING=auto|suggest|off, LEARNING_DAILY_LIMIT (reflections per day),
@@ -45,8 +44,10 @@ function parseQueue(text) {
   return queue;
 }
 const compact = (value) => JSON.stringify(value);
-const stateStore = () => defineStore({ name: "learning-state", path: STATE_PATH, kind: "record", parse: parseObject, format: compact, empty: () => ({}) });
-const queueStore = () => defineStore({ name: "learning-suggestions", path: QUEUE_PATH, parse: parseQueue, format: compact, empty: () => [] });
+const stateStore = (folder = botKnowledge().learning) => defineStore({ name: "learning-state", path: join(folder, "state.json"),
+  kind: "record", parse: parseObject, format: compact, empty: () => ({}) });
+const queueStore = () => defineStore({ name: "learning-suggestions", path: join(botKnowledge().learning, "suggestions.json"),
+  parse: parseQueue, format: compact, empty: () => [] });
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -54,7 +55,9 @@ const today = () => new Date().toISOString().slice(0, 10);
 // nothing) when the limit is reached.
 export function takeReflectionSlot(limit) {
   let taken = false;
-  stateStore().update((state) => {
+  // Curation and pending suggestions belong to the bot. Retain one daily
+  // model-call limit for the app, including its unattended work.
+  stateStore(LEARNING_DIR).update((state) => {
     const count = state.day === today() ? Number(state.reflections) || 0 : 0;
     if (count >= limit) return undefined;
     taken = true;

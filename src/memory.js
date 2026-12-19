@@ -2,11 +2,12 @@
 // ~/.edith/memory with a small front matter header. The index (names and
 // one-line descriptions) goes into every request; full text is read on
 // demand with memory_search.
-import { readdirSync, statSync, mkdirSync, chmodSync } from "node:fs";
+import { readdirSync, lstatSync, mkdirSync, chmodSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { defineStore } from "./core/store.js";
-import { MEMORY_DIR, SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
+import { SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
+import { botCache, botKnowledge } from "./bot-knowledge.js";
 import { tokenize, rankDocuments } from "./search-terms.js";
 import { oneLine, holdsControlCharacters } from "./plain-text.js";
 import { toolDefinition, param } from "./features/tool-definition.js";
@@ -32,8 +33,9 @@ function observedDate(value) {
 }
 
 function ensureMemoryDir() {
-  mkdirSync(MEMORY_DIR, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") chmodSync(MEMORY_DIR, 0o700);
+  const { memory } = botKnowledge();
+  mkdirSync(memory, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(memory, 0o700);
 }
 
 export function parseMemory(text, fallbackName = "") {
@@ -75,7 +77,8 @@ function checkMemoryText(text) {
   return text;
 }
 
-const memoryStore = (name) => defineStore({ name: "memory", path: join(MEMORY_DIR, `${name}.md`), parse: checkMemoryText, format: checkMemoryText, empty: () => null });
+const memoryPath = name => join(botKnowledge().memory, `${name}.md`);
+const memoryStore = (name) => defineStore({ name: "memory", path: memoryPath(name), parse: checkMemoryText, format: checkMemoryText, empty: () => null });
 
 function formatMemory(memory) {
   const metadata = ['provenance', 'project', 'application', 'observed_at', 'status', 'replaces', 'replaced_by', 'learned_from']
@@ -87,22 +90,25 @@ function formatMemory(memory) {
 // so the per-request memory index and repeated lookups do not re-read
 // and re-parse every file. Saves and deletes invalidate it; external edits
 // change the key.
-let parsedCache = { key: null, records: [] };
+const parsedCache = botCache(() => ({ key: null, records: [] }));
 
 function invalidateMemoryCache() {
-  parsedCache = { key: null, records: [] };
+  const cache = parsedCache();
+  cache.key = null;
+  cache.records = [];
 }
 
 function memoryFiles() {
   let names;
-  try { names = readdirSync(MEMORY_DIR).filter((name) => name.endsWith(".md")); } catch { return []; }
+  const directory = botKnowledge().memory;
+  try { names = readdirSync(directory).filter((name) => name.endsWith(".md")); } catch { return []; }
   const files = [];
   for (const file of names.sort()) {
     const name = file.slice(0, -3);
     if (!NAME_PATTERN.test(name)) continue;
-    const path = join(MEMORY_DIR, file);
+    const path = join(directory, file);
     try {
-      const stats = statSync(path);
+      const stats = lstatSync(path);
       if (stats.isFile()) files.push({ name, path, stamp: `${name}:${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}` });
     } catch {}
   }
@@ -112,7 +118,8 @@ function memoryFiles() {
 function parsedMemories() {
   const files = memoryFiles();
   const key = files.map((file) => file.stamp).join("|");
-  if (parsedCache.key === key) return parsedCache.records;
+  const cache = parsedCache();
+  if (cache.key === key) return cache.records;
   const records = [];
   for (const { name, path } of files) {
     try {
@@ -120,7 +127,8 @@ function parsedMemories() {
       if (text !== null) records.push({ ...parseMemory(text, name), name, path });
     } catch {}
   }
-  parsedCache = { key, records };
+  cache.key = key;
+  cache.records = records;
   return records;
 }
 
@@ -244,7 +252,7 @@ function memoryToSave({ name, description, type = "fact", content, provenance, p
     checkRevision(text, revision);
     return formatMemory(memory);
   };
-  const saved = { ...memory, path: join(MEMORY_DIR, `${name}.md`), created: !existing };
+  const saved = { ...memory, path: memoryPath(name), created: !existing };
   if (!replaced || alreadyReplacedByThis) return { saved, lockName: name, change };
   // Two proposals can use different new names for the same original.
   // Serialize them on that original and commit only the successor file.
