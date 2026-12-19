@@ -476,6 +476,11 @@ try {
     await until("document.querySelector('.brief-schedule input[type=time]')?.value === '08:00'");
     await fill('.brief-schedule input[type=time]', '07:35');
     await shot('bot-briefing');
+    await key({ key: 'n', ctrlKey: true });
+    await clickBot('#settings');
+    await until("!!document.querySelector('.settings-tabs')");
+    await key({ key: 'n', ctrlKey: true });
+    await until("document.querySelector('.brief-schedule input[type=time]')?.value === '07:35'");
     await clickBot('#schedule-brief');
     await until("!document.querySelector('.brief-schedule input[type=time]')");
     await clickBot('.bot-starters button:nth-child(3)');

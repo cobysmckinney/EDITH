@@ -1119,6 +1119,11 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
   .bot-form { flex-direction: column; align-items: stretch; }
   .bot-form .avatar-picker { flex: none; grid-template-columns: 1fr minmax(228px, 1fr); }
 }
+@container (max-width: 615px) {
+  .bot-starters { gap: 4px; margin-bottom: 18px; }
+  .bot-starters button { flex-basis: 0; flex-direction: column; padding: 6px 3px; gap: 4px; border-radius: 9px; }
+  .bot-starters svg { height: 30px; }
+}
 @container (max-width: 580px) {
   .row-top { flex-wrap: wrap; gap: 0; }
   .row-top .row-head { flex-basis: 100%; }
@@ -1133,7 +1138,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 }
 @container (max-width: 420px) {
   .bot-form .avatar-picker { grid-template-columns: 1fr; }
-  .bot-starters button { flex-basis: 86px; padding: 6px; gap: 4px; flex-direction: column; }
+  .bot-starters button { padding-inline: 1px; font-size: var(--t-small); }
   .avatar-colors { gap: 6px; }
   .row-controls { gap: 4px; }
   .row-controls button { padding-inline: 6px; }

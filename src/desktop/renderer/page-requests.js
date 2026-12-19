@@ -3,7 +3,7 @@
 // on one item, History with its search taking the
 // keyboard, and for the chat a message to compose, a file to attach or a
 // search match to reveal. Each request is { ..., nonce } and lasts one visit.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLoader, useStableCallback } from './ui.jsx';
 import { orion } from './bots-view.js';
 import { USAGE_SETTINGS_TAB, SCHEDULE_PLACE } from './nav-view.js';
@@ -40,6 +40,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   const [composeRequest, setComposeRequest] = useState(null);
   const [revealRequest, setRevealRequest] = useState(null); // { chatId, query, nonce }: a chat opened from History's search, shown at its match
   const [attachRequest, setAttachRequest] = useState(null);
+  const newBotDraft = useRef(null); // Only this window, never an existing profile or a duplicate.
   const [botFocus, setBotFocus] = useState(null); // { view, target, section, fromList, nonce }
   const [memoryFocus, setMemoryFocus] = useState(null); // { name, nonce }: the Memory page, on one memory
   const [helpRequest, setHelpRequest] = useState(null); // { topic, query, nonce }: the Help page, on a topic or search
@@ -103,12 +104,14 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   // Select the list and its row together. Reopening the same notification
   // after browsing elsewhere must reveal its task again.
   const showBots = useStableCallback((target, view = 'all', section) => {
+    closeSidebarIfNarrow();
+    if (target === 'new' && page === 'bots' && botFocus?.target === target) return;
     const editing = botFocus?.section || botFocus?.target === 'new';
     const fromList = page === 'bots' && (editing ? botFocus.fromList : botFocus?.view ?? 'all');
     const fromSettings = page === 'settings' || Boolean(editing && botFocus.fromSettings);
-    setBotFocus({ target, view, section, fromList, fromSettings, nonce: Date.now() });
+    const draft = target === 'new' ? newBotDraft : null;
+    setBotFocus({ target, view, section, fromList, fromSettings, draft, nonce: Date.now() });
     openPage('bots');
-    closeSidebarIfNarrow();
   });
   const showMemory = useCallback(name => { setMemoryFocus({ name, nonce: Date.now() }); navigate('memory'); }, []);
   // The Help page, on a topic (an id from its list) or searching for words.

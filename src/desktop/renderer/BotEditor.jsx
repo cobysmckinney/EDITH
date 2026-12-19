@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Button, FormError, Field, Toggle, SettingRow, SettingsGroup } from './ui.jsx';
 import { EditorDialog, EditorForm, useFields, useSubmission } from './EditorForm.jsx';
@@ -21,16 +21,15 @@ function ApprovalMode({ value, onChange, id = 'bot-approval-mode' }) {
 }
 
 function Starters({ starters, form, onChoose }) {
-  const [saved, setSaved] = useState({});
-  const selected = form.label ?? 'Custom';
-  const drafts = { ...saved, [selected]: form };
+  const { label, name, instructions, look } = form;
+  const selected = label ?? 'Custom';
+  const drafts = { ...form.templates, [selected]: { label, name, instructions, look } };
   // Trying another template keeps what you typed and the face you made.
   // Share the computer and approval choices across the whole editor.
   const choose = starter => {
     if (selected === starter.label) return;
-    setSaved(drafts);
     const { label, name, instructions, look } = drafts[starter.label] ?? starter;
-    onChoose({ label, name, instructions, look });
+    onChoose({ label, name, instructions, look, templates: drafts });
   };
   return <div className="bot-starters" role="group" aria-label="Start with">
     {starters.map(starter => {
@@ -43,25 +42,47 @@ function Starters({ starters, form, onChoose }) {
   </div>;
 }
 
-// Drafts stay here until Save. A profile edit never rewrites a task or
-// reschedules the original mission, even when another process changed it.
-export function BotEditor({ entry, duplicate, profiles, limits, onSave, onCancel, onDuplicate, onRemove }) {
+// A profile edit never rewrites a task or reschedules the original mission,
+// even when another process changed it.
+export function BotEditor({ entry, draft, duplicate, profiles, limits, onSave, onCancel, onDuplicate, onRemove }) {
   const { lookFor } = useBotProfiles();
   const [starters] = useState(() => starterProfiles(profiles, lookFor));
-  const { values: form, setValues: setForm, input } = useFields(() => editorForm(entry, lookFor, duplicate, starters));
+  const [initial] = useState(() => editorForm(entry, lookFor, duplicate, starters));
+  const [restored, setRestored] = useState(() => draft?.current?.form);
+  const { values: form, setValues: setForm, input } = useFields(restored ?? initial);
+  useLayoutEffect(() => {
+    if (draft) draft.current = form === initial ? null : { form };
+  }, [draft, form]);
   const [expanded, setExpanded] = useState(false);
   const creating = !entry || duplicate;
   const firstTask = creating ? briefingTask(form) : null;
   const change = fields => setForm(previous => ({ ...previous, ...fields }));
   const closePreview = () => setExpanded(false);
+  const cancel = () => { if (draft) draft.current = null; onCancel(); };
+  const submit = async () => {
+    // A new visit starts fresh while Create is pending. Only restore a
+    // refused submission if another editor hasn't since claimed the slot.
+    const pending = {};
+    if (draft) draft.current = pending;
+    const { name, instructions, look, approvalMode, computer } = form;
+    try { await onSave({ name: name.trim(), instructions: instructions.trim() || DEFAULT_MISSION, firstTask, look, approvalMode, computer }); }
+    catch (error) {
+      if (draft?.current === pending) draft.current = { form };
+      throw error;
+    }
+  };
   return <>
-    <EditorForm className="bot-editor" onSubmit={() => onSave({ ...form, firstTask, name: form.name.trim(), instructions: form.instructions.trim() || DEFAULT_MISSION })}
-      onCancel={onCancel} submitLabel={creating ? 'Create bot' : 'Save changes'}
+    <EditorForm className="bot-editor" onSubmit={submit}
+      onCancel={cancel} submitLabel={creating ? 'Create bot' : 'Save changes'}
       actions={!creating && <>
         <Button variant="text" className="duplicate" icon="copy" iconSize={16} onClick={onDuplicate}>Duplicate</Button>
         <Button variant="text" icon="trash" className="delete-profile" onClick={onRemove}>Delete bot</Button>
       </>}>
       {creating && <Starters starters={starters} form={form} onChoose={change} />}
+      {restored && <div className="page-note spread">
+        <span role="status">Draft restored</span>
+        <Button small variant="text" onClick={() => { setForm(initial); setRestored(null); }}>Start over</Button>
+      </div>}
       {duplicate && !form.label && <p className="page-note">The copy starts with a fresh notebook, no messages or scheduled tasks, and Asks first for unattended runs.</p>}
       <div className="bot-form">
         <div className="bot-fields">
