@@ -13,7 +13,7 @@
 // Entry fields:
 //   key          the config key (KEY=value)
 //   type         integer | number | boolean (0/1) | flag (1/true/yes/on or
-//                0/false/no/off) | enum | tools (comma-separated tool names)
+//                0/false/no/off) | enum
 //                | text | url | secret
 //   default      the value used when unset or invalid (null: not sent / off);
 //                a function (config, env) for a default that depends on
@@ -48,7 +48,7 @@ import {
   DEFAULT_MAX_CONTEXT_CHARS, MIN_CONTEXT_CHARS, MAX_CONTEXT_CHARS_LIMIT, DEFAULT_KEEP_RECENT_MESSAGES,
   DEFAULT_OLD_RESULT_CHARS, MAX_TOOL_RESULT_CHARS, REASONING_EFFORTS, MIN_TEMPERATURE, MAX_TEMPERATURE,
   MIN_TOP_P, MAX_TOP_P, MIN_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS, MAX_MAX_TOKENS, DEFAULT_REQUEST_RETRIES,
-  MAX_REQUEST_RETRIES, CHAT_TIMEOUT_MS, TOOL_NAME_PATTERN, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
+  MAX_REQUEST_RETRIES, CHAT_TIMEOUT_MS, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
 } from "./constants.js";
 import { RUNTIME_KINDS } from "./model-runtimes/common.js";
 import { API_DIALECTS } from "./provider-presets.js";
@@ -91,7 +91,7 @@ export const SETTINGS = Object.freeze([
   { key: "API_DIALECT", type: "enum", values: API_DIALECTS, default: "openai", scope: "provider", env: "API_DIALECT",
     label: "API dialect", description: "The request format for the selected service: OpenAI-compatible, Google's Gemini API, or Envision.",
     group: "Model and provider", changedIn: "Settings, AI model (Service)",
-    docs: "OpenAI-compatible by default. `google` speaks Google's Gemini API with its key in x-goog-api-key. Palantir LLMs Proxy uses a Foundry bearer token for both Google and OpenAI-compatible routes. Envision (Google) preselects the Google proxy and Neon. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge." },
+    docs: "OpenAI-compatible by default. `google` speaks Google's Gemini API with its key in x-goog-api-key. Palantir LLM Proxy uses a Foundry bearer token for both Google and OpenAI-compatible routes. Envision (Google) preselects the Google proxy and Neon. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge." },
   { key: "API_URL", type: "url", default: null, scope: "provider", env: "API_URL",
     label: "Endpoint", description: "Base URL of the OpenAI-compatible endpoint, without /chat/completions.",
     group: "Model and provider", changedIn: "Settings, AI model",
@@ -120,18 +120,7 @@ export const SETTINGS = Object.freeze([
   { key: "REQUEST_DEADLINE_MS", type: "integer", min: MIN_REQUEST_DEADLINE_MS, max: MAX_REQUEST_DEADLINE_MS, default: DEFAULT_REQUEST_DEADLINE_MS, scope: "request",
     label: "Time budget per request", description: "Milliseconds per request; waiting for you does not count. When it is used up Orion wraps up after its step.", help: true,
     group: "Requests and context",
-    docs: "Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up Orion finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped." },
-  // The default stays 0 for configurations that do not set it, so existing
-  // installs keep their mode; a configuration Orion creates is written with
-  // CONFIRM_TOOLS=1, so new installs start in Asks first (src/config.js, #751).
-  { key: "CONFIRM_TOOLS", type: "boolean", default: false, field: "confirmTools", scope: "request",
-    label: "Default to Asks first", description: "For sessions without a chosen mode, 1 asks before changes and 0 allows routine changes.", help: true, safeForDiagnostics: true,
-    group: "Tools and approvals", changedIn: "Settings, Asking and safety (Default approval mode)",
-    docs: "When you haven’t chosen a mode, 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md)." },
-  { key: "CONFIRM_TOOLS_SKIP", type: "tools", default: null, scope: "request",
-    label: "Tools that never ask", description: "Comma-separated tool names exempted from CONFIRM_TOOLS, e.g. edit_file,make_directory.",
-    group: "Tools and approvals",
-    docs: "Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory. No effect with CONFIRM_TOOLS=0. Invalid names are ignored with a warning." },
+    docs: "Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval or a question) does not count. When it is used up Orion finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped." },
   { key: "MAX_CONTEXT_CHARS", type: "integer", min: MIN_CONTEXT_CHARS, max: MAX_CONTEXT_CHARS_LIMIT, default: DEFAULT_MAX_CONTEXT_CHARS, scope: "request",
     label: "Request budget", description: "Characters per request when set; otherwise the budget follows the model's context window.", safeForDiagnostics: true,
     group: "Requests and context", docsDefault: "from the model's context window",
@@ -308,7 +297,6 @@ function entryOf(keyOrEntry) {
 export function settingDefault(keyOrEntry, config = {}, env = process.env) {
   const entry = entryOf(keyOrEntry);
   if (typeof entry.default === "function") return entry.default(config, env);
-  if (entry.type === "tools") return new Set();
   return entry.default;
 }
 
@@ -363,13 +351,6 @@ function parseNumber(entry, text, fallback, warnings) {
 const FLAG_ON = /^(?:1|true|yes|on)$/i;
 const FLAG_OFF = /^(?:0|false|no|off)$/i;
 
-function parseToolNames(entry, text, warnings) {
-  const names = text.split(",").map((name) => name.trim()).filter(Boolean);
-  const invalid = names.filter((name) => !TOOL_NAME_PATTERN.test(name));
-  if (invalid.length) warnings.push(`${entry.key} contains invalid tool name(s), ignored: ${invalid.join(", ")}.`);
-  return new Set(names.filter((name) => TOOL_NAME_PATTERN.test(name)));
-}
-
 // The value of one setting from its raw text: the default when it is
 // missing or empty, or (with a warning pushed to warnings) when it is
 // invalid. Never throws.
@@ -397,8 +378,6 @@ export function parseSetting(keyOrEntry, raw, { config = {}, env = process.env, 
       warnings.push(`${entry.key} must be one of ${entry.values.join(", ")}; got ${JSON.stringify(raw)}. ${fallbackText(entry, fallback)}`);
       return fallback;
     }
-    case "tools":
-      return parseToolNames(entry, text, warnings);
     default:
       return text;
   }
@@ -426,7 +405,9 @@ export function nearestSettingKey(key) {
 
 // Older releases may still read these keys. Leave them in saved config and
 // ignore them without suggesting them for new installations.
-const RETIRED_KEYS = new Set(["KEEP_AWAKE", "RECOVERY_ENABLED", "AGENTS_ENABLED", "NOTES_ENABLED"]);
+// Older copies still honor these keys, so learned skills must not set them.
+export const RETIRED_SETTING_KEYS = Object.freeze(["CONFIRM_TOOLS", "CONFIRM_TOOLS_SKIP", "KEEP_AWAKE", "RECOVERY_ENABLED", "AGENTS_ENABLED", "NOTES_ENABLED"]);
+const RETIRED_KEYS = new Set(RETIRED_SETTING_KEYS);
 
 // Keys in a config that are no Orion setting: [{ key, suggestion }].
 export function unknownSettingKeys(config = {}) {
@@ -465,7 +446,6 @@ export function describeSettingRange(keyOrEntry, { typed = false } = {}) {
     case "boolean": return "1 or 0";
     case "flag": return "1 or 0 (also true/false, yes/no, on/off)";
     case "enum": return `one of ${entry.values.join(", ")}`;
-    case "tools": return "comma-separated tool names";
     case "url": return "an http:// or https:// address";
     default: return "text";
   }
@@ -495,12 +475,6 @@ export function validateSettingText(keyOrEntry, value) {
   if (entry.type === "enum") {
     if (!entry.values.includes(text.toLowerCase())) throw entry.invalid ? new Error(entry.invalid) : invalid();
     return text.toLowerCase();
-  }
-  if (entry.type === "tools") {
-    const warnings = [];
-    const names = parseToolNames(entry, text, warnings);
-    if (warnings.length) throw new Error(warnings[0]);
-    return [...names].join(",");
   }
   return text;
 }

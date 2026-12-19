@@ -61,10 +61,10 @@ test("every config key Orion reads or writes is in the registry, and every regis
 test("the defaults include eight concurrent tasks", () => {
   const { tunables, warnings } = readTunables({});
   assert.deepEqual(warnings, []);
-  assert.deepEqual({ ...tunables, confirmToolsSkip: [...tunables.confirmToolsSkip] }, {
+  assert.deepEqual(tunables, {
     maxContextChars: 400_000, keepRecentMessages: 8, oldResultChars: 3_000, requestRetries: 3, requestTimeoutMs: 300_000,
-    requestDeadlineMs: 1_800_000, temperature: null, topP: null, maxTokens: null, reasoningEffort: null, confirmTools: false,
-    confirmToolsSkip: [], promptCaching: false, streamUsage: false, contextTokens: null, compaction: "model",
+    requestDeadlineMs: 1_800_000, temperature: null, topP: null, maxTokens: null, reasoningEffort: null,
+    promptCaching: false, streamUsage: false, contextTokens: null, compaction: "model",
     prices: { input: null, cachedInput: null, output: null }, schedulerEnabled: true, notifyChats: true,
     maxContextCharsExplicit: false, streamUsageAuto: true,
   });
@@ -86,7 +86,7 @@ test("a misspelt key gets one warning naming the likely intended key; an unrelat
   assert.equal(registry.nearestSettingKey("model"), "MODEL");
   assert.equal(registry.nearestSettingKey("X".repeat(20_000)), null);
   // Retired settings stay in older files but cannot be re-enabled.
-  assert.deepEqual(readTunables({ AGENTS_ENABLED: "1", NOTES_ENABLED: "1" }).warnings, []);
+  assert.deepEqual(readTunables({ AGENTS_ENABLED: "1", NOTES_ENABLED: "1", CONFIRM_TOOLS: "1", CONFIRM_TOOLS_SKIP: "run_shell" }).warnings, []);
 });
 
 test("a bad value of any setting is reported and the default used, never thrown", () => {
@@ -226,7 +226,7 @@ test("desktop Settings checks its fields against the registry", () => {
 test("debug packs keep the same settings as before, from the registry", () => {
   const text = registry.SETTINGS.map((entry) => `${entry.key}=${entry.type === "enum" ? entry.values[0] : entry.type === "number" ? "0.5" : "1"}`).join("\n");
   const keys = Object.keys(safeConfig(text)).filter((key) => /^[A-Z]/.test(key)).sort();
-  assert.deepEqual(keys, ["COMPACTION", "CONFIRM_TOOLS", "CONTEXT_TOKENS", "KEEP_RECENT_MESSAGES",
+  assert.deepEqual(keys, ["COMPACTION", "CONTEXT_TOKENS", "KEEP_RECENT_MESSAGES",
     "MAX_CONTEXT_CHARS", "MAX_TOKENS", "MAX_TOOL_ROUNDS", "MAX_WORKING_CHATS", "NOTIFY_CHATS", "OLD_RESULT_CHARS", "ON_CLOSE",
     "PROMPT_CACHING", "REASONING_EFFORT", "REQUEST_RETRIES", "REQUEST_TIMEOUT_MS", "SCHEDULER_ENABLED",
     "SEARCH_PROVIDER", "SHELL_IDLE_MINUTES", "STREAM_USAGE", "TEMPERATURE", "TOOL_MODE", "TOP_P"]);
