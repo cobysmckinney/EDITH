@@ -72,16 +72,16 @@ test("two changes at once are said together", () => {
 test("a bot's name includes the status, step, time, draft and pin even in the compact sidebar", () => {
   const bot = { name: "Scout", id: "scout", enabled: true, mission: "Compare quotes" };
   const label = (entry, age, draft) => botRowLabel(bot, entry, botPresence(bot, entry, undefined, draft), age);
-  assert.equal(label(chat("a", "awaiting_approval", { promptKind: "choice" }), "5m"), "Scout, Needs your answer, 5m");
+  assert.equal(label(chat("a", "awaiting_approval", { promptKind: "choice" }), "5m"), "Scout, 5m, Needs your answer");
   assert.equal(label(chat("a", "awaiting_approval", { promptKind: "confirm" })), "Scout, Needs approval");
-  assert.equal(label(chat("a", "working", { phase: "Running command" }), "now"), "Scout, Running command, now, Working");
+  assert.equal(label(chat("a", "working", { phase: "Running command" }), "now"), "Scout, now, Running command, Working");
   assert.equal(label(chat("a", "working")), "Scout, Working");
   assert.equal(label(chat("a", "done")), "Scout, New reply");
   assert.equal(label(chat("a", "error")), "Scout, Needs attention");
   assert.equal(label(chat("a", "idle")), "Scout, Compare quotes");
-  assert.equal(label(null, "3d", { text: "Send email" }), "Scout, Draft, Send email, 3d");
+  assert.equal(label(null, "3d", { text: "Send email" }), "Scout, 3d, Draft, Send email");
   const main = chat("b", "awaiting_approval", { promptKind: "choice", kept: true });
-  assert.equal(botRowLabel(wingman, main, botPresence(wingman, main), "1h"), "Wingman, Main bot, Needs your answer, 1h, Pinned");
+  assert.equal(botRowLabel(wingman, main, botPresence(wingman, main), "1h"), "Wingman, Main bot, 1h, Needs your answer, Pinned");
 });
 
 test("the arrow keys move through a menu's items, wrapping", async () => {

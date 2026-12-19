@@ -7,19 +7,21 @@
 1. Choose **New bot** (Ctrl+N). Start with Travel, Writing, Research or Inbox, or choose Custom.
 2. Name the bot. Describe what it should do, what to leave out and what to report. An on-demand bot can start with just a name.
 3. Pick a shape and color. Expand the preview to try the expressions. Turn off **Animate bot avatars** in Settings, General, Appearance if you prefer still faces.
-4. Leave it on demand or choose when it should run. Check the approval mode under **More options** or below the schedule. Choose **Create bot** to message it.
+4. Choose **Create bot** to start messaging. A bot can work entirely on demand.
 
-Select a specialist in the sidebar to return to its messages. Its **⋯** button opens **Profile**, **Notebook**, **Schedule** and **Runs**. Changes to the profile and schedule save together. The notebook has its own Save button. **Duplicate** copies the name, instructions and face. The copy has its own messages and empty notebook, starts on demand and asks first when running unattended.
-
-**Manage bots** lists your bots and scheduled tasks. Search by name, instructions or schedule. Select a bot's name to message it. Expand its actions to run, teach, pause, edit, duplicate or delete it. **Tools → Upcoming** and `/schedule` show the next runs by day, excluding paused and on-demand jobs.
-
-To repeat fixed instructions without a notebook, turn off **Learns from each run** in the editor and choose a schedule. **Schedule task** saves this work under Manage bots. Tasks and specialists keep their separate tools and records in `~/.wingman/schedule.json`.
+Pick a bot in the sidebar to return to it. **Manage** opens its profile, tasks, notebook and run history. **Duplicate** copies the name, instructions and face. The copy starts with an empty notebook, no scheduled tasks and **Asks first** for unattended work.
 
 ## Scheduled tasks
 
+Choose **Tasks** beside a bot's name, then **New task**. Give it a name, instructions, timing and approval mode. A researcher can check for new publications every Monday, compare prices each morning and prepare a briefing once before a meeting. Each task has its own history, timing and approval mode. They use the bot's working folder, preferences and notebook. Only the selected task runs.
+
+**Manage bots** lists your profiles. Its **Tasks** tab shows every scheduled task and its owner. Create one here to choose a bot from the list. Earlier standalone tasks belong to Wingman. **Upcoming** lists the next runs by day. Select one to see its details.
+
+A bot's original schedule still runs its full instructions. **Remove schedule** stops that schedule and leaves the bot and other tasks in place. To schedule those instructions again, choose **Schedule the bot’s own instructions**. Pausing one task leaves its siblings alone. Deleting a bot removes its tasks, notebook and run records. Saved conversations move to History.
+
 Ask Wingman to schedule something ("every weekday at 8, summarize my unread email") and it uses `schedule_task` (in the on-demand "bots" tool group) after confirming. Schedules use local time: cron (`0 8 * * 1-5`), intervals (`every 2h`) or once (`at 2026-09-26 09:00`). A repeating schedule, interval or cron, leaves at least 5 minutes between runs. Jobs are stored in `~/.wingman/schedule.json` with the workspace they were created in. Every save also keeps `schedule.json.bak`: when the file cannot be read (a crash, a full disk, a hand edit), Wingman sets it aside as `schedule.json.unreadable-<time>`, runs your tasks and bots from that last good copy, and says so in a quiet notice on Manage bots.
 
-A task can be changed in place (Edit on Manage bots, or `update_scheduled_task`) without losing its runs; its row lists its recent runs and marks new ones. Turning on **Learns from each run** while editing a task and saving makes it a bot with the same id and runs (a bot cannot be made a task again); **Save as a bot** then opens the new bot's messages, as **Create bot** does for a new bot. Saving a task as a task, or a new task, stays on Manage bots. In the desktop `/schedule` alone opens Upcoming; `/schedule list` prints every job with its id, and `/schedule pause|resume|run|remove <id>` pauses, resumes, runs or removes one. Run now on a paused task (on Manage bots, or `/schedule run`) runs it that once and leaves it paused; only Resume puts it back on its schedule. Removing a task while it runs stops that run: its process is ended, and it leaves no run record or notification.
+Edit a task in place to keep its history. For a standalone Wingman task, **Make this task a bot** turns it into a specialist with the same id, timing and past runs. That conversion is permanent. In the desktop, `/schedule` opens Upcoming. Use `/schedule list` for ids or `/schedule pause|resume|run|remove <id>` to manage a particular task. **Run now** on a paused task runs it once and leaves it paused. Removing a running task stops the process and leaves no run record or notification for that run.
 
 ### When tasks run
 
@@ -48,7 +50,7 @@ An unattended run uses the bot or task's approval mode. The **Default approval m
 - **Works on its own**: a run carries out its steps without asking. What always asks is still refused, because nobody is there to approve it: commands Wingman flags as risky, Administrator actions, Microsoft 365 writes that reach other people or cannot be undone, and tools that ask before every call. Deny rules and allow rules in `~/.wingman/approvals.json` apply as always.
 - **Asks first**: every step that would ask is refused and reported.
 
-Plans first requires someone to review a plan. For unattended runs the editor defaults to Works on its own, except when duplicating a bot. You can change the mode later. When you ask Wingman to create a bot or task, it inherits the current session's mode, with Plans first mapped to Asks first. The approval shows the mode and the model cannot change it. Converting a task to a bot keeps its mode. Jobs saved before 27.1 without a mode continue to work on their own regardless of `CONFIRM_TOOLS`.
+Plans first requires someone to review a plan. A new scheduled task defaults to **Asks first**. Running a new bot's own instructions defaults to **Works on its own**. You can change either mode later. When you ask Wingman to create a bot or task, it inherits the current session's mode, with Plans first mapped to Asks first. The approval shows the mode and the model cannot change it. Converting a task to a bot keeps its mode. Jobs saved before 27.1 without a mode continue to work on their own regardless of `CONFIRM_TOOLS`.
 
 The run is saved as a session titled "[Scheduled] <name>" (the newest 5 per job are kept), logged in `~/.wingman/schedule-runs/<id>`, and announced with a desktop notification: the outcome and the opening of the report (at most 200 characters). While the desktop app runs the scheduler, also from the tray, it raises them itself, and clicking one opens that bot's messages or that task's run. A run that ends without reporting (timed out, crashed, failed to start, or interrupted when its scheduler stopped) is logged and announced by the scheduler instead, with its outcome and what to check.
 
@@ -86,4 +88,4 @@ The review is told to keep only what should change future runs (corrections, pre
 
 ### How bots run
 
-Bots run through the scheduler, exactly like scheduled tasks (same process isolation, approvals denied, no clipboard, notifications). Runs are saved as "[Bot] <name>" sessions (the newest five per bot) and logged in `~/.wingman/schedule-runs/<id>`. An unattended run cannot create, change, run or delete bots, and may write only its own notebook. Subagents cannot manage bots. Bots are stored in `~/.wingman/schedule.json` as jobs of kind "bot"; Manage bots lists them with the scheduled tasks and says which is which.
+Bots run through the scheduler, exactly like scheduled tasks (same process isolation, approvals denied, no clipboard, notifications). Runs are saved as "[Bot] <name>" sessions (the newest five per bot) and logged in `~/.wingman/schedule-runs/<id>`. An unattended run cannot create, change, run or delete bots, and may write only its own notebook. Subagents cannot manage bots. Bots are stored in `~/.wingman/schedule.json` as jobs of kind "bot"; Each bot's additional tasks are stored under its profile. An older release can still use the original job. It skips those extra tasks until you return to a version that supports them.

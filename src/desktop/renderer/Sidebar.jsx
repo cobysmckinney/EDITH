@@ -88,7 +88,7 @@ function PlaceRow({ id, label, icon, page, onNavigate, dot = '', domId = `nav-${
 }
 
 // Search opens the first matching bot on Enter.
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, tasks = null, featurePacks, collapsed, compact, onCompact, overlay, onToggle, onSearch, settingsDot = '', update = null,
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, mainBot = wingman, tasks = null, featurePacks, collapsed, compact, onCompact, overlay, onToggle, onSearch, settingsDot = '', update = null,
   onNavigate, onOpenBot, onRunBot, onManageBot, onNewBot }) {
   const hide = useRef(null);
   const [query, setQuery] = useState('');
@@ -113,7 +113,7 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
   const history = places.find(place => place.id === 'history');
   const tools = [BOT_LINKS[1], ...places.filter(place => place !== history)];
   const placeProps = { page, onNavigate };
-  const entries = filterByWords([wingman, ...(bots ?? [])], rail ? '' : query, bot => [bot.name, bot.mission]);
+  const entries = filterByWords([mainBot, ...(bots ?? [])], rail ? '' : query, bot => [bot.name, bot.mission]);
   const clear = () => setQuery('');
   useChange(selectedChatId, clear);
   useChange(page, clear);

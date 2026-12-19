@@ -9,7 +9,9 @@ import { randomUUID } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { SCHEDULE_PATH } from "./constants.js";
 import { machinePolicy, SCHEDULE_BLOCKED } from "./machine-policy.js";
-import { defineStore } from "./core/store.js";
+import { defineStore, formatJson } from "./core/store.js";
+import { isBotJob, isBotId, scheduledEntries, storedProfiles } from "./bot-tasks.js";
+export { isBotJob } from "./bot-tasks.js";
 import { oneLine } from "./plain-text.js";
 import { JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES, modeName } from "./approval-wording.js";
 
@@ -186,8 +188,10 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
 function parseScheduleFile(text) {
   const data = JSON.parse(text);
   if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.jobs)) throw new Error("Not a scheduled tasks file.");
-  return data;
+  return { ...data, jobs: scheduledEntries(data.jobs) };
 }
+
+const formatSchedule = data => formatJson({ ...data, jobs: storedProfiles(data.jobs) });
 
 const identifiedJob = (job) => job && typeof job.id === "string";
 
@@ -195,7 +199,7 @@ const scheduleStores = new Map();
 function scheduleStore(path) {
   let store = scheduleStores.get(path);
   if (!store) {
-    store = defineStore({ name: "schedule", path, parse: parseScheduleFile, empty: () => ({ jobs: [] }) });
+    store = defineStore({ name: "schedule", path, parse: parseScheduleFile, format: formatSchedule, empty: () => ({ jobs: [] }) });
     scheduleStores.set(path, store);
   }
   return store;
@@ -378,13 +382,18 @@ export function isOnDemand(schedule) {
   return typeof schedule === "string" && ["", "manual", "on demand", "on-demand"].includes(schedule.trim().toLowerCase());
 }
 
-export const isBotJob = (job) => job?.kind === "bot";
-
 function addJobPlan(fields) {
   const job = createJob(fields);
   return {
     change: (jobs) => {
       if (jobs.length >= MAX_JOBS) throw new Error(`At most ${MAX_JOBS} scheduled tasks.`);
+      if (jobs.some(item => item.id === job.id)) throw new Error("Could not assign a unique task id. Try again.");
+      if (fields.botId != null) {
+        const owner = jobs.find(item => isBotJob(item) && item.id === fields.botId);
+        if (!owner || !isBotId(owner.id) || job.kind !== undefined) throw new Error("Choose an existing bot for this task.");
+        job.ownerBotId = owner.id;
+        job.workspace = owner.workspace;
+      }
       return [...jobs, job];
     },
     result: () => job,
@@ -405,7 +414,16 @@ export function findJob(id, path = SCHEDULE_PATH) {
 
 function removeJobPlan(id) {
   const found = { job: null };
-  return { change: (jobs) => jobs.filter((job) => (job.id === id ? (found.job = job, false) : true)), result: foundJob(found, id) };
+  // Remove the profile and its tasks atomically. The scheduler then stops
+  // their processes and clears their run records, just as for one task.
+  const change = jobs => {
+    const removed = jobs.find(job => job.id === id);
+    if (!removed) return jobs;
+    const tasks = isBotJob(removed) ? jobs.filter(job => job.ownerBotId === id) : [];
+    found.job = tasks.length ? { ...removed, removedTasks: tasks } : removed;
+    return jobs.filter(job => job !== removed && !tasks.includes(job));
+  };
+  return { change, result: foundJob(found, id) };
 }
 
 export function removeJob(id, path = SCHEDULE_PATH) {
@@ -492,6 +510,7 @@ function convertJobPlan(id, maxBots) {
     return jobs.map((job) => {
       if (job.id !== id) return job;
       if (isBotJob(job)) throw new Error(`${job.name} is already a bot.`);
+      if (job.ownerBotId) throw new Error("This task already belongs to a bot.");
       if (job.kind !== undefined) throw new Error("Only a task Wingman carries out with a model can become a bot; this one runs checks directly.");
       if (job.last_status === "running") throw new Error(`${job.name} is running; make it a bot once the run has finished.`);
       found.job = { ...job, kind: "bot" };
@@ -586,23 +605,25 @@ export function describeJob(job) {
   const next = job.enabled && isWaitingForNetwork(job) ? "waiting for the network"
     : job.enabled && job.next_run_at ? new Date(job.next_run_at).toLocaleString() : job.enabled ? "not scheduled" : "paused";
   const last = job.last_run_at ? `${new Date(job.last_run_at).toLocaleString()} (${job.last_status})` : "never";
-  return `${job.id}  ${job.name}${isBotJob(job) ? " (bot)" : ""}\n  ${job.schedule ?? "on demand"} · next: ${next} · last: ${last}\n  ${job.workspace}`;
+  return `${job.id}  ${job.name}${isBotJob(job) ? " (bot)" : job.ownerBotId ? ` (bot ${job.ownerBotId})` : ""}\n  ${job.schedule ?? "on demand"} · next: ${next} · last: ${last}\n  ${job.workspace}`;
 }
 
 // context.approvalMode(): the creating chat's mode (the dispatch context);
 // the task runs in it (jobModeFromChat), never in a freer one.
 export function scheduleTaskTool(args = {}, context = {}) {
   try {
-    const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt, approvalMode: jobModeFromChat(context.approvalMode?.()) });
+    const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt, botId: context.state?.botId,
+      approvalMode: jobModeFromChat(context.approvalMode?.()) });
     return { action: "task_scheduled", id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at,
+      ...(job.ownerBotId ? { bot_id: job.ownerBotId } : {}),
       note: "Runs while Wingman is open, or while it is closed when Settings, General has \"Run scheduled tasks and bots when Wingman is closed\" on. Results are saved as sessions and announced with a notification." };
   } catch (error) { return { error: error.message }; }
 }
 
-export function updateScheduledTaskTool(args = {}) {
+export function updateScheduledTaskTool(args = {}, owner = null) {
   try {
     const job = findJob(args.id);
-    if (!job) return { error: `No scheduled task with id ${args.id}. Use list_scheduled_tasks.` };
+    if (!job || (owner && job.ownerBotId !== owner)) return { error: `No scheduled task with id ${args.id}. Use list_scheduled_tasks.` };
     if (isBotJob(job)) return { error: `${args.id} is a bot; change it with bot_update.` };
     const updated = updateJob(args.id, { name: args.name, schedule: args.schedule, prompt: args.prompt });
     return { action: "task_updated", id: updated.id, name: updated.name, schedule: updated.schedule, next_run_at: updated.enabled ? updated.next_run_at : null, enabled: updated.enabled };
@@ -625,12 +646,12 @@ function listedFieldsOf(job) {
   } catch { return {}; }
 }
 
-export function listScheduledTasksTool() {
+export function listScheduledTasksTool(_args, { state } = {}) {
   let stored;
   try { stored = readJobs(); } catch (error) { return { error: error.message }; }
-  const jobs = stored.filter((job) => !isBotJob(job)).map((job) => {
+  const jobs = stored.filter(job => !isBotJob(job) && (!state?.botId || job.ownerBotId === state.botId)).map((job) => {
     const { id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, kind } = job;
-    return { id, name, ...(kind ? { kind } : {}), schedule, prompt: String(prompt ?? "").slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace,
+    return { id, name, ...(job.ownerBotId ? { bot_id: job.ownerBotId } : {}), ...(kind ? { kind } : {}), schedule, prompt: String(prompt ?? "").slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace,
       ...listedFieldsOf(job) };
   });
   return { count: jobs.length, jobs };
@@ -639,9 +660,11 @@ export function listScheduledTasksTool() {
 // remove: how the job is removed. The tool is registered with the
 // scheduler's removal, which also stops a run in progress (features/bots.js);
 // this module only knows the store.
-export function cancelScheduledTaskTool(args = {}, remove = removeJob) {
+export function cancelScheduledTaskTool(args = {}, remove = removeJob, owner = null) {
   try {
-    if (isBotJob(findJob(args.id))) return { error: `${args.id} is a bot; delete it with bot_delete.` };
+    const target = findJob(args.id);
+    if (owner && target?.ownerBotId !== owner) return { error: `No scheduled task with id ${args.id}. Use list_scheduled_tasks.` };
+    if (isBotJob(target)) return { error: `${args.id} is a bot; delete it with bot_delete.` };
     const job = remove(args.id);
     return { action: "task_cancelled", id: job.id, name: job.name };
   }
@@ -655,7 +678,7 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "schedule_task",
-      description: "Schedule a task for Wingman to run later on its own, once or repeatedly, such as a weekday morning inbox summary or a price check every few hours. The prompt runs as a new conversation in the current workspace with no one watching, so write it as a complete, self-contained instruction that says what to report. Confirm the schedule with the user first.",
+      description: "Give the current bot an independent task to run once or repeatedly. Each bot can own several tasks. Confirm the schedule first. The bot runs without anyone watching, so give it complete instructions including what to report.",
       parameters: {
         type: "object",
         properties: {
@@ -690,7 +713,7 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "list_scheduled_tasks",
-      description: "List scheduled tasks with their schedules, next and last runs.",
+      description: "List this bot’s scheduled tasks with their schedules, next and last runs. Wingman can see all tasks.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
   },

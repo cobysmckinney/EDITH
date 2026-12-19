@@ -74,7 +74,7 @@ export function createBotReports({ chats, bots, botChat, isWorking, isQuitting, 
       return 0;
     }
     if (recorded.length && owed.earlier > 0) {
-      chat.ui.message("SYSTEM", `${owed.earlier} earlier ${owed.earlier === 1 ? "run is" : "runs are"} not shown here. Their reports are under Notebook and settings.`);
+      chat.ui.message("SYSTEM", `${owed.earlier} earlier ${owed.earlier === 1 ? "run is" : "runs are"} not shown here. See the rest in the bot’s Runs tab.`);
     }
     let placed = 0, outcome = null;
     for (const run of runs) {
@@ -107,10 +107,10 @@ export function createBotReports({ chats, bots, botChat, isWorking, isQuitting, 
   // open chat. Returns whether the bot's chat is open: its report is placed
   // there now, or as soon as the chat is idle. With the chat closed, the
   // report waits for the chat to open.
-  function botRunFinished(botId, { outcome, report, recorded = true } = {}) {
+  function botRunFinished(botId, { taskName, outcome, report, recorded = true } = {}) {
     const chat = botChat(botId);
     if (!chat) return false;
-    if (!recorded) chat.unrecordedRuns = [...chat.unrecordedRuns, { outcome, report }].slice(-MAX_UNRECORDED_RUNS);
+    if (!recorded) chat.unrecordedRuns = [...chat.unrecordedRuns, { ...(taskName ? { taskName } : {}), outcome, report }].slice(-MAX_UNRECORDED_RUNS);
     deliverRunReports(chat);
     return true;
   }

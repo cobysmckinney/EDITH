@@ -141,21 +141,16 @@ export function ScheduleReports({ bot, job, onOpenSession }) {
   </>;
 }
 
-export function ScheduleFooter({ bot, job, onAction, onOpenSession, onChat, onTeach, onDuplicate }) {
-  const { id } = bot ?? job;
+export function ScheduleFooter({ bot, job, onAction, onOpenSession }) {
+  // A mission row is only the profile's original schedule. Removing it
+  // keeps the bot and all its other tasks.
+  const mission = bot && { ...bot, recentRuns: bot.recentRuns?.filter(run => !run.taskId) };
   return <>
-    <ScheduleReports bot={bot} job={job} onOpenSession={onOpenSession} />
+    <ScheduleReports bot={mission} job={job} onOpenSession={onOpenSession} />
     <div className="row-actions">
-      {bot && <>
-        <button type="button" className="primary-button small-button" onClick={() => onChat(id)}
-          title="Ask this bot about a report or give it a task"><Icon name="chat" size={14} /> Message</button>
-        <button type="button" className="outline-button small-button" onClick={() => onTeach(bot)}
-          title="Guide this bot through its task"><Icon name="bot" size={14} /> Teach bot</button>
-        <button type="button" className="outline-button small-button" onClick={onDuplicate}><Icon name="copy" size={14} /> Duplicate</button>
-        {!bot.schedule && bot.enabled && <button type="button" className="text-button" onClick={() => onAction(id, 'pause')}>Pause</button>}
-      </>}
       {job?.lastSession && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(job.lastSession)}>Open last run</button>}
-      <ConfirmButton confirmLabel="Confirm delete" onConfirm={() => onAction(id, 'remove')}>Delete</ConfirmButton>
+      {bot ? <ConfirmButton confirmLabel="Confirm removal" onConfirm={() => onAction(bot.id, 'timing', null)}>Remove schedule</ConfirmButton>
+        : <ConfirmButton confirmLabel="Confirm delete" onConfirm={() => onAction(job.id, 'remove')}>Delete task</ConfirmButton>}
     </div>
   </>;
 }
@@ -172,7 +167,7 @@ export function RunItem({ run, bot = null, onOpenSession, latest = false }) {
   return <li className="bot-run">
     <button type="button" className="bot-run-head" aria-expanded={open} onClick={() => setOpen(value => !value)} disabled={!run.report && !run.session && !changed && !errors.length && !refused}>
       <span className={outcomeTagClass(run.outcome)}>{run.outcome}</span>
-      <span>{latest && 'Last report · '}{run.started ? whenLabel(run.started) : 'Unknown time'}</span>
+      <span>{run.taskName && `${run.taskName} · `}{latest && 'Last report · '}{run.started ? whenLabel(run.started) : 'Unknown time'}</span>
       {changed && <span className="tag tag-sage">Notebook changed</span>}
     </button>
     {open && <div className="bot-run-body">

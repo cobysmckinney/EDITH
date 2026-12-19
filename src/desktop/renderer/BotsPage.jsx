@@ -1,15 +1,15 @@
 import React, { useContext, useEffect, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { Empty, ExpandableRow, NavigationContext, SearchField, useMinute, whenLabel } from './ui.jsx';
+import { ConfirmButton, Empty, ExpandableRow, NavigationContext, SearchField, useMinute, whenLabel } from './ui.jsx';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor } from './AvatarPicker.jsx';
-import { BotEditor } from './BotEditor.jsx';
-import { SchedulerLine, NotebookDiff, ScheduleFileNotice } from './ScheduleParts.jsx';
+import { BotEditor, TaskEditor } from './BotEditor.jsx';
+import { RunControls, ScheduleReports, SchedulerLine, NotebookDiff, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { ScheduleRow } from './ScheduleRow.jsx';
 import { scheduleLoadError, describeSchedule, isHealthJob } from './schedule-view.js';
-import { notebookAuthorText, diffCountText, botListEntries, filterEntries, wingman, botChatOf,
-  upcomingDays, botsPageNotice, botChatAfterSave } from './bots-view.js';
+import { notebookAuthorText, diffCountText, botListEntries, filterEntries, wingman, botChatOf, botPresence,
+  upcomingDays, botsPageNotice, botChatAfterSave, taskCountText, withTasks } from './bots-view.js';
 
 const api = window.wingman;
 
@@ -79,29 +79,77 @@ function Notebook({ bot, limits, onAction }) {
 
 // What /schedule opens (board M9): the bots and tasks that will run, by day,
 // soonest first. Picking one shows its row in the list.
-function Upcoming({ entries, onShow }) {
+function Upcoming({ entries, ownerOf, onShow }) {
   const days = upcomingDays(entries, useMinute());
+  const owners = new Map(entries.map(row => [row.id, ownerOf(row)]));
   if (!days.length) return <Empty title="Nothing coming up">Bots and scheduled tasks that run on a schedule are listed here by their next run. Paused ones wait until you resume them.</Empty>;
   return <div className="upcoming">{days.map(({ date, day, entries: due }) => <section key={date} className="upcoming-group" aria-label={day}>
     <h2 className="upcoming-day">{day}</h2>
     <ul className="upcoming-list">{due.map(entry => <li key={entry.id}>
       <button type="button" data-entry-id={entry.id} onClick={() => onShow(entry.id)} title={`Show ${entry.name}`}>
-        <time dateTime={entry.at}>{entry.time}</time><span>{entry.name}</span><small>{entry.kind}</small>
-      </button>
+        <time dateTime={entry.at}>{entry.time}</time><span>{entry.name}</span><small>{owners.get(entry.id)?.name ?? entry.kind}</small>
+        </button>
     </li>)}</ul>
   </section>)}</div>;
 }
 
-const VIEWS = [['all', 'All'], ['upcoming', 'Upcoming']];
+const VIEWS = [['all', 'Bots'], ['tasks', 'Tasks'], ['upcoming', 'Upcoming']];
 
-// The general assistant has a look and a conversation, but no job to run,
-// pause or delete. Its memory and preferences have their own pages.
-function MainProfile({ onChat, onEdit }) {
-  return <ExpandableRow icon={<BotAvatar size={44} id={wingman.id} state="idle" />} onSelect={onChat}
-    title={<><span>{wingman.name}</span><span className="main-label">Main</span></>}
-    sub={<div className="row-sub">Your everyday assistant</div>}
-    controls={<div className="row-controls"><button type="button" className="outline-button small-button" onClick={() => onEdit(wingman.id, 'profile')}>
-      <Icon name="pencil" size={14} /> Edit</button></div>} />;
+function ProfileRow({ bot, chat, focused, onChat, onEdit, onTeach, onAction }) {
+  const primary = bot.id === wingman.id;
+  const presence = botPresence(bot, chat, whenLabel);
+  const count = bot.tasks.length;
+  const results = bot.unreadReports || bot.tasks.reduce((n, task) => n + (task.newResults || 0), 0);
+  return <ExpandableRow icon={<BotAvatar id={bot.id} size={44} state={presence.state} />} data-bot-id={bot.id}
+    focused={focused} onSelect={() => onChat(bot.id)} detailsLabel={`More about ${bot.name}`}
+    title={<><span>{bot.name}</span>{primary && <span className="main-label">Main</span>}
+      {results > 0 && <span className="tag tag-sage">{results} new</span>}</>}
+    sub={<div className="row-sub">{primary ? 'Your everyday assistant' : bot.mission}</div>}
+    controls={<div className="row-controls">
+      <button type="button" className="text-button" onClick={() => onEdit(bot.id, 'tasks')} aria-label={`Tasks for ${bot.name}`}>
+        <Icon name="clock" size={14} />{taskCountText(bot, 'Tasks')}</button>
+      <button type="button" className="outline-button small-button" onClick={() => onEdit(bot.id, 'profile')}>
+        <Icon name="pencil" size={14} /> Edit</button>
+    </div>}>
+    {!primary && <>
+      <p className="row-text">{bot.mission}</p>
+      {bot.notebook && <section className="bot-section"><h3>Notebook</h3><div className="report"><Markdown text={bot.notebook} /></div></section>}
+      <div className="row-actions">
+        <button type="button" className="outline-button small-button" onClick={() => onTeach(bot)}><Icon name="bot" size={14} /> Teach bot</button>
+        <button type="button" className="outline-button small-button" onClick={() => onEdit(bot.id, 'duplicate')}><Icon name="copy" size={14} /> Duplicate</button>
+        <button type="button" className="text-button" onClick={() => onEdit(bot.id, 'runs')}>Run history</button>
+        <ConfirmButton confirmLabel={count ? `Delete bot and ${count} ${count === 1 ? 'task' : 'tasks'}` : 'Confirm delete'}
+          onConfirm={() => onAction(bot.id, 'remove')}>Delete bot</ConfirmButton>
+      </div>
+    </>}
+  </ExpandableRow>;
+}
+
+function BotDetails({ bot, section, profile, notebook, onAction, onOpenSession, onEditTask, children }) {
+  const [tab, setTab] = useState(section);
+  const primary = bot.id === wingman.id;
+  const sections = primary ? ['Profile', 'Tasks'] : ['Profile', 'Tasks', 'Notebook', 'Runs'];
+  return <>
+    <div className="bot-section-head profile-header">
+      <h2><BotAvatar id={bot.id} size={40} />{bot.name}</h2>
+      {tab === 'tasks'
+        ? <button type="button" id="new-task" className="primary-button" onClick={() => onEditTask(null, bot)}><Icon name="plus" size={16} /> New task</button>
+        : !primary && <div className="row-controls"><RunControls item={bot} onAction={onAction} /></div>}
+    </div>
+    <div className="segmented bot-sections" role="group" aria-label="Manage bot">
+      {sections.map(label => <button key={label} type="button" aria-pressed={tab === label.toLowerCase()}
+        onClick={() => setTab(label.toLowerCase())}>{label}</button>)}
+    </div>
+    <div hidden={tab !== 'profile'}>{profile}</div>
+    <div hidden={tab !== 'notebook'}>{notebook}</div>
+    {tab === 'runs' && <ScheduleReports bot={bot} onOpenSession={onOpenSession} />}
+    {tab === 'tasks' && <>
+      {children}
+      {!primary && !bot.schedule && <button type="button" className="text-button schedule-instructions"
+        onClick={() => onEditTask({ type: 'bot', id: bot.id, item: bot }, bot)}>
+        <Icon name="clock" size={15} /> Schedule the bot’s own instructions</button>}
+    </>}
+  </>;
 }
 
 // The directory and the sidebar share their data. A save updates both at once.
@@ -111,7 +159,15 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
   const { saveLook, lookFor } = useBotProfiles();
   const [query, setQuery] = useState('');
   const { target, section, nonce } = focus ?? {};
-  // Catch changes made by another window while this page was closed.
+  const [draft, setDraft] = useState(null);
+  const [jump, setJump] = useState(null);
+  const dialog = useRef(null);
+  const closeTask = () => dialog.current?.close();
+  const editTask = (entry, owner, chooseOwner = false) => {
+    if (!owner) { onError(new Error('This bot is no longer available.')); return; }
+    setDraft({ entry, owner, chooseOwner });
+    dialog.current.showModal();
+  };
   useEffect(() => { bots.reload(); tasks.reload(); }, []);
   const current = useRef(null);
   useEffect(() => {
@@ -121,73 +177,87 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
   }, [focus]);
   const data = bots.data ?? tasks.data;
   const error = bots.error || tasks.error || scheduleLoadError(bots.data) || scheduleLoadError(tasks.data);
-  const entries = botListEntries(bots.data?.bots, tasks.data?.jobs);
-  const shown = filterEntries(entries, query, describeSchedule);
-  const main = target === wingman.id;
-  const showMain = 'wingman main bot'.includes(query.trim().toLowerCase());
+  const jobs = tasks.data?.jobs ?? [];
+  const profiles = [wingman, ...(bots.data?.bots ?? [])].map(bot => withTasks(bot, jobs));
+  const entries = botListEntries(profiles.slice(1), jobs);
   const entry = entries.find(item => item.id === target);
-  const editing = target === 'new' || section === 'duplicate' ? 'new' : entry;
-  const save = async ({ learns, name, instructions, schedule, approvalMode, look }) => {
-    let made = null;
-    if (editing === 'new') {
-      if (learns) { made = await api.bots.create({ name, mission: instructions, schedule, approvalMode }); bots.setData(made); }
-      else tasks.setData(await api.createScheduledTask({ name, schedule, prompt: instructions, approvalMode }));
-    } else if (editing.type === 'bot') {
-      bots.setData(await api.bots.action(editing.id, 'edit', { name, mission: instructions, schedule, approvalMode }));
-    } else {
-      const health = isHealthJob(editing.item);
-      tasks.setData(await api.scheduleAction(editing.id, 'edit', health ? { name, schedule } : { name, schedule, prompt: instructions, approvalMode }));
-      // "Learns from each run" turned on: the task becomes a bot with the same id, runs and mode.
-      if (learns && !health) {
-        made = await api.scheduleAction(editing.id, 'make-bot');
-        tasks.setData(made);
-        await bots.reload();
-      }
-    }
-    const id = botChatAfterSave(editing, made);
-    if (id) saveLook(id, look);
-    else if (editing.type === 'bot') saveLook(editing.id, look);
+  const profile = profiles.find(bot => bot.id === target);
+  useEffect(() => {
+    if (!section && entry?.type === 'task') onView('tasks');
+  }, [target, section, entry?.type]);
+  const ownerOf = row => profiles.find(bot => bot.id === (row.type === 'bot' ? row.id : row.item.botId ?? wingman.id));
+  const save = async ({ name, instructions, approvalMode, look }) => {
+    const fields = { name, mission: instructions, approvalMode };
+    const creating = target === 'new' || section === 'duplicate';
+    const next = creating ? await api.bots.create({ ...fields, schedule: null }) : await api.bots.action(target, 'profile', fields);
+    bots.setData(next);
+    const id = creating ? botChatAfterSave('new', next) : null;
+    if (id || !creating) saveLook(id || target, look);
     if (current.current === focus) {
       if (id) onChat(id);
       else onCancel();
     }
   };
+  const saveTask = async (fields, convert) => {
+    const { entry: edited, owner } = draft;
+    if (!edited) {
+      tasks.setData(await api.createScheduledTask({ ...fields, botId: owner.id === wingman.id ? null : owner.id }));
+    } else if (edited.type === 'bot') {
+      bots.setData(await api.bots.action(edited.id, 'timing', fields.schedule));
+    } else {
+      tasks.setData(await api.scheduleAction(edited.id, 'edit', isHealthJob(edited.item) ? { name: fields.name, schedule: fields.schedule } : fields));
+      if (convert) {
+        const next = await api.scheduleAction(edited.id, 'make-bot');
+        tasks.setData(next);
+        await bots.reload();
+        if (current.current === focus) onChat(botChatAfterSave(edited, next));
+      }
+    }
+    closeTask();
+  };
   const act = async (id, action, payload) => {
     try {
       bots.setData(await api.bots.action(id, action, payload));
-      if (action === 'remove') saveLook(id, null);
+      if (action === 'remove') { saveLook(id, null); await tasks.reload(); }
     } catch (problem) { onError(problem); throw problem; }
   };
-  const quietAct = (id, action) => act(id, action).catch(() => {});
-  const taskAct = (id, action) => api.scheduleAction(id, action).then(tasks.setData).catch(onError);
+  const quietAct = (id, action, payload) => act(id, action, payload).catch(() => {});
+  const taskAct = async (id, action) => {
+    try {
+      tasks.setData(await api.scheduleAction(id, action));
+      if (action === 'remove') bots.reload();
+    } catch (problem) { onError(problem); }
+  };
   const limits = bots.data?.limits;
-  const notebook = bot => <Notebook bot={bot} limits={limits} onAction={act} />;
-  const row = item => {
-    const bot = item.type === 'bot' ? item.item : null;
-    return <ScheduleRow key={item.id} entry={item} focused={target === item.id ? nonce : 0}
-      chat={bot && botChatOf(list, item.id)} onEdit={onEdit} onAction={bot ? quietAct : taskAct}
-      onChat={onChat} onTeach={onTeach} onOpenSession={onOpenSession}>
-      {bot && notebook(bot)}
-    </ScheduleRow>;
+  const taskList = owner => {
+    const scheduled = entries.filter(row => (row.type === 'task' || row.item.schedule) && (!owner || ownerOf(row)?.id === owner.id));
+    const rows = owner ? scheduled : filterEntries(scheduled, query, describeSchedule);
+    if (!rows.length) return <Empty title={owner || !query ? 'No scheduled tasks' : 'Nothing matches'}>
+      {owner || !query ? 'Add a one-time or repeating task. Choose how much the bot may do on its own.' : 'Try other words.'}
+    </Empty>;
+    return <div className="rows">{rows.map(row => <ScheduleRow key={row.id} entry={row} owner={!owner && ownerOf(row)}
+      focused={target === row.id && !section ? nonce : jump?.id === row.id ? jump.at : 0} onEdit={() => editTask(row, ownerOf(row))}
+      onAction={row.type === 'bot' ? quietAct : taskAct} onOpenSession={onOpenSession} />)}</div>;
   };
   const editor = () => {
-    if (!main && target !== 'new' && !entry) {
-      return <Empty title={bots.data && tasks.data ? 'This item is no longer available.' : 'Loading…'} />;
-    }
-    if (main || section === 'appearance') {
-      return <AvatarEditor initial={lookFor(target)} name={main ? wingman.name : entry.item.name}
-        onSave={look => { saveLook(target, look); onCancel(); }} onCancel={onCancel}>
-        {main && section === 'profile' && <div className="row-actions">
+    if (!profile && target !== 'new') return <Empty title={bots.data ? 'This bot is no longer available.' : 'Loading…'} />;
+    const main = target === wingman.id;
+    const form = main || section === 'appearance'
+      ? <AvatarEditor initial={lookFor(target)} name={profile.name} onSave={look => { saveLook(target, look); onCancel(); }} onCancel={onCancel}>
+        {main && section !== 'appearance' && <div className="row-actions">
           <button type="button" className="outline-button small-button" onClick={() => navigate('memory')}><Icon name="memory" size={16} />Memory</button>
           <button type="button" className="outline-button small-button" onClick={() => navigate('settings')}><Icon name="settings" size={16} />Settings</button>
         </div>}
-      </AvatarEditor>;
-    }
-    return <BotEditor entry={entry} section={section} limits={limits} onSave={save} onCancel={onCancel}
-      onDuplicate={() => onEdit(target, 'duplicate')} onAction={quietAct} onOpenSession={onOpenSession}>
-      {entry?.type === 'bot' && notebook(entry.item)}
-    </BotEditor>;
+      </AvatarEditor>
+      : <BotEditor entry={entry} duplicate={section === 'duplicate'} limits={limits} onSave={save} onCancel={onCancel}
+          onDuplicate={() => onEdit(target, 'duplicate')} />;
+    if (target === 'new' || ['duplicate', 'appearance'].includes(section)) return form;
+    return <BotDetails bot={profile} section={section} profile={form} onEditTask={editTask} onAction={quietAct}
+      onOpenSession={onOpenSession} notebook={!main && <Notebook bot={profile} limits={limits} onAction={act} />}>
+      {taskList(profile)}
+    </BotDetails>;
   };
+  const shown = filterEntries(profiles.map(item => ({ type: 'bot', item })), query, describeSchedule);
   const form = target === 'new' || section;
   return <main className="page bots-page" aria-label="Bots" key={form ? nonce : 'list'}>
     {error && <p className="load-error" role="alert">{error}</p>}
@@ -197,15 +267,25 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
         <div className="segmented" role="group" aria-label="Show">
           {VIEWS.map(([id, label]) => <button key={id} type="button" id={`bots-view-${id}`} aria-pressed={view === id} onClick={() => onView(id)}>{label}</button>)}
         </div>
-        {view === 'all' && <SearchField value={query} onChange={setQuery} placeholder="Search bots and tasks" label="Search bots and scheduled tasks" />}
-        <div className="page-actions"><button type="button" className="primary-button" onClick={onNew}><Icon name="plus" size={16} /> New bot</button></div>
+        {view !== 'upcoming' && <SearchField value={query} onChange={setQuery} placeholder={view === 'tasks' ? 'Search tasks' : 'Search bots'} label="Search bots and scheduled tasks" />}
+        <div className="page-actions">
+          {view === 'tasks'
+            ? <button type="button" className="primary-button" onClick={() => editTask(null, wingman, true)}><Icon name="plus" size={16} /> New task</button>
+            : <button type="button" className="primary-button" onClick={onNew}><Icon name="plus" size={16} /> New bot</button>}
+        </div>
       </div>
-      {view === 'upcoming' ? data && <Upcoming entries={entries} onShow={id => onEdit(id)} />
-        : showMain || shown.length ? <div className="rows">
-          {showMain && <MainProfile onChat={onMain} onEdit={onEdit} />}
-          {shown.map(row)}
+      {view === 'upcoming' ? data && <Upcoming entries={entries} ownerOf={ownerOf} onShow={id => { setQuery(''); setJump({ id, at: Date.now() }); onView('tasks'); }} />
+        : view === 'tasks' ? taskList()
+        : shown.length ? <div className="rows">
+          {shown.map(({ item }) => <ProfileRow key={item.id} bot={item} focused={target === item.id ? nonce : 0}
+            chat={botChatOf(list, item.id)} onChat={item.id === wingman.id ? onMain : onChat} onEdit={onEdit}
+            onTeach={onTeach} onAction={quietAct} />)}
         </div> : <Empty title="Nothing matches">Try other words.</Empty>}
       {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={entries.length} rename={botsPageNotice} />}
     </>}
+    <dialog ref={dialog} className="task-dialog" aria-label={draft?.entry ? 'Edit task' : 'New task'} onClose={() => setDraft(null)}>
+      {draft && <TaskEditor {...draft} onSave={saveTask} onCancel={closeTask}
+        choices={draft.chooseOwner && profiles} onOwner={owner => setDraft({ ...draft, owner })} />}
+    </dialog>
   </main>;
 });

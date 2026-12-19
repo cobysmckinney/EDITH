@@ -21,19 +21,20 @@ const cleanup = SCENARIOS.find((item) => item.id === "cleanup").request;
 const waiting = await play(cleanup);
 const prompt = waiting.store.chats[waiting.chatId].prompt;
 
-test("the shared schedule controls keep chat actions, run reports and administrator limits distinct", () => {
+test("the shared schedule controls keep mission timing, run reports and administrator limits distinct", () => {
   const bot = { id: "bot", enabled: true, schedule: "every 10m", lastStatus: "running", workspace: "team", recentRuns: [] };
   const job = { id: "task", enabled: false, runs: 2, lastSession: "previous", lastReport: "Some **results**" };
   const controls = props => markup(RunControls, { item: props.bot ?? props.job, onEdit: NOOP }) + markup(ScheduleFooter, props);
   const running = controls({ bot });
   assert.match(running, /No runs yet/);
-  assert.match(running, / Message<\/button>[^]* Teach bot<\/button>/);
+  assert.doesNotMatch(running, /Delete bot|Delete task/, "removing a mission schedule must keep the bot");
   assert.match(running, /<button [^>]*disabled=""[^>]*><svg[^]*? Run now<\/button>/);
-  assert.match(running, / Pause<\/button>[^]*>Delete<\/button>/);
+  assert.match(running, / Pause<\/button>[^]*>Remove schedule<\/button>/);
   const task = controls({ job });
   assert.match(task, /<div class="report"><div class="message-content /, "a task with no run list still offers its saved report");
   assert.match(task, / Resume<\/button>[^]*>Open last run<\/button>/);
   assert.doesNotMatch(task, /Teach bot| Message<\/button>/);
+  assert.match(task, /Delete task/);
   for (const type of ["bot", "job"]) {
     const limited = controls({ [type]: { ...job, runsDisabled: true, recentRuns: [{ outcome: "Finished" }] } });
     assert.match(limited, /Recent runs[^]*>Finished</);
@@ -195,7 +196,7 @@ test("the sidebar offers only bots, with live status, task results and access to
   assert.match(html, /<button id="new-bot"[^>]*aria-label="New bot"/);
   assert.doesNotMatch(html, /new-chat|chats-list|Other conversations|New conversation/);
   assert.match(html, /<li class="bot-item bot-attention selected" data-bot-id="main"/);
-  assert.match(html, /title="Wingman, Main bot, Needs approval[^"]*"><svg class="bot-avatar face-waiting"/);
+  assert.match(html, /title="Wingman, Main bot, [^"]*Needs approval[^"]*"><svg class="bot-avatar face-waiting"/);
   assert.equal(html.split('data-chat-id="' + waiting.chatId + '"').length, 2, "one entry point per bot");
   const main = { id: "active", title: "A different request", status: "idle" };
   const other = markup(Sidebar, { ...props, list: [main, ...list], selectedChatId: main.id });

@@ -72,6 +72,16 @@ on `wingman:<channel>` and the main process rejects requests from any other fram
 
 ### Bot chats
 
+A bot has its own profile and zero or more scheduled tasks.
+`createScheduledTask(fields)` accepts an optional `botId` checked against
+the schedule under its lock. A missing or null owner means Wingman. A task
+in `schedule().jobs` has its own id, timing, approval mode and history. A
+specialist's task has a `botId`, and its reports and notifications lead to
+that bot. A `bots.action` of `profile` changes name, instructions and default
+run mode. A `timing` action changes only the original mission's schedule
+(text, or null to stop scheduling it). Removing a profile stops and removes
+its own tasks, leaving saved conversations in History.
+
 Each bot has one chat: the conversation the user has with that bot.
 `wingman.bots.chat(botId)` resolves its `ChatSummary` (with `botId` set) and makes
 it the active chat: the chat already open for the bot, else a new chat that

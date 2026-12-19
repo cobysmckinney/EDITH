@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
 import { machinePolicy, SCHEDULE_BLOCKED } from "./machine-policy.js";
+import { ownerOf } from "./bot-tasks.js";
 import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, removeJobAsync, isBotJob, isRunNow, jobRunMode } from "./schedule.js";
 import { writeRunRecord, runRecordSince, removeRunRecords } from "./run-records.js";
 import { isSuccess, isCompleted } from "./outcomes.js";
@@ -463,6 +464,7 @@ export async function removeScheduledJobAsync(id) {
 }
 
 function afterJobRemoved(job) {
+  for (const task of job.removedTasks ?? []) afterJobRemoved(task);
   stopJobRun(job);
   try { removeRunRecords(job.id); }
   catch (error) { recordDiagnostic("scheduled_run_records_not_removed", { job: job.id, phase: "scheduler", error }); }
@@ -625,7 +627,8 @@ async function reportSilentRun(job, run, notify) {
 // coverage, when a run used helpers, follows it.
 const NOTICE_REPORT_CHARS = 200;
 const noticeTitle = (job) => `Wingman · ${job.name}`.slice(0, 200);
-const noticeJob = (job) => ({ id: job.id, name: job.name, kind: job.kind ?? null });
+const noticeJob = (job) => ({ id: job.id, name: job.name, kind: job.kind ?? null,
+  ...(job.ownerBotId ? { ownerBotId: job.ownerBotId } : {}) });
 
 export function reportOpening(reply, limit = NOTICE_REPORT_CHARS) {
   const paragraph = String(reply ?? "").split(/\n\s*\n/).map((part) => part
@@ -901,8 +904,12 @@ function desktopControlNote(job) {
     : "";
 }
 
-async function runPrompt(job) {
-  if (isBotJob(job)) return (await import("./bots.js")).botRunPrompt(job);
+function runPrompt(job, bots) {
+  if (bots) {
+    const bot = isBotJob(job) ? job : bots.findBot(job.ownerBotId);
+    if (!bot) throw new Error("The bot for this task no longer exists.");
+    return bots.botRunPrompt(bot, new Date(), job);
+  }
   return `SCHEDULED TASK "${job.name}" (id ${job.id}), started by Wingman's scheduler at ${new Date().toLocaleString()}.\n` +
     "Nobody is watching this run. Do not ask questions or wait for replies; operations that need approval are denied. " +
     "Do the task, then finish with a short report of what you found or did, leading with anything that needs the user's attention.\n\n" +
@@ -934,7 +941,7 @@ function helperCoverage(messages = []) {
 
 async function saveRunSession(agent, job) {
   const { saveSession, pruneScheduledSessions } = await import("./sessions.js");
-  const title = `${isBotJob(job) ? "[Bot]" : "[Scheduled]"} ${job.name}`;
+  const title = `${ownerOf(job) ? "[Bot]" : "[Scheduled]"} ${job.name}`;
   // A matching title alone cannot distinguish an old run from a personal
   // conversation. Only prune marked sessions, after the new save succeeded.
   const saved = saveSession({ ...agent.sessionSnapshot(), title }, { scheduledJob: job.id });
@@ -1090,11 +1097,12 @@ export async function runJobHere(jobId, { createAgent, notify, limitMs = schedul
   let stoppedAtLimit = false;
   const startedAt = Date.now();
   // The bot being run may write its own notebook, and nothing else (features/bots.js).
-  const bots = isBotJob(job) ? await import("./bots.js") : null;
-  bots?.setActiveBotRun(job.id, { started });
+  const owner = ownerOf(job);
+  const bots = owner ? await import("./bots.js") : null;
+  bots?.setActiveBotRun(owner, { started });
   // The run is shown what the bot's chat said since its notebook was last
   // updated; that is settled once the run has rewritten the notebook.
-  const chatTakenIn = bots?.handOffPendingChat(job.id);
+  const chatTakenIn = bots?.handOffPendingChat(owner);
   try {
     await agent.start();
     startedAgent = true;
@@ -1103,7 +1111,7 @@ export async function runJobHere(jobId, { createAgent, notify, limitMs = schedul
     // What always asks is refused either way.
     const mode = jobRunMode(job);
     if (mode) { const problem = agent.setApprovalMode(mode); if (problem) throw new Error(problem); }
-    stoppedAtLimit = await submitWithinLimit(agent, desktopControlNote(job) + await runPrompt(job), limitMs - RESULT_MARGIN_MS - (Date.now() - startedAt), stopWaitMs);
+    stoppedAtLimit = await submitWithinLimit(agent, desktopControlNote(job) + runPrompt(job, bots), limitMs - RESULT_MARGIN_MS - (Date.now() - startedAt), stopWaitMs);
     if (stoppedAtLimit) errors.push(stoppedAtLimitNote(limitMs));
     const snapshot = agent.sessionSnapshot();
     const task = snapshot.taskEvidence;

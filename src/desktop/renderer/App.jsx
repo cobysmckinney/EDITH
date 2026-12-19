@@ -174,7 +174,7 @@ export function App() {
   const { toast, toastKind, setToast, dismissToast, report, shownRef } = useProblems(storeRef, dispatch);
   const refresh = store.scheduleVersion + store.runsFinished;
   const overview = useOverview(refresh);
-  const { bots: sidebarBots, tasks: sidebarTasks, reloadBots, directory, timetable } = useBots(refresh);
+  const { bots: sidebarBots, mainBot, tasks: sidebarTasks, reloadBots, directory, timetable } = useBots(refresh);
   // The chats, each with what its browser waits on the user for (#809): a
   // chat out of view whose page needs the user is marked Needs you; the
   // panel stays with the chat in view. A working chat whose tab the user
@@ -355,7 +355,7 @@ export function App() {
     <Announcer list={list} selectedChatId={selectedId} />
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
-    <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} tasks={sidebarTasks} main={layout.main} savedDraft={handlers.savedDraft} featurePacks={overview?.featurePacks}
+    <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} tasks={sidebarTasks} main={layout.main} savedDraft={handlers.savedDraft} featurePacks={overview?.featurePacks}
       collapsed={collapsed} compact={layout.compact} onCompact={layout.setCompact} overlay={sidebarOverlay} onToggle={layout.toggleSidebar}
       onSearch={requests.searchHistory} onNavigate={navigate} onOpenBot={handlers.openBot} onRunBot={handlers.runBot}
       onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsMark(requests.configWarnings, store.updateStatus)} update={sidebarUpdate} />
@@ -377,7 +377,7 @@ export function App() {
           <FallbackBar view={store.updateStatus} onError={report} onBeforeRestart={prepareRestart} />
           <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />
           {page === 'chat' && (chat
-            ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
+            ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} mainBot={mainBot} providers={providers} overview={overview}
               setupRequired={store.setupRequired} onGuidedSetup={firstRun.resumeGuided} tourOffer={tourOffer} activityOpen={store.drawerOpen} browserOpen={browserShown} rdpOpen={rdpShown} rdpActive={rdpActive} artifactOpen={filesShown}
               savedDraft={handlers.savedDraft(chat.id)} savedScroll={handlers.savedScroll(chat.id)}
               composeRequest={requests.composeRequest} attachRequest={requests.attachRequest?.chatId === chat.id ? requests.attachRequest.nonce : 0}

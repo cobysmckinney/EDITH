@@ -34,7 +34,19 @@ export function botScheduleText(bot, describe = spec => spec) {
   return bot?.schedule ? describe(bot.schedule) : 'On demand';
 }
 
-// --- Bots and scheduled tasks in one list (#757, board M9) --------------------
+// One profile per bot. Earlier, unassigned jobs belong to Wingman.
+// The profile's own schedule is kept separate for backward compatibility.
+export function withTasks(bot, jobs) {
+  const tasks = (jobs ?? []).filter(job => (job.botId ?? MAIN_BOT) === bot.id);
+  return { ...bot, tasks };
+}
+
+export function taskCountText(bot, empty = 'No scheduled tasks') {
+  const count = (bot.tasks?.length ?? 0) + Number(Boolean(bot.schedule));
+  return count === 0 ? empty : count === 1 ? '1 task' : `${count} tasks`;
+}
+
+// --- All tasks and Upcoming ---------------------------------------------------
 // A bot and a scheduled task stay two things in schedule.json, each with its
 // own tools and its own view from main (api.bots.view, api.schedule). The
 // directory lists both. Only bots appear in the sidebar.
@@ -198,7 +210,7 @@ export function botPresence(bot, chat, when, draft) {
 // exposes the same information, including drafts and pins.
 export function botRowLabel(bot, chat, presence, age) {
   const { draft, sub, tone } = presence;
-  return [bot.name, bot.id === MAIN_BOT && 'Main bot', draft && 'Draft', sub, age,
+  return [bot.name, bot.id === MAIN_BOT && 'Main bot', age, draft && 'Draft', sub,
     tone === 'working' && sub !== 'Working' && sub !== 'Running' && 'Working', chat?.kept && 'Pinned'].filter(Boolean).join(', ');
 }
 
@@ -236,9 +248,16 @@ export function botSidebarView(bot, when = iso => iso, chat = null) {
   const { tone, detail, label } = chatStatusView(chat);
   const main = bot?.id === MAIN_BOT;
   const status = main ? null : botStatus(bot);
+  const running = bot?.tasks?.find(task => task.lastStatus === 'running');
+  if (running && tone !== 'working' && tone !== 'attention') return { tone: 'working', sub: running.name };
   if (tone === 'done' && status?.label !== 'Running') return { tone: 'unread', sub: main ? label : 'New reply' };
   if (main || tone === 'working' || tone === 'attention' || (tone === 'error' && status?.label !== 'Running')) return { tone, sub: detail || label };
   if (waitingReports(bot) && (!status || status.label === 'Paused' || status.label === 'Queued')) return { tone: 'unread', sub: waitingReportsText(bot) };
+  if (bot?.tasks?.length && (!status || status.label === 'Paused')) {
+    const next = [bot, ...bot.tasks].filter(task => task.enabled && task.nextRunAt)
+      .sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt))[0];
+    if (next) return runStatusLine(next, null, when, '');
+  }
   return runStatusLine(bot, status, when, bot?.schedule ? 'Not run yet' : 'On demand');
 }
 

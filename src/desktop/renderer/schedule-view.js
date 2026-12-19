@@ -254,5 +254,5 @@ export function newResultsText(job) {
 // this a bot"): a task Wingman carries out with a model (not a health
 // check), not running now.
 export function canBecomeBot(job) {
-  return Boolean(job) && !job.kind && job.lastStatus !== 'running';
+  return Boolean(job) && !job.kind && !job.botId && job.lastStatus !== 'running';
 }

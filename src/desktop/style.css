@@ -966,11 +966,17 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .duplicate { margin-right: auto; }
 
 /* One palette for a new bot, a profile and the full motion preview. */
-.avatar-dialog {
+.avatar-dialog, .task-dialog {
   container-type: inline-size; color: var(--ink); background: var(--ground); width: min(800px, 95vw);
   max-height: 92dvh; border: 1px solid var(--line); padding: clamp(14px, 3vw, 30px); border-radius: 18px;
 }
-.avatar-dialog::backdrop { background: var(--scrim); }
+.avatar-dialog::backdrop, .task-dialog::backdrop { background: var(--scrim); }
+.task-dialog { width: min(560px, 94vw); }
+.task-dialog .profile-header { margin-bottom: 22px; }
+.task-dialog .profile-header h2 { margin-bottom: 0; }
+.profile-header h2 { min-width: 0; overflow-wrap: anywhere; }
+.schedule-instructions { margin-top: 16px; color: var(--muted); }
+
 .avatar-picker { flex: 0 0 248px; display: grid; gap: 14px; min-width: 0; }
 .avatar-picker.expanded { grid-template-columns: 1fr 1fr; gap: 26px; }
 .avatar-preview { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
@@ -1296,7 +1302,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .bot-title { gap: 3px; flex-direction: column; align-items: stretch; }
   .bot-title h1 { font-size: var(--t-body); }
   .bot-title > span { font-size: var(--t-small); }
-  .chat-tools :is(.manage-bot,.header-new-bot) span { display: none; }
+  .chat-tools :is(.manage-bot,.header-new-bot,.bot-tasks) span { display: none; }
   .chat-tools .header-button { padding-inline: 6px; margin: 0; }
   .chat-tools, .bot-bar { gap: 1px; }
   .chat-heading .status-pill, .model-provider, .header-label, .composer-tools .folder-chip .folder-name { display: none; }

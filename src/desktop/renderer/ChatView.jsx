@@ -1,8 +1,7 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, IconButton } from './Icons.jsx';
 import { BotAvatar, SpeakingBot } from './BotAvatar.jsx';
-import { botPresence, botScheduleText, wingman } from './bots-view.js';
-import { describeSchedule } from './schedule-view.js';
+import { botPresence, taskCountText, wingman } from './bots-view.js';
 import { SidebarOpener } from './Sidebar.jsx';
 import { Composer } from './Composer.jsx';
 import { PromptCard } from './ApprovalCard.jsx';
@@ -216,6 +215,8 @@ function ChatMenu({ bot, summary, busy, usage, showUsage, activityOpen, conversa
       <MenuItem id="copy-conversation" autoFocus onClick={copy}>
         <Icon name={copied ? 'check' : 'copy'} size={16} /><span>{copied ? 'Copied' : 'Copy messages'}</span></MenuItem>
       <MenuItem onClick={act(actions.newBot)}><Icon name="bot" size={16} />New bot</MenuItem>
+      {bot && !bot.runsDisabled && <MenuItem disabled={bot.lastStatus === 'running'} onClick={act(() => actions.runBot(bot.id))}>
+        <Icon name="play" size={16} />Run instructions now</MenuItem>}
       {bot && <MenuItem onClick={act(() => actions.manageBot(bot.id, 'notebook'))}><Icon name="library" size={16} />Notebook</MenuItem>}
       {bot && <MenuItem onClick={act(() => actions.manageBot(bot.id, 'runs'))}><Icon name="history" size={16} />Run history</MenuItem>}
       {!bot && <MenuItem id="keep-conversation" role="menuitemcheckbox" aria-checked={kept}
@@ -246,13 +247,13 @@ function ChatMenu({ bot, summary, busy, usage, showUsage, activityOpen, conversa
 // bot: the chat is the one with this bot. conversation(): the conversation
 // as Markdown, for Copy conversation. artifacts: how many documents this
 // chat has; artifactOpen: the panel shows one.
-function ChatHeader({ title, summary, bot, busy, usage, activityOpen, browserOpen, rdpOpen, rdpActive, onToggleRdp, artifacts, artifactOpen, conversation,
+function ChatHeader({ title, summary, bot, mainBot, busy, usage, activityOpen, browserOpen, rdpOpen, rdpActive, onToggleRdp, artifacts, artifactOpen, conversation,
   onKeep, onSettle, onRename, onDelete, onToggleActivity, onToggleBrowser, onToggleArtifacts, onOpenUsage, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const actions = useChatActions();
-  const profile = bot ?? wingman;
+  const profile = bot ?? mainBot;
   const presence = botPresence(profile, summary);
-  const subtitle = bot ? (presence.tone === 'idle' ? botScheduleText(bot, describeSchedule) : presence.sub) : summary?.sessionId || summary?.customTitle ? title : 'Main bot';
+  const subtitle = bot ? (presence.tone === 'idle' ? taskCountText(bot, 'Ready') : presence.sub) : summary?.sessionId || summary?.customTitle ? title : 'Main bot';
   const settled = summary?.settled === true;
   const { showUsage } = usePreferences();
   const [renaming, setRenaming] = useState(false);
@@ -288,7 +289,7 @@ function ChatHeader({ title, summary, bot, busy, usage, activityOpen, browserOpe
       <button id="artifact-toggle" type="button" className="header-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
         aria-label={artifacts ? `Files (${artifacts})` : 'Files'} title="Files from this bot">
         <Icon name="folder" size={19} />{artifacts > 0 && <span className="artifact-count" aria-hidden="true">{artifacts}</span>}</button>
-      <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={section => actions.manageBot(profile.id, section)} />
+      <BotBar bot={profile} onManage={section => actions.manageBot(profile.id, section)} />
       <ChatMenu bot={bot} summary={summary} busy={busy} usage={usage} showUsage={showUsage} activityOpen={activityOpen} conversation={conversation}
         onKeep={onKeep} onRename={() => setRenaming(true)} onToggleActivity={onToggleActivity} onOpenUsage={onOpenUsage} onDelete={onDelete} onError={onError} />
       <button id="stop" type="button" className="stop-button" onClick={onStop} hidden={!busy} title={withShortcut('Stop the task', 'stop', { mac: IS_MAC })}><Icon name="stop" size={14} /> Stop</button>
@@ -298,7 +299,7 @@ function ChatHeader({ title, summary, bot, busy, usage, activityOpen, browserOpe
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
 // Its controls act through the window's chat actions (chat-actions.js).
-export const ChatView = memo(function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, onGuidedSetup, tourOffer = null, activityOpen, browserOpen, rdpOpen, rdpActive, artifactOpen, savedDraft, savedScroll,
+export const ChatView = memo(function ChatView({ chat, summary, bot = null, mainBot = wingman, providers, overview, setupRequired, onGuidedSetup, tourOffer = null, activityOpen, browserOpen, rdpOpen, rdpActive, artifactOpen, savedDraft, savedScroll,
   composeRequest, attachRequest, revealRequest = null }) {
   const actions = useChatActions();
   const conversation = useRef(null);
@@ -422,7 +423,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
 
   return <main className="chat" aria-labelledby="chat-title">
     <ErrorBoundary area="chat-header">
-    <ChatHeader title={title} summary={summary} bot={bot} busy={busy || waiting} usage={chat.sessionUsage} conversation={conversationText}
+    <ChatHeader title={title} summary={summary} bot={bot} mainBot={mainBot} busy={busy || waiting} usage={chat.sessionUsage} conversation={conversationText}
       activityOpen={activityOpen} browserOpen={browserOpen} rdpOpen={rdpOpen} rdpActive={rdpActive}
       onToggleRdp={overview?.featurePacks?.windowsAdmin && !overview.policy?.disableRemoteDesktop ? actions.toggleRdp : null} artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
       onKeep={value => actions.keep(chat.id, value)} onSettle={value => actions.settle(chat.id, value)} onRename={value => actions.rename(chat.id, value)}

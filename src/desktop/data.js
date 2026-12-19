@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, memoryRevision, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
+import { ownerOf, isBotId } from '../bot-tasks.js';
 import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
 import { JOB_APPROVAL_MODES } from '../approval-wording.js';
 import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
@@ -171,9 +172,10 @@ export function jobTimingView(job, policy = machinePolicy()) {
 function jobView(job) {
   return {
     id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
+    ...(job.ownerBotId ? { botId: job.ownerBotId } : {}),
     ...jobTimingView(job),
     lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
-    recentRuns: taskRuns(job.id), newResults: newResultCount(job.id), createdAt: job.created_at ?? null,
+    recentRuns: taskRuns(job.id), newResults: job.ownerBotId ? 0 : newResultCount(job.id), createdAt: job.created_at ?? null,
     ...jobModeView(job), ...(job.kind ? directJobView(job) : {}),
   };
 }
@@ -224,7 +226,8 @@ export async function createJobFromDesktop(fields, workspace) {
   if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.schedule, 200) || !shortText(fields.prompt, 8_000)) {
     throw new Error('Invalid scheduled task.');
   }
-  await addJobAsync({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
+  if (fields.botId != null && !isBotId(fields.botId)) throw new Error('Invalid bot for this task.');
+  await addJobAsync({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, botId: fields.botId, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
   return scheduleView();
 }
 
@@ -234,9 +237,10 @@ export async function createJobFromDesktop(fields, workspace) {
 // schedule only) | make-bot (the
 // task becomes a bot with the same id; the view's `bot` is its id).
 export async function jobActionFromDesktop(id, action, payload = null) {
-  if (!shortText(id, 40) || !findJob(id) || isBotJob(findJob(id))) throw new Error('That scheduled task no longer exists.');
+  const job = shortText(id, 40) && findJob(id);
+  if (!job || isBotJob(job)) throw new Error('That scheduled task no longer exists.');
   if (action === 'edit') {
-    const direct = Boolean(findJob(id).kind);
+    const direct = Boolean(job.kind);
     if (!record(payload) || !shortText(payload.name, 200) || !shortText(payload.schedule, 200) ||
         (!direct && !shortText(payload.prompt, 8_000))) {
       throw new Error('Invalid scheduled task.');
@@ -364,7 +368,7 @@ function runsSince(jobs, since) {
   for (const job of jobs) {
     for (const run of listRuns(job.id, RUNS_SINCE_SHOWN)) {
       if (!run.started || !STARTED.test(run.started) || run.started <= since) continue;
-      runs.push({ jobId: job.id, name: job.name, bot: isBotJob(job), outcome: run.outcome, started: run.started, session: run.session });
+      runs.push({ jobId: ownerOf(job) ?? job.id, name: job.name, bot: Boolean(ownerOf(job)), outcome: run.outcome, started: run.started, session: run.session });
     }
   }
   return runs.sort((a, b) => b.started.localeCompare(a.started)).slice(0, RUNS_SINCE_SHOWN);
@@ -382,9 +386,9 @@ export function overviewView(since = null, now = Date.now(), policy = machinePol
   const upcoming = policy.disableScheduledRuns ? [] : stored.filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
   const after = typeof since === 'string' && STARTED.test(since) ? since : new Date(now - 86_400_000).toISOString();
   return {
-    next: upcoming[0] ? { name: upcoming[0].name, at: upcoming[0].next_run_at, bot: isBotJob(upcoming[0]), id: upcoming[0].id } : null,
+    next: upcoming[0] ? { name: upcoming[0].name, at: upcoming[0].next_run_at, bot: Boolean(ownerOf(upcoming[0])), id: ownerOf(upcoming[0]) ?? upcoming[0].id } : null,
     recentRuns: runsSince(stored, after),
-    newResults: stored.filter(job => !isBotJob(job)).reduce((count, job) => count + (newResultCount(job.id) > 0 ? 1 : 0), 0),
+    newResults: stored.filter(job => !ownerOf(job)).reduce((count, job) => count + (newResultCount(job.id) > 0 ? 1 : 0), 0),
     memories: listMemories().length,
     // The user's own skills, which the welcome brief counts (#753).
     personalSkills: readUserSkills().length,

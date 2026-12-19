@@ -497,7 +497,7 @@ try {
     assert.equal(await js("document.getElementById('input').value"), 'Keep this draft with this bot');
 
     await clickBot('.chat-header .manage-bot');
-    await clickBot('.bot-sections button:nth-child(2)');
+    await clickBot('.bot-sections button:nth-child(3)');
     await until("!!document.querySelector('.bot-section .row-actions button')");
     await clickBot('.bot-section .row-actions button');
     await fill('.bot-notebook-editor', 'A preference for this bot only.');
@@ -505,10 +505,42 @@ try {
     await until("document.querySelector('.bot-section .report')?.textContent.includes('this bot only')");
     await clickBot('.bot-sections button:first-child');
     await fill('.bot-editor input', 'Updated form bot');
-    await clickBot('.bot-sections button:nth-child(3)');
-    await fill('.when-fields select', 'weekdays');
-    await fill('#bot-approval-mode', 'ask');
+    await clickBot('.bot-sections button:nth-child(2)');
+    const task = '.task-dialog[open]';
+    for (const [name, kind] of [['Daily research', 'daily'], ['Weekly check', 'weekly']]) {
+      await clickBot('#new-task');
+      await until("!!document.querySelector('.task-dialog[open] .when-fields select')");
+      assert.equal(await js("document.getElementById('task-approval-mode').value"), 'ask');
+      assert.equal(await js("!!document.getElementById('bot-learns')"), false);
+      await fill(task + ' input', name);
+      await fill(task + ' textarea', 'Review the new documents.');
+      await fill(task + ' .when-fields select', kind);
+      await clickBot(task + ' [type=submit]');
+      await until(`!document.querySelector('.task-dialog[open]') && document.querySelector('.bots-page .rows')?.textContent.includes('${name}')`);
+    }
+    await shot('specialist-tasks');
+    const assigned = `window.wingman.schedule().then(view => view.jobs.filter(job => job.botId === ${JSON.stringify(id)}))`;
+    const items = await js(assigned);
+    assert.deepEqual(items.map(item => item.name), ['Daily research', 'Weekly check']);
+    const first = `.row[data-task-id="${items[0].id}"]`;
+    await clickBot(first + ' [title="Pause schedule"]');
+    await until(`!!document.querySelector('${first} [title="Resume schedule"]')`);
+    assert.deepEqual((await js(assigned)).map(item => item.enabled), [false, true]);
+    await clickBot(first + ' [title="Resume schedule"]');
+    await until(`!!document.querySelector('${first} [title="Pause schedule"]')`);
+    await clickBot(first + ' .row-controls button:last-child');
+    await until("document.querySelector('.task-dialog[open] input')?.value === 'Daily research'");
+    assert.equal(await js("!!document.getElementById('bot-learns')"), false);
+    await fill(task + ' input', 'Research brief');
+    await clickBot(task + ' [type=submit]');
+    await until(`document.querySelector('${first} .row-title')?.textContent.includes('Research brief')`);
+    await clickBot('.schedule-instructions');
+    await until("document.querySelector('.task-dialog[open] .when-fields select')?.value === 'manual'");
+    await fill(task + ' .when-fields select', 'weekdays');
+    await clickBot(task + ' [type=submit]');
+    await until("!document.querySelector('.task-dialog[open]') && document.querySelectorAll('.bots-page .row').length === 3");
     await clickBot('.bot-sections button:first-child');
+    await fill('#bot-approval-mode', 'ask');
     assert.equal(await js("document.querySelector('.bot-editor input').value"), 'Updated form bot');
     await clickBot('.bot-editor [type=submit]');
     await until("document.getElementById('chat-title')?.textContent === 'Updated form bot'");
@@ -524,7 +556,7 @@ try {
     assert.equal((await js(saved)).enabled, true);
     await clickBot('.bot-editor .duplicate');
     await until("document.querySelector('.bot-editor input')?.value === 'Updated form bot copy'");
-    assert.equal(await js("document.querySelector('.when-fields select').value"), 'manual');
+    assert.equal(await js("!!document.querySelector('.when-fields select')"), false);
     assert.equal(await js("document.querySelector('.bot-editor textarea').value"), 'Check the smoke fixture.');
     assert.equal(await js("document.getElementById('bot-approval-mode').value"), 'ask');
     assert.ok(await js("!!document.querySelector('.avatar-colors [aria-label=Indigo][aria-pressed=true]')"));
@@ -631,7 +663,7 @@ try {
     await js("document.getElementById('chat-menu-toggle').click()");
     await until("!!document.querySelector('.bot-bar-close')");
     await js("document.querySelector('.bot-bar-close').click()");
-    await until("!document.querySelector('.bot-bar [aria-label=Schedule]') && !!document.querySelector('[data-bot-id=main].selected')");
+    await until("!!document.querySelector('.bot-bar [aria-label=\"Tasks for Wingman\"]') && !!document.querySelector('[data-bot-id=main].selected')");
   };
   const shot = async name => {
     if (!screenshotDirectory) return;
@@ -2505,12 +2537,13 @@ try {
   assert.equal(await js("[...document.querySelectorAll('#bots-list > li')].map(row => row.dataset.botId ?? `task:${row.dataset.taskId}`).join('|')"),
     'main|b0b0b0b0|b1b1b1b1');
   await openPlace('bots');
-  await until(`!!document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')`);
-  await js(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head').click()`);
-  await until(`document.querySelector('.place')?.dataset.place === 'bots' && document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
-  assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-sub').textContent`), /^Weekdays at .* · Scheduled task · learns from each run: off/);
-  await until(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .row-sub')?.textContent.startsWith('On demand · Bot · learns from each run · 3 runs')`);
-  assert.equal(await js(rowNames), 'Wingman|Supplier portal bot|Price watch bot|Morning inbox summary', 'every bot and task once, the bots first');
+  await until(`${rowNames} === 'Wingman|Supplier portal bot|Price watch bot'`);
+  assert.equal(await js(`document.querySelectorAll('${botsPage} .row[data-task-id]').length`), 0, 'tasks stay out of the bot directory');
+  await clickBot('#bots-view-tasks');
+  await until(`${rowNames} === 'Morning inbox summary'`);
+  await clickBot(botsPage + ' .row[data-task-id=f1f1f1f1] .row-head');
+  await until(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-sub').textContent`), /^Wingman · Weekdays at /);
   // One footnote about running while Wingman is closed, for both.
   assert.equal(await js(`document.querySelectorAll('${botsPage} > .page-note, ${botsPage} > .page-warning').length`), 1);
   assert.match(await js(`document.querySelector('${botsPage} > .page-note, ${botsPage} > .page-warning').textContent`), /[Bb]ots and scheduled tasks/);
@@ -2519,28 +2552,28 @@ try {
   await openPlace('upcoming');
   await until("document.getElementById('bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'");
   assert.equal(await js(`[...document.querySelectorAll('${botsPage} .upcoming-list button')].map(button => button.querySelector('span').textContent + ':' + button.querySelector('small').textContent).join('|')`),
-    'Morning inbox summary:Scheduled task');
+    'Morning inbox summary:Wingman');
   await shot('bots-upcoming');
   // Picking one shows its row in the list.
   await js(`document.querySelector('${botsPage} .upcoming-list button').click()`);
-  await until(`document.getElementById('bots-view-all')?.getAttribute('aria-pressed') === 'true' && document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  await until(`document.getElementById('bots-view-tasks')?.getAttribute('aria-pressed') === 'true' && document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
   // The list can be searched, like every list page: bots and tasks alike.
   await fill(`${botsPage} .search-field input`, 'no bot or task is called this');
   await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 0 && document.querySelector('${botsPage} .empty')?.textContent.startsWith('Nothing matches')`);
-  await fill(`${botsPage} .search-field input`, 'supplier portal');
-  await until(`${rowNames} === 'Supplier portal bot'`);
   await fill(`${botsPage} .search-field input`, 'unread email');
   await until(`${rowNames} === 'Morning inbox summary'`);
+  await clickBot('#bots-view-all');
+  await fill(`${botsPage} .search-field input`, 'supplier portal');
+  await until(`${rowNames} === 'Supplier portal bot'`);
   await fill(`${botsPage} .search-field input`, '');
-  await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 4`);
+  await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 3`);
   await js(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .row-top > .icon-button').click()`);
   await until(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .report')?.textContent.includes('Orders tab')`);
   assert.equal(await js(`!!document.querySelector('${botsPage} .report b')`), false);
   assert.ok(await js(`[...document.querySelectorAll('${botsPage} button')].some(button => button.textContent.includes('Teach bot'))`));
-  // New bot makes either: Learns from each run is on for a bot, which can
-  // wait to be run; off, it is a scheduled task, which needs a schedule.
+  // A new bot needs no schedule. Unattended mode lives in its advanced options.
   await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
-  await until(`document.querySelector('${botsPage} .editor select')?.value === 'manual' && document.getElementById('bot-learns')?.checked === true`);
+  await until(`!!document.querySelector('${botsPage} .bot-editor input') && !document.querySelector('.when-fields')`);
   // Its unattended runs work on its own unless the user picks Asks first;
   // the line under the choice says what that means with nobody watching.
   const modeHint = "document.getElementById('bot-approval-mode').closest('label').querySelector('small').textContent";
@@ -2550,32 +2583,28 @@ try {
   assert.match(await js(modeHint), /Risky and Administrator actions are still skipped and reported/);
   await js("(() => { const select = document.getElementById('bot-approval-mode'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ask'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
   await until(`(${modeHint}).includes('steps that would ask are skipped and reported')`);
-  await js("document.getElementById('bot-learns').click()");
-  await until(`document.querySelector('${botsPage} .editor select')?.value === 'weekdays' && ![...document.querySelectorAll('${botsPage} .editor select option')].some(option => option.value === 'manual')`);
-  assert.equal(await js(`document.querySelector('${botsPage} .editor button[type=submit]').textContent`), 'Schedule task');
-  assert.equal(await js(`document.querySelector('${botsPage} .editor textarea').closest('label').querySelector('span').textContent`), 'Instructions');
+  assert.equal(await js("!!document.querySelector('.when-fields')"), false);
+  assert.equal(await js(`document.querySelector('${botsPage} .editor button[type=submit]').textContent`), 'Create bot');
   await shot('bots');
   await js(`[...document.querySelectorAll('${botsPage} .editor button')].find(button => button.textContent === 'Cancel').click()`);
   await until(`!document.querySelector('${botsPage} .editor')`);
-  // Editing the task: Learns from each run is off; turning it on and saving
-  // makes it a bot with the same id (the task's "Make this a bot"), listed
-  // with the bots, here and in the sidebar.
+  // A Wingman task can still become a specialist with the same id, schedule and run records.
+  await clickBot('#bots-view-tasks');
   const taskButton = label => `[...document.querySelectorAll('${botsPage} .row[data-task-id=f1f1f1f1] button')].find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
   await until(`!!${taskButton('Edit')}`);
   await js(`${taskButton('Edit')}.click()`);
   await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
-  // A task saved before jobs had a mode works on its own, whatever Settings
-  // says (#825 round 5); saving gives it the mode chosen, which it keeps as a bot.
-  assert.equal(await js("document.getElementById('bot-approval-mode').value"), 'auto');
-  assert.doesNotMatch(await js(modeHint), /Settings/);
-  await js("(() => { const select = document.getElementById('bot-approval-mode'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ask'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
-  await until("document.getElementById('bot-approval-mode').value === 'ask'");
+  // A task saved before jobs had a mode works on its own until the user changes it.
+  assert.equal(await js("document.getElementById('task-approval-mode').value"), 'auto');
+  assert.doesNotMatch(await js(modeHint.replace('bot-approval-mode', 'task-approval-mode')), /Settings/);
+  await fill('#task-approval-mode', 'ask');
+  await until("document.getElementById('task-approval-mode').value === 'ask'");
   await js("document.getElementById('bot-learns').click()");
   await until(`document.querySelector('${botsPage} .editor button[type=submit]')?.textContent === 'Save as a bot'`);
   await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
   // Save as a bot opens the new bot's chat, as "Make this a bot" did; All
   // bots goes back to the list.
-  await until("!!document.querySelector('.bot-bar [aria-label=Schedule]') && document.getElementById('chat-title')?.textContent === 'Morning inbox summary'");
+  await until("!!document.querySelector('.bot-bar .bot-tasks') && document.getElementById('chat-title')?.textContent === 'Morning inbox summary'");
   await until("document.querySelector('.bot-item[data-bot-id=f1f1f1f1]')?.classList.contains('selected') === true");
   await closeBotConversation();
   // Create bot opens the new bot's chat too, as Save as a bot does (#825,
@@ -2584,13 +2613,13 @@ try {
   await js("document.getElementById('nav-bots').click()");
   await until(`!!document.querySelector('${botsPage} .page-actions button') && !document.querySelector('${botsPage} .editor')`);
   await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
-  await until(`document.querySelector('${botsPage} .editor select')?.value === 'manual' && document.getElementById('bot-learns')?.checked === true`);
+  await until(`!!document.querySelector('${botsPage} .bot-editor input') && !document.querySelector('.when-fields')`);
   await chooseAvatar();
   await fill(`${botsPage} .editor input`, 'Smoke form bot');
   await fill(`${botsPage} .editor textarea`, 'Check the smoke fixture.');
   assert.equal(await js(`document.querySelector('${botsPage} .editor button[type=submit]').textContent`), 'Create bot');
   await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
-  await until("!!document.querySelector('.bot-bar [aria-label=Schedule]') && document.getElementById('chat-title')?.textContent === 'Smoke form bot'");
+  await until("!!document.querySelector('.bot-bar .bot-tasks') && document.getElementById('chat-title')?.textContent === 'Smoke form bot'");
   const formBot = JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.name === 'Smoke form bot');
   assert.deepEqual([formBot.kind, formBot.approval_mode], ['bot', 'auto']);
   await until(`document.querySelector('.bot-item[data-bot-id="${formBot.id}"]')?.classList.contains('selected') === true`);
@@ -2598,7 +2627,7 @@ try {
   await closeBotConversation();
   await js(`window.wingman.bots.action(${JSON.stringify(formBot.id)}, 'remove')`);
   await js("document.getElementById('nav-bots').click()");
-  await until(`!document.querySelector('${botsPage} .editor') && /^Weekdays at .* · Bot · learns from each run/.test(document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent) && !document.querySelector('${botsPage} .row[data-bot-id="${formBot.id}"]')`);
+  await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-controls')?.textContent.includes('1 task') && !document.querySelector('${botsPage} .row[data-bot-id="${formBot.id}"]')`);
   assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 4, 'still listed once');
   await js(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-top > .icon-button').click()`);
   await until(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-top > .icon-button')?.getAttribute('aria-expanded') === 'true'`);
@@ -2607,12 +2636,12 @@ try {
   assert.deepEqual([madeBot.kind, madeBot.approval_mode], ['bot', 'ask']);
   // A bot's row opens the chat with that bot: its bar and intro, and no row
   // among the other chats. Closing it goes back to the chat shown before.
-  assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] .row-actions button')].some(button => button.textContent.trim() === 'Message')"));
+  assert.ok(await js("!!document.querySelector('main[aria-label=Bots] [data-bot-id=f1f1f1f1] .row-head')"));
   const shownBeforeBot = (await js("window.wingman.chats.list()")).activeChatId;
   const botRows = "document.querySelectorAll('#bots-list .bot-item').length";
   const beforeOpen = await js(botRows);
   await js("document.querySelector('.bot-item[data-bot-id=b0b0b0b0] .chat-open').click()");
-  await until("!!document.querySelector('.bot-bar [aria-label=Schedule]') && document.getElementById('chat-title')?.textContent === 'Supplier portal bot'");
+  await until("!!document.querySelector('.bot-bar .bot-tasks') && document.getElementById('chat-title')?.textContent === 'Supplier portal bot'");
   await until("document.querySelector('.landing .bot-mission')?.textContent.includes('supplier portal')");
   assert.equal(await js(botRows), beforeOpen, "opening a specialist keeps one row per bot");
   assert.equal(await js("document.querySelector('.bot-item[data-bot-id=b0b0b0b0]').classList.contains('selected')"), true);
@@ -2632,14 +2661,14 @@ try {
   const sessionsBeforeBot = new Set((await js("window.wingman.sessions()")).map(session => session.id));
   await until(`${priceBotSub} === 'New report'`);
   await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
-  await until(`!!document.querySelector('.bot-bar [aria-label=Schedule]') && ${hasRunReport}`);
+  await until(`!!document.querySelector('.bot-bar .bot-tasks') && ${hasRunReport}`);
   assert.equal(await js("!!document.querySelector('.bot-mission')"), false);
   await until(`${priceBotSub} !== 'New report'`);
   await shot('bot-report');
   await closeBotConversation();
   assert.deepEqual((await js("window.wingman.sessions()")).filter(session => !sessionsBeforeBot.has(session.id)), []);
   await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
-  await until(`!!document.querySelector('.bot-bar [aria-label=Schedule]') && ${hasRunReport}`);
+  await until(`!!document.querySelector('.bot-bar .bot-tasks') && ${hasRunReport}`);
   assert.equal(await js("[...document.querySelectorAll('#conversation .message-notice')].filter(node => node.textContent.includes('Widgets cost $4 today.')).length"), 1, 'the report is placed once');
   await closeBotConversation();
   await js(`document.querySelector('[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);

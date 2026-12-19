@@ -459,7 +459,7 @@ async function checkBotProfiles() {
   await until("!!document.querySelector('.bot-editor input')", 'the profile loads');
   await check('new bot', { from: 'place-back', required: ['.bot-starters button', '.bot-editor input', '.preview-button', '.avatar-shapes button', '.avatar-colors button', '.bot-editor [type=submit]'] });
   await click('.bot-editor details summary');
-  await check('bot options', { from: 'place-back', required: ['#bot-approval-mode', '#bot-learns'] });
+  await check('bot options', { from: 'place-back', required: ['#bot-approval-mode'] });
   await js("document.querySelector('.preview-button').focus()");
   await press(' ', 32);
   await until("!!document.querySelector('dialog[open] .avatar-editor')", 'the avatar preview');
@@ -467,16 +467,23 @@ async function checkBotProfiles() {
   await press('Escape', 27);
   await until("!document.querySelector('dialog[open]') && document.activeElement.matches('.preview-button')", 'Escape returns to the profile');
   await click('#place-back');
-  await click('.bots-page .row[data-bot-id] .row-controls button:last-child');
+  await click('.bots-page .row[data-bot-id]:not([data-bot-id=main]) .row-controls button:last-child');
   await until("!!document.querySelector('.bot-sections')", 'a bot opens for editing');
   for (const index of [1, 2, 3, 4]) {
     const selector = '.bot-sections button:nth-child(' + index + ')';
     await click(selector);
     await until(`document.querySelector('${selector}').getAttribute('aria-pressed') === 'true'`, 'the selected section');
     await check('bot ' + await js(`document.querySelector('${selector}').textContent`), { from: 'place-back' });
+    if (index === 2) {
+      await click('#new-task');
+      await until("!!document.querySelector('dialog[open] .when-fields')", 'new task dialog');
+      await check('new scheduled task', { keys: false });
+      await press('Escape', 27);
+      await until("!document.querySelector('dialog[open]') && document.activeElement.matches('#new-task')", 'Escape returns to task list');
+    }
   }
   await click('#place-back');
-  await click('.bots-page .row:first-child .row-controls button');
+  await click('.bots-page .row[data-bot-id=main] .row-controls button:last-child');
   await check('Wingman appearance', { from: 'place-back', required: ['.avatar-expressions button', '.avatar-editor .primary-button'] });
   await click('#place-back');
   await click('#bots-view-upcoming');

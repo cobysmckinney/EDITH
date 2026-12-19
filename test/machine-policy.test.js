@@ -107,7 +107,9 @@ test("scheduled, direct and command-line jobs stay paused without claiming their
   const bar = markup(BotBar, { bot: item });
   assert.match(bar, /Paused by administrator/);
   assert.doesNotMatch(bar, /Run now|Next /);
-  assert.match(markup(BotBar, { bot: { ...item, ...jobTimingView(before), runsDisabled: false } }), /Run now/);
+  const { RunControls } = await import("../src/desktop/renderer/ScheduleParts.jsx");
+  assert.doesNotMatch(markup(RunControls, { item }), /Run now/);
+  assert.match(markup(RunControls, { item: { ...item, ...jobTimingView(before), runsDisabled: false } }), /Run now/);
   assert.deepEqual(findJob(id), before);
 });
 

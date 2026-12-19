@@ -15,6 +15,7 @@ import { windowsAdminAvailable } from '../features/windows-admin.js';
 import { machinePolicy } from '../machine-policy.js';
 import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
+import { ownerOf } from '../bot-tasks.js';
 import * as subagents from './subagents-data.js';
 import { createSignInStart } from './autostart.js';
 import { stageAttachmentsFromPaths, stageAttachmentFromBytes, unstageAttachment, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
@@ -208,8 +209,8 @@ async function notifyRun({ title, message, job, result }) {
   notice.on('click', () => {
     forget();
     if (!bringWindowForward()) return;
-    const bot = job?.kind === 'bot' && bots.validBotId(job.id);
-    sendEvent({ type: 'open-run', jobId: job?.id ?? null, botId: bot ? job.id : null, sessionId: bot ? null : result?.sessionId ?? null });
+    const botId = bots.validBotId(ownerOf(job)) ? ownerOf(job) : null;
+    sendEvent({ type: 'open-run', jobId: job?.id ?? null, botId, sessionId: botId ? null : result?.sessionId ?? null });
   });
   notice.on('close', forget);
   notice.on('failed', () => { forget(); sendRunNotification({ title, message }).catch(() => {}); });
@@ -1073,7 +1074,7 @@ function installDataHandlers() {
   handle('schedule-action', async (id, action, payload = null) => {
     const view = await data.jobActionFromDesktop(id, action, payload);
     // The task is a bot now: its runs leave History with it.
-    if (action === 'make-bot') sendSessions();
+    if (action === 'make-bot' || action === 'remove') sendSessions();
     return withBackground(view);
   });
   // A bot deleted from a chat (bot_delete) leaves its own chat an ordinary
@@ -1488,8 +1489,10 @@ app.whenReady().then(async () => {
     // A bot's run reports back in the chat with that bot: now when the chat
     // is open, otherwise when it next opens (the bot's row shows it waiting).
     // A bot deleted while it ran has no chat left to report to.
-    if (type === 'finished' && !removed && bots.validBotId(job.id) && job.kind === 'bot') {
-      chats.botRunFinished(job.id, { outcome: result.outcome, report: result.reply || result.error, recorded: Boolean(result.runRecord) });
+    const botId = ownerOf(job);
+    if (type === 'finished' && !removed && bots.validBotId(botId)) {
+      chats.botRunFinished(botId, { taskName: job.ownerBotId ? job.name : undefined,
+        outcome: result.outcome, report: result.reply || result.error, recorded: Boolean(result.runRecord) });
     }
   } });
   onQuit(() => scheduler.stop());

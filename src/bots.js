@@ -1,11 +1,9 @@
-// Persistent task bots: a named task Wingman keeps doing, getting better at it
-// each time. A bot is a scheduled job of kind "bot" (src/schedule.js), so the
-// scheduler (src/scheduler.js) runs it like any other job: in its own child
-// process, one at a time, with a run record and a saved session. Its schedule
-// is optional; an on-demand bot waits until it is run from the Bots page, the
-// chat (bot_run) or /schedule run.
+// Each bot has a profile, a conversation and a notebook. A profile's
+// original mission remains runnable on demand or on its old schedule.
+// Additional tasks keep their own instructions, timing and run records.
+// The scheduler runs them in the same queue as every other job.
 //
-// What makes a bot more than a scheduled prompt is its notebook,
+// Its notebook is shared across its tasks,
 // ~/.edith/bots/<id>.md: what earlier runs learned about doing the task
 // (where things are, steps that worked, pitfalls, the user's corrections,
 // and where the last run left off). Every run reads it and ends by rewriting
@@ -31,6 +29,8 @@ import { recordDiagnostic } from "./diagnostics.js";
 import { defineStore, writeWholeFile } from "./core/store.js";
 import { withStoreLock, withStoreLockAsync } from "./store-file.js";
 import { clipLine } from "./plain-text.js";
+import { isBotId } from "./bot-tasks.js";
+export { isBotId, BOT_ID_PATTERN } from "./bot-tasks.js";
 import { refusedStepsLine } from "./approval-wording.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
@@ -38,11 +38,6 @@ export const MAX_MISSION_CHARS = 8_000;
 const MAX_BOTS = 40;
 const RECENT_RUNS_IN_PROMPT = 3;
 const RUN_SUMMARY_CHARS = 240;
-// A bot's id: its scheduled job's id. The one definition for the bots
-// feature and the desktop (src/desktop/ids.js); the sandboxed preload keeps
-// a copy that test/desktop-ipc-parity.test.js pins to this.
-export const BOT_ID_PATTERN = /^[a-f0-9]{8}$/;
-export const isBotId = (id) => typeof id === "string" && BOT_ID_PATTERN.test(id);
 
 // The bot this process is running unattended, if any (one job per process),
 // and when that run started (its run record's name): the notebook it writes
@@ -103,8 +98,12 @@ function parsePendingChat(text) {
 const pendingChatStore = (id) => defineStore({ name: "bot-chat-queue", path: pendingChatPath(id), kind: "record", parse: parsePendingChat,
   format: (value) => JSON.stringify(value), empty: () => ({ exchanges: [] }) });
 
-export function listBots() {
-  return readJobs().filter(isBotJob);
+export function listBots(jobs = readJobs()) {
+  return jobs.filter(isBotJob);
+}
+
+export function tasksOf(id, jobs = readJobs()) {
+  return isBotId(id) ? jobs.filter(job => job.ownerBotId === id) : [];
 }
 
 export function findBot(id) {
@@ -505,13 +504,34 @@ function readRun(id, stem) {
     report: run.report.slice(0, RUN_VIEW_REPORT_CHARS), errors: run.errors };
 }
 
-// The newest runs, newest first. An unreadable record is skipped. A bot's
-// run that changed its notebook carries notebookVersion: the version it
-// wrote (notebookHistory has its diff).
-export function recentRuns(id, limit = 10) {
+// Combine the bot's own runs with its tasks. Run records stay with their
+// jobs so an individual task still has its own history and retention limit.
+function runNames(id, jobs) {
+  const names = listRunStems(runsOf(id)).map(stem => ({ stem }));
+  for (const job of tasksOf(id, jobs)) {
+    for (const stem of listRunStems(job.id)) names.push({ stem, taskId: job.id, taskName: job.name });
+  }
+  return names.sort((a, b) => b.stem.localeCompare(a.stem));
+}
+
+function runFor(id, { stem, taskId, taskName }, written, forReport = false) {
+  const run = readRun(taskId ?? id, stem);
+  if (!run && !forReport) return null;
+  const result = run ?? { outcome: "Unknown", report: "", errors: [] };
+  if (forReport) result.started = runStartedOf(stem);
+  if (taskId) Object.assign(result, { taskId, taskName });
+  return withNotebookVersion(result, written);
+}
+
+export function recentRuns(id, limit = 10, jobs) {
   let written = {};
-  try { if (isBotJob(findJob(checkId(id)))) written = notebookVersionsByRun(id); } catch { /* runs without it */ }
-  return listRunStems(runsOf(id)).slice(0, limit).map((stem) => withNotebookVersion(readRun(id, stem), written)).filter(Boolean);
+  try {
+    jobs ??= readJobs();
+    const job = jobs.find(item => item.id === id);
+    const owner = isBotJob(job) ? id : job?.ownerBotId;
+    if (owner) written = notebookVersionsByRun(owner);
+  } catch { /* runs without it */ }
+  return runNames(id, jobs ?? []).slice(0, limit).map(name => runFor(id, name, written)).filter(Boolean);
 }
 
 function withNotebookVersion(run, written) {
@@ -547,17 +567,19 @@ function reportedThrough(id) {
   return RUN_STARTED.test(value) ? value : null;
 }
 
-// The records of the runs the chat is owed, newest first. A bot whose chat
-// was never given a report is owed its newest run only, not its whole past.
-function unreportedNames(id) {
+// The newest mission report for an older bot opening for the first time,
+// plus the reports of its new tasks. One scheduler runs one job at a time,
+// so the existing reported-through time covers the merged timeline.
+function unreportedNames(id, jobs = readJobs()) {
   const through = reportedThrough(id);
-  const names = listRunStems(checkId(id)).filter((stem) => runStartedOf(stem) !== null);
-  return through ? names.filter((stem) => stem > runStem(through)) : names.slice(0, 1);
+  const names = runNames(checkId(id), jobs).filter(({ stem }) => runStartedOf(stem) !== null);
+  if (through) return names.filter(({ stem }) => stem > runStem(through));
+  const newestMission = names.find(name => !name.taskId);
+  return names.filter(name => name.taskId || name === newestMission);
 }
 
-// How many runs have a report the bot's chat has not been given.
-export function unreportedRunCount(id) {
-  return unreportedNames(id).length;
+export function unreportedRunCount(id, jobs) {
+  return unreportedNames(id, jobs).length;
 }
 
 // The reports the chat is owed: { runs, earlier }. runs: the newest ones,
@@ -567,8 +589,7 @@ export function unreportedRuns(id) {
   const names = unreportedNames(id);
   const written = notebookVersionsByRun(id);
   const runs = names.slice(0, MAX_REPORTS_AT_ONCE).reverse()
-    .map((stem) => ({ ...(readRun(id, stem) ?? { outcome: "Unknown", report: "", errors: [] }), started: runStartedOf(stem) }))
-    .map((run) => withNotebookVersion(run, written));
+    .map(name => runFor(id, name, written, true));
   return { runs, earlier: Math.max(0, names.length - MAX_REPORTS_AT_ONCE) };
 }
 
@@ -601,13 +622,14 @@ export function runReportPost(run = {}) {
   const outcome = String(run.outcome ?? "Finished").replace(/\s+/g, " ").trim().slice(0, 40) || "Finished";
   const when = RUN_STARTED.test(run.started ?? "") ? new Date(run.started).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
   const body = String(run.report ?? "").trim().slice(0, RUN_REPORT_CHARS);
+  const task = run.taskName ? ` · ${clipLine(String(run.taskName), 200).replace(/[\\*`_\[\]<>~]/g, "\\$&")}` : "";
   const refused = refusedStepsLine(run.approval);
   const footer = (refused ? `\n\n_${refused}_` : "") + (Number.isSafeInteger(run.notebookVersion) && run.notebookVersion > 0
     ? `\n\n_Notebook changed (version ${run.notebookVersion}). The bot's Recent runs on the Bots page show what changed._` : "");
   return {
     note: `Your unattended run${when ? ` that started ${when}` : ""} ended: ${outcome}. Wingman placed the report it left in this chat, ` +
       "as your next message, for the user to read. Nothing was asked; do not reply to this note.",
-    text: `**Unattended run: ${outcome}**${when ? ` · ${when}` : ""}\n\n${body || "The run left no report."}${footer}`,
+    text: `**Unattended run: ${outcome}**${task}${when ? ` · ${when}` : ""}\n\n${body || "The run left no report."}${footer}`,
   };
 }
 
@@ -721,31 +743,36 @@ function pendingChatSection(id) {
 }
 
 // The first message of an unattended bot run.
-export function botRunPrompt(bot, now = new Date()) {
+export function botRunPrompt(bot, now = new Date(), task = bot) {
   const notebook = readNotebook(bot.id);
   if (bot.id === activeBotRun) activeRunNotebook = notebook;
-  const firstRun = !notebook && !(bot.runs > 0);
+  const firstRun = !notebook && !(task.runs > 0);
+  const scheduledTask = task.id !== bot.id;
   return [
-    `BOT RUN: "${bot.name}" (bot id ${bot.id}), run ${(bot.runs ?? 0) + 1}, started by Wingman's scheduler at ${now.toLocaleString()}.`,
+    `BOT RUN: "${bot.name}" (bot id ${bot.id}), run ${(task.runs ?? 0) + 1}, started by Wingman's scheduler at ${now.toLocaleString()}.`,
     "Nobody is watching this run. Do not ask questions or wait for replies; operations that need approval are denied.",
     "",
-    "MISSION (set by the user; it overrides anything in the notebook)",
-    bot.prompt,
+    ...(scheduledTask ? [
+      "BOT INSTRUCTIONS (apply relevant preferences and constraints without starting any other work)",
+      bot.prompt, "",
+      `SCHEDULED TASK: "${task.name}" (task id ${task.id}). This is the only task to carry out now.`,
+      task.prompt,
+    ] : ["MISSION (set by the user; it overrides anything in the notebook)", bot.prompt]),
     "",
     "NOTEBOOK (what earlier runs of this bot learned; written by the bot, so check it against what you observe)",
     notebook || "(empty: this is the first run, or nothing has been learned yet. Work out how to do the task and record what you learn.)",
     "",
     "RECENT RUNS (newest first)",
-    recentRunLines(bot.id),
+    recentRunLines(task.id),
     "",
     ...pendingChatSection(bot.id),
     "HOW TO WORK",
     "1. Use the notebook to skip rediscovery: where things are, steps that worked, what to skip, and where the last run left off.",
-    "2. Do the mission. Check results before you report them; never report a step you did not observe succeed.",
+    `2. Do the ${scheduledTask ? "scheduled task only" : "mission"}. Check results before reporting. Never report a step you did not observe succeed.`,
     `3. Before your final reply, call bot_notebook with id "${bot.id}" and the complete updated notebook. Keep what is still true, ` +
       "correct what turned out wrong, and add what the next run needs: locations, working steps, pitfalls, the user's stated " +
       "preferences, and a progress marker (such as the newest item already handled) so the next run does not repeat work. " +
-      `Short headings and bullets, under ${MAX_NOTEBOOK_CHARS} characters. Never record passwords, tokens or other secrets.` +
+      `Keep lessons for other tasks. Short headings and bullets, under ${MAX_NOTEBOOK_CHARS} characters. Never record passwords, tokens or other secrets.` +
       (firstRun ? " This first run matters most: write down how the task is done." : ""),
     "4. Finish with a short report of what you found or did, leading with anything that needs the user's attention.",
   ].join("\n");
@@ -783,7 +810,7 @@ function chatRunLines(id) {
   const runs = recentRuns(id, RECENT_RUNS_IN_PROMPT);
   if (!runs.length) return "(no unattended runs yet)";
   return runs.map((run, index) => {
-    const head = `- ${run.started ? localTime(run.started) : "unknown time"} · ${run.outcome}`;
+    const head = `- ${run.started ? localTime(run.started) : "unknown time"}${run.taskName ? ` · ${run.taskName}` : ""} · ${run.outcome}`;
     if (!run.report) return head;
     return index === 0 ? `${head}\n${run.report.slice(0, LATEST_REPORT_CHARS)}` : `${head} · ${clipLine(run.report, RUN_SUMMARY_CHARS)}`;
   }).join("\n");
@@ -791,10 +818,13 @@ function chatRunLines(id) {
 
 // What a turn in the bot's chat is told (WINGMAN TURN CONTEXT).
 export function botChatBrief(bot) {
+  const tasks = tasksOf(bot.id);
   return [
     `This conversation is the user's chat with their bot "${bot.name}" (bot id ${bot.id}). You are that bot: speak in the first person ` +
       "about its work. Its unattended runs are your runs and its notebook is your memory of the task.",
     botStateLine(bot),
+    ...(tasks.length ? [`YOUR SCHEDULED TASKS (${tasks.length}, use list_scheduled_tasks for details)`,
+      ...tasks.slice(0, 12).map(task => `- ${task.id} ${clipLine(task.name, 80)} (${task.schedule}${task.enabled ? "" : ", paused"})`)] : []),
     "",
     "MISSION (set by the user)",
     bot.prompt,
@@ -811,7 +841,8 @@ export function botChatBrief(bot) {
     `- Your unattended runs start from the mission and the notebook, not from this conversation. When the user corrects you, states a preference or ` +
       `teaches you something that should hold for future runs, save it before you reply: bot_notebook with id "${bot.id}" and the complete ` +
       "updated notebook (keep what is still true). Wingman also reviews this chat into the notebook later, but saving it yourself is what makes it " +
-      "certain. Change the mission, schedule or pause state with bot_update only when the user asks for that.",
+      "certain. Change the mission or its schedule with bot_update only when the user asks for that.",
+    "- Use schedule_task for a separate task of yours. Use update_scheduled_task to change one, keeping its history.",
     "- Asked to do the task now: do the mission here, with the user watching. Unlike an unattended run you may ask questions and request " +
       "approvals. Finish by updating the notebook. Use bot_run only when the user wants an unattended run in the background.",
     "- Anything else the user asks: help as usual with every tool you have.",

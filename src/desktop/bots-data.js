@@ -7,6 +7,8 @@ import {
   notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReportedAsync, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
+import { readJobs } from '../schedule.js';
+import { ownerOf } from '../bot-tasks.js';
 import { listSessions } from '../sessions.js';
 import { schedulerView, shortText, jobModeView, jobTimingView, editorApprovalMode } from './data.js';
 
@@ -44,17 +46,17 @@ export const botChatDirectory = Object.freeze({
 // history), for as long as the bot exists. sessions: listSessions() metadata.
 export function withoutBotSessions(sessions) {
   let ids;
-  try { ids = new Set(listBots().map(bot => bot.id)); } catch { return sessions; }
+  try { ids = new Set(readJobs().filter(ownerOf).map(job => job.id)); } catch { return sessions; }
   if (!ids.size) return sessions;
   return sessions.filter(session => !ids.has(session.botChat) && !ids.has(session.scheduled));
 }
 
 // How many run reports wait for the bot's chat (0 when that cannot be read).
-function waitingReports(id) {
-  try { return unreportedRunCount(id); } catch { return 0; }
+function waitingReports(id, jobs) {
+  try { return unreportedRunCount(id, jobs); } catch { return 0; }
 }
 
-function botView(bot) {
+function botView(bot, jobs) {
   const notebook = notebookInfo(bot.id);
   return {
     id: bot.id, name: bot.name, mission: bot.prompt, schedule: bot.schedule ?? null, workspace: bot.workspace,
@@ -62,9 +64,9 @@ function botView(bot) {
     lastStatus: bot.last_status, lastError: typeof bot.last_error === 'string' ? bot.last_error : null,
     lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null, ...jobModeView(bot),
     notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,
-    recentRuns: recentRuns(bot.id, 8), teachPrompt: botTeachPrompt(),
+    recentRuns: recentRuns(bot.id, 8, jobs), teachPrompt: botTeachPrompt(),
     // Run reports the bot's chat has not been given yet (it gets them when it opens).
-    unreadReports: waitingReports(bot.id),
+    unreadReports: waitingReports(bot.id, jobs),
   };
 }
 
@@ -73,7 +75,10 @@ export function botsView() {
   const limits = { notebook: MAX_NOTEBOOK_CHARS, mission: MAX_MISSION_CHARS };
   // The bots first: reading them sets a damaged schedule file aside, which the scheduler view then reports.
   let bots;
-  try { bots = { bots: listBots().map(botView) }; }
+  try {
+    const jobs = readJobs();
+    bots = { bots: listBots(jobs).map(bot => botView(bot, jobs)) };
+  }
   catch (error) { bots = { bots: [], error: error.message }; }
   return { scheduler: schedulerView(), ...bots, limits };
 }
@@ -103,7 +108,13 @@ export async function botActionFromDesktop(id, action, payload) {
   else if (action === 'pause') await updateBotAsync(id, { enabled: false });
   else if (action === 'resume') await updateBotAsync(id, { enabled: true });
   else if (action === 'remove') await deleteBotAsync(id);
-  else if (action === 'edit') {
+  else if (action === 'timing') {
+    if (payload !== null && !shortText(payload, 200)) throw new Error('Invalid schedule.');
+    await updateBotAsync(id, { schedule: payload });
+  } else if (action === 'profile') {
+    checkFields({ ...payload, schedule: null });
+    await updateBotAsync(id, { name: payload.name, mission: payload.mission, approvalMode: editorApprovalMode(payload.approvalMode) });
+  } else if (action === 'edit') {
     checkFields(payload);
     await updateBotAsync(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule, approvalMode: editorApprovalMode(payload.approvalMode) });
   } else if (action === 'notebook') {
