@@ -771,6 +771,7 @@ function installConnectionHandlers() {
   handle('connection-refresh', () => connections.refresh());
   // Settings, Accounts, GitHub: the user's own gh, never a token (src/github/accounts.js).
   const github = createGitHubAccounts();
+  onQuit(github.dispose);
   handle('github-accounts', () => github.view());
   handle('github-sign-in', () => github.signIn());
   handle('github-cancel', () => github.cancelSignIn());

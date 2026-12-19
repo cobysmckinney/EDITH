@@ -129,7 +129,7 @@ export function createGitHubAccounts({ status = ghStatus, run = runGh, launch = 
     };
     child.stdout?.setEncoding('utf8').on('data', read);
     child.stderr?.setEncoding('utf8').on('data', read);
-    const timer = setTimeout(() => { error = 'The GitHub sign-in took too long and was stopped.'; child.kill(); }, SIGN_IN_TIMEOUT_MS);
+    const timer = current.timer = setTimeout(() => { error = 'The GitHub sign-in took too long and was stopped.'; child.kill(); }, SIGN_IN_TIMEOUT_MS);
     const finish = code => {
       clearTimeout(timer);
       if (attempt !== current) return;
@@ -149,6 +149,15 @@ export function createGitHubAccounts({ status = ghStatus, run = runGh, launch = 
   function cancelSignIn() {
     if (attempt && !attempt.cancelled) { attempt.cancelled = true; attempt.child.kill(); }
     return plain();
+  }
+
+  // Do not start another status check when the pending child exits.
+  function dispose() {
+    const current = attempt;
+    if (!current) return;
+    attempt = null;
+    clearTimeout(current.timer);
+    if (!current.cancelled) current.child.kill();
   }
 
   async function change(args, failure) {
@@ -174,5 +183,5 @@ export function createGitHubAccounts({ status = ghStatus, run = runGh, launch = 
     return change(['auth', 'logout', '--hostname', target.host, '--user', target.login], 'GitHub CLI could not sign out.');
   };
 
-  return { view, signIn, cancelSignIn, switchAccount, signOut };
+  return { view, signIn, cancelSignIn, switchAccount, signOut, dispose };
 }

@@ -150,6 +150,16 @@ test("a web sign-in shows gh's code and page, and can be cancelled", async () =>
   assert.throws(() => missing.signIn(), /not installed/);
 });
 
+test("closing Orion stops a pending GitHub sign-in without starting another process", async () => {
+  let kills = 0, checks = 0;
+  const child = Object.assign(new EventEmitter(), { kill() { kills++; this.emit("close", null); } });
+  const accounts = createGitHubAccounts({ status: installed, launch: () => child, run: async () => { checks++; } });
+  accounts.signIn();
+  accounts.dispose();
+  accounts.dispose();
+  assert.deepEqual({ kills, checks }, { kills: 1, checks: 0 });
+});
+
 test("the Accounts page orders and words GitHub accounts", () => {
   assert.equal(view.githubState(null), "none");
   assert.equal(view.githubState({ installed: false, accounts: [] }), "missing");
