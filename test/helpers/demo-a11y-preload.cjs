@@ -87,6 +87,26 @@ window.a11yDemo = {
       Object.assign(learning, { view, pstackCatalog, pstackPreview, pstackInstall });
     };
   },
+  // No real sign-in. Long names and a second GitHub account exercise the
+  // compact layout and the action for changing accounts.
+  sampleAccounts() {
+    const { connections } = api;
+    const microsoft = connections.status;
+    const github = connections.github.status;
+    connections.status = async () => ({ microsoft: {
+      signedIn: true, saved: true, phase: 'idle', refreshHours: 4,
+      account: { name: 'Avery Reed', username: 'avery.reed@regional-planning.example', cloud: 'Global', abilities: ['read your mail', 'read your calendar'] },
+    } });
+    connections.github.status = async () => ({
+      installed: true, phase: 'idle', accounts: ['planning-team', 'avery-reed'].map((login, index) => ({
+        host: 'github.com', login, ok: true, active: index === 0, protocol: 'https', source: 'keyring', scopes: ['repo', 'workflow'],
+      })),
+    });
+    window.a11yDemo.restoreAccounts = () => {
+      connections.status = microsoft;
+      connections.github.status = github;
+    };
+  },
   // Resolve one edit at a time without writing a settings file.
   async holdSettings() {
     const { saveSettings, getSettings } = api;

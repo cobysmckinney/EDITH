@@ -807,12 +807,18 @@ async function checkBotLibraries(id, name) {
   await js('window.a11yDemo.watchLibraries()');
   try {
     for (const [label, method] of [['Skills', 'skills'], ['Memory', 'memories']]) {
+      await js(`delete ${owners}.learning`);
       await botAction(id, label);
       await until(`document.querySelector('.place-nav h1')?.textContent === ${JSON.stringify(name + ' · ' + label)}
         && ${owners}.${method} === '${id}' && ${owners}.learning === '${id}'`, `${name}’s ${label} and learning suggestions`);
       await check(`${name}’s ${label}`, { from: 'place-back', required: ['.page-header .primary-button'] });
-      if (label === 'Skills') await checkPstack(id);
-      else {
+      if (label === 'Skills') {
+        await checkPstack(id);
+        await click('main[aria-label=Skills] .page-header .primary-button');
+        await until(`document.querySelector('.bot-item.selected')?.dataset.botId === '${id}'
+          && document.getElementById('input')?.value.startsWith('Unfinished note')
+          && document.getElementById('input').value.includes('/author-skill ')`, 'teaching opens the correct bot and preserves its draft');
+      } else {
         await click('main[aria-label=Memory] .page-header .primary-button');
         await until("!!document.querySelector('form[aria-label=\"Add a memory\"]')", 'memory editor');
         await checkCreation('memory', id);
@@ -823,6 +829,7 @@ async function checkBotLibraries(id, name) {
         await check('Orion memory', { from: 'place-back' });
       }
     }
+    await js(`delete ${owners}.learning`);
     await botAction('main', 'Skills');
     await until(`${owners}.skills === null && ${owners}.learning === null`, 'Orion’s skills load separately');
     await check('Orion skills', { from: 'place-back' });
@@ -972,6 +979,20 @@ async function checkProviderEdit() {
       'manual model entry is available for an empty list');
     await check('provider manual model ID', { from: 'place-back', required: ['input#provider-model'] });
   } finally { await js(`${calls}.restore()`); }
+}
+
+async function checkSignedInAccounts() {
+  await click('#settings-tab-general');
+  await until("!document.getElementById('settings-connection-microsoft')", 'the signed-out account list closes');
+  await js("window.a11yDemo.sampleAccounts()");
+  try {
+    await click('#settings-tab-connections');
+    await until(`document.getElementById('settings-connection-microsoft')?.textContent.includes('Avery Reed')
+      && document.getElementById('settings-connection-github')?.textContent.includes('avery-reed')`, 'signed-in accounts load');
+    await check('settings: signed-in accounts', {
+      from: 'place-back', required: ['#settings-connection-microsoft button', '#settings-connection-github button'],
+    });
+  } finally { await js("window.a11yDemo.restoreAccounts()"); }
 }
 
 // A snapshot from the first save must not reset the second control or
@@ -1260,6 +1281,7 @@ async function run() {
       }
       if (tab === 'behavior') await checkSaving();
       if (tab === 'models') await checkProviderEdit();
+      if (tab === 'connections') await checkSignedInAccounts();
       if (tab === 'system') await checkTransfer();
       if (tab === 'model-details') await checkTextEdits();
       if (tab === 'updates') await checkForcedColors('.channel-option input');
