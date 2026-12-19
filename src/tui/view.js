@@ -43,7 +43,7 @@ const PLAN_MARKS = {
 function Banner({ item }) {
   const { columns } = useWindowSize();
   return h(Box, { flexDirection: "column", borderStyle: "round", borderColor: "gray", paddingX: 2, marginTop: 1, width: Math.min(columns, 76) },
-    h(Text, null, h(Text, { color: ACCENT, bold: true }, "◆ "), h(Text, { bold: true }, "W I N G M A N")),
+    h(Text, null, h(Text, { color: ACCENT, bold: true }, "◆ "), h(Text, { bold: true }, "O R I O N")),
     h(Text, { dimColor: true, wrap: "truncate-end" }, `${item.model || "Choose a model in /settings"} · ${item.toolMode} tools`),
     h(Text, { dimColor: true, wrap: "truncate-middle" }, item.workspace),
     h(Text, null, " "),

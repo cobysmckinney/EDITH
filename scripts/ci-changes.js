@@ -26,7 +26,7 @@ const WINDOWS_IRRELEVANT = [/\.md$/i, /^docs\//, /^design\//, /^site\/(?!public\
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const lanePattern = new RegExp(`^test/(?:${POWERSHELL_LANE.map(escape).join("|")})$`);
 
-// What starts PowerShell or installs Wingman, and what decides how the tests run.
+// What starts PowerShell or installs Orion, and what decides how the tests run.
 const POWERSHELL_RELEVANT = [
   /\.ps[dm]?1$/i,
   /^src\/(?:shell[a-z-]*|ps-session|powershell-[a-z-]+|script-check[a-z-]*|elevation|health|changes|changes-[a-z-]+|change-[a-z-]+|remote|hosts|host-facts|scripts|command-scripts|data-transfer|windows-[a-z-]+|launcher-executable|protected-store)\.js$/,

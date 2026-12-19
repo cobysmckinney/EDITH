@@ -463,7 +463,7 @@ export async function resolveElectronExecutable({
 const LAUNCH_BLOCKS = {
   1260: 'Your organization\'s AppLocker or Software Restriction policy does not allow programs to run from this folder. ' +
     'Ask IT to allow this file by its publisher (Properties, Digital Signatures), path or file hash. ' +
-    'Or run scripts\\install-orion.ps1 as an administrator (install-edith.ps1 in a copy first installed before Orion 27.1): it installs the runtime under Program Files.',
+    'Or run scripts\\install-orion.ps1 as an administrator to install the runtime under Program Files. Earlier installs can use the setup script they came with.',
   4551: 'Windows Defender Application Control or Smart App Control blocks this program. ' +
     'Ask IT to allow it by its publisher or file hash. Smart App Control cannot allow single programs; it can only be turned off in Windows Security.',
   225: 'Antivirus software blocked this program. Ask IT to review the detection or exclude the folder.',

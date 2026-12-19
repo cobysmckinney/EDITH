@@ -10,6 +10,7 @@ import { desktopSettingsSnapshot, desktopSettingsChanges } from '../src/desktop/
 import { withSearchKeyOwner } from '../src/search-key.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { removeTree, temporaryFolder } from './helpers/fixture-home.js';
 import { tmpdir } from 'node:os';
 import { dirname, join, win32 } from 'node:path';
 import { powerShellPath, standardMachineFolders } from '../src/windows-system.js';
@@ -75,7 +76,7 @@ test('desktop launcher uses a local Electron executable without importing the do
     rmSync(executable);
     await assert.rejects(resolveElectronExecutable({ packageDirectory: directory, platform: 'win32', manifestPath: null, env: {} }),
       /Orion did not attempt a download/);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally { removeTree(directory); }
 });
 
 test('the committed Electron manifest names an HTTPS download with its size and SHA-256', () => {
@@ -92,8 +93,7 @@ test('the committed Electron manifest names an HTTPS download with its size and 
 
 // A fake runtime "archive": unpacking copies its bytes into electron.exe.
 function runtimeFixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'edith-electron-runtime-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder('edith-electron-runtime-', t);
   const archiveBytes = Buffer.from('electron fixture');
   const manifest = { platform: 'win32', arch: 'x64', version: '44.4.5', archive: 'electron-v44.4.5-win32-x64.zip',
     url: 'https://releases.example.invalid/pub/edith/electron/electron-v44.4.5-win32-x64.zip',
@@ -161,7 +161,7 @@ test('a verified local archive in vendor/electron is used instead of downloading
   await resolveElectronExecutable(options);
   assert.deepEqual(calls, { download: 0, unpack: 1 });
   writeFileSync(join(root, 'vendor', 'electron-v44.4.5-win32-x64.zip'), 'not the archive');
-  rmSync(join(env.LOCALAPPDATA, 'edith-electron'), { recursive: true });
+  removeTree(join(env.LOCALAPPDATA, 'edith-electron'));
   await assert.rejects(resolveElectronExecutable(options), /does not match the size and SHA-256/);
   assert.equal(calls.download, 0);
 });
@@ -211,8 +211,7 @@ test('the progress reporter writes a few lines when output is not a terminal', (
 });
 
 test('the runtime is unpacked with tar.exe, falling back to Expand-Archive', t => {
-  const root = mkdtempSync(join(tmpdir(), 'edith-electron-unpack-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder('edith-electron-unpack-', t);
   const env = { SystemRoot: 'C:\\Windows' };
   const tar = win32.join('C:\\Windows', 'System32', 'tar.exe');
   // The resolver's PowerShell, by full path: PowerShell 7 from Program Files
@@ -234,8 +233,7 @@ test('the runtime is unpacked with tar.exe, falling back to Expand-Archive', t =
 });
 
 test('staging folders left by a killed launch are removed once they are stale', t => {
-  const root = mkdtempSync(join(tmpdir(), 'edith-electron-staging-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder('edith-electron-staging-', t);
   for (const name of ['.extract-old', 'win32-x64-v44.4.5-abc', 'other']) mkdirSync(join(root, name));
   writeFileSync(join(root, '.extract-old', 'electron-v44.4.5-win32-x64.zip'), 'partial');
   removeStaleStaging(root);
@@ -246,8 +244,7 @@ test('staging folders left by a killed launch are removed once they are stale', 
 });
 
 test('hashFileSync gives the size and SHA-256 of a file larger than one read block', t => {
-  const root = mkdtempSync(join(tmpdir(), 'edith-electron-hash-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryFolder('edith-electron-hash-', t);
   const bytes = Buffer.alloc((8 << 20) + 123, 7);
   writeFileSync(join(root, 'big'), bytes);
   assert.deepEqual(hashFileSync(join(root, 'big')), { size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
@@ -257,14 +254,14 @@ test('the launcher prefers a runtime an administrator unpacked under Program Fil
   const { env, programFiles, options } = runtimeFixture(t);
   const perUser = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') });
   assert.equal(await resolveElectronExecutable(options), perUser, 'without a machine copy, the per-user runtime is used');
-  const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(programFiles, 'Orion', 'electron') });
+  const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(programFiles, 'Wingman', 'electron') });
   assert.equal(await resolveElectronExecutable(options), machine);
-  assert.equal(machineRuntimeDirectory({ programFiles }), join(programFiles, 'Orion', 'electron'));
+  assert.equal(machineRuntimeDirectory({ programFiles }), join(programFiles, 'Wingman', 'electron'));
   // %ProgramFiles% is not where it looks (#945).
   assert.notEqual(await resolveElectronExecutable({ ...options, programFiles: undefined, env: { ...env, ProgramFiles: programFiles, ProgramW6432: programFiles } }), machine);
-  if (process.platform === 'win32') assert.equal(machineRuntimeDirectory(process.env), join(standardMachineFolders().programFiles, 'Orion', 'electron'));
-  // scripts/install-wingman.ps1 unpacks it in the same folder.
-  assert.match(readFileSync(new URL('../scripts/install-wingman.ps1', import.meta.url), 'utf8'), /\$MachineRuntimeDirectory = Join-Path \$ProgramFilesFolder 'Wingman\\electron'/);
+  if (process.platform === 'win32') assert.equal(machineRuntimeDirectory(process.env), join(standardMachineFolders().programFiles, 'Wingman', 'electron'));
+  // scripts/install-orion.ps1 unpacks it in the same folder.
+  assert.match(readFileSync(new URL('../scripts/install-orion.ps1', import.meta.url), 'utf8'), /\$MachineRuntimeDirectory = Join-Path \$ProgramFilesFolder 'Wingman\\electron'/);
   assert.equal(await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') }), perUser,
     'an explicit runtime folder is the only one used');
   // A machine copy whose electron.exe no longer matches its recorded hash is skipped.
@@ -280,7 +277,7 @@ test('a refused desktop runtime is explained with the reason Windows gave and wh
   assert.match(policy.message, /Runtime: .*electron\.exe/);
   assert.match(policy.message, /Windows says: This program is blocked by group policy\. \(error 1260\)/);
   assert.match(policy.message, /AppLocker/);
-  assert.match(policy.message, /install-wingman\.ps1 as an administrator \(install-edith\.ps1 in a copy first installed before Wingman 27\.1\)/);
+  assert.match(policy.message, /install-orion\.ps1 as an administrator/);
   assert.equal(policy.windowsCode, 1260);
   // Constrained Language Mode gives a message without a code.
   const constrained = describeLaunchFailure(exe, unknown, { platform: 'win32',
@@ -313,7 +310,7 @@ test('the install-time check reports a runtime that will not start', async () =>
     await assert.rejects(checkDesktopRuntime(options, { run: () => ({ error: refused }), describe: (path, error) => new Error(`described ${error.code} ${path}`) }),
       /described UNKNOWN .*electron\.exe/);
     await assert.rejects(checkDesktopRuntime(options, { run: () => ({ status: 3 }) }), /exited with code 3/);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally { removeTree(directory); }
 });
 
 test('desktop streams the agent response without exposing bridge tool requests', () => {

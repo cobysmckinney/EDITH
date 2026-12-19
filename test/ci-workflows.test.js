@@ -26,7 +26,7 @@ test("a renderer-only pull request runs the Windows tests but not the 5.1 lane",
 
 test("what starts PowerShell, updates or installs runs the 5.1 lane", () => {
   for (const path of ["src/ps-session.js", "src/shell.js", "src/powershell-run.js", "src/script-check-worker.ps1", "src/windows-system.js",
-    "src/features/remote-hosts.js", "src/features/windows-admin.js", "src/update/updater.js", "src/desktop/launch.js", "scripts/install-wingman.ps1", "scripts/install-edith.ps1",
+    "src/features/remote-hosts.js", "src/features/windows-admin.js", "src/update/updater.js", "src/desktop/launch.js", "scripts/install-orion.ps1", "scripts/install-wingman.ps1", "scripts/install-edith.ps1",
     "site/public/install.ps1", "site/public/install.mjs", "test/helpers/lanes.js", "package-lock.json", ".github/workflows/ci.yml",
     ...POWERSHELL_LANE.map((name) => `test/${name}`)]) {
     assert.deepEqual(classifyChanges([path]), { windows: true, powershell: true }, path);

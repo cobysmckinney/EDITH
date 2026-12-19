@@ -81,7 +81,7 @@ import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
 import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
 import { createWindowStateStore } from './window-state.js';
-import { APP_USER_MODEL_ID, ICON_ICO, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshLauncherCommands, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath, terminalCommandText, addWingmanCommand, posixCommandPath } from './app-identity.js';
+import { APP_USER_MODEL_ID, ICON_ICO, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshLauncherCommands, refreshTerminalCommand, relaunchCommandLine, terminalCommandPaths, terminalCommandText, addOrionCommand } from './app-identity.js';
 import { readEnv } from '../env-names.js';
 import { isElectronExecutable } from '../launcher-executable.js';
 import { notifyExecute } from '../notify.js';
@@ -1245,24 +1245,23 @@ function refreshLinuxMenuEntry() {
   }
 }
 
-// macOS and Linux: the `orion` command beside an `edith` command the
-// website's install.sh wrote for this install (#762). Best effort.
-function addPosixOrionCommand() {
-  const paths = { wingman: posixCommandPath(process.env, homedir(), 'wingman'), edith: posixCommandPath(process.env, homedir(), 'edith') };
-  if (addWingmanCommand({ paths, launcherRoot: installRoot(PACKAGE_ROOT) })) recordDiagnostic('desktop_identity', { outcome: 'terminal_command_added' });
+// Add the terminal command only where a previous installer put one.
+function refreshCommands(launcherRoot, executable) {
+  const paths = terminalCommandPaths({ home: homedir() });
+  if (executable) {
+    for (const path of Object.values(paths)) {
+      if (path && refreshTerminalCommand({ path, launcherRoot, executable })) recordDiagnostic('desktop_identity', { outcome: 'terminal_command_updated' });
+    }
+  }
+  const text = executable ? terminalCommandText({ executable, launcherRoot }) : null;
+  if (addOrionCommand({ paths, launcherRoot, text })) recordDiagnostic('desktop_identity', { outcome: 'terminal_command_added' });
 }
 
-// Windows: the taskbar pin starts Orion again (this install's launcher,
-// run by the desktop runtime), with Orion's icon; the current user's
-// shortcuts get the ID and icon (so Windows shows Orion's notifications),
-// those an earlier version named EDITH.lnk are renamed, and those, a pin, the
-// orion and edith commands and the installer's .cmd launchers that start
-// node.exe or an older runtime are pointed at this one (#565, #680); a
-// orion command is added beside this install's edith (#762). Best effort.
+// Keep the existing Windows notification ID, taskbar pins and launchers.
 function installAppIdentity() {
-  if (process.platform === 'linux') refreshLinuxMenuEntry();
-  if (process.platform !== 'win32') return addPosixOrionCommand();
   const launcherRoot = installRoot(PACKAGE_ROOT);
+  if (process.platform === 'linux') refreshLinuxMenuEntry();
+  if (process.platform !== 'win32') return refreshCommands(launcherRoot);
   const icon = stableIconPath({ configDir: CONFIG_DIR });
   const node = readEnv(process.env, 'NODE');
   try {
@@ -1284,14 +1283,7 @@ function installAppIdentity() {
     const launchers = launcher ? refreshLauncherCommands({ folders, launcherRoot, executable: launcher }) : 0;
     recordDiagnostic('desktop_identity', { outcome: registered ? 'registered' : 'unregistered', count: updated + launchers });
   } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'shortcuts', error }); }
-  if (!launcher) return;
-  const paths = { wingman: terminalCommandPath(process.env, 'wingman'), edith: terminalCommandPath(process.env, 'edith') };
-  for (const path of [paths.edith, paths.wingman]) {
-    if (path && refreshTerminalCommand({ path, launcherRoot, executable: launcher })) recordDiagnostic('desktop_identity', { outcome: 'terminal_command_updated' });
-  }
-  if (addWingmanCommand({ paths, launcherRoot, text: terminalCommandText({ executable: launcher, launcherRoot }) })) {
-    recordDiagnostic('desktop_identity', { outcome: 'terminal_command_added' });
-  }
+  if (launcher) refreshCommands(launcherRoot, launcher);
 }
 
 // Closing the window while chats work: ask, unless the answer was saved

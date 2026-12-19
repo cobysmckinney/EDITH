@@ -1,4 +1,4 @@
-// Deploying Wingman in an organization (#737): install.ps1 picks the mode
+// Deploying Orion in an organization (#737): install.ps1 picks the mode
 // (for every user when the account can be an administrator, otherwise for
 // this user, and stops with what to ask IT for when a policy blocks the
 // runtime in the user's own folder), the detection value in
@@ -20,7 +20,7 @@ import { parseMachinePolicy, toolDisabled } from "../src/machine-policy.js";
 import { removeTreeSync } from "../src/core/remove-tree.js";
 
 const installPs1 = readFileSync(new URL("../site/public/install.ps1", import.meta.url), "utf8");
-const setupPs1 = readFileSync(new URL("../scripts/install-wingman.ps1", import.meta.url), "utf8");
+const setupPs1 = readFileSync(new URL("../scripts/install-orion.ps1", import.meta.url), "utf8");
 const page = readFileSync(new URL("../docs/deploying.md", import.meta.url), "utf8");
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 const runtimePin = JSON.parse(readFileSync(new URL("../src/desktop/electron-runtime.json", import.meta.url), "utf8"));
@@ -51,7 +51,7 @@ test("the deployment example is a working Windows policy", () => {
 
 test("the page is in the README's documentation index", () => {
   assert.match(readme, /^- \[Deploying in an organization\]\(docs\/deploying\.md\): /m);
-  assert.match(page, /^# Deploying Wingman in an organization$/m);
+  assert.match(page, /^# Deploying Orion in an organization$/m);
 });
 
 test("the page lists the hosts to allow, as install.ps1 and the plan name them", () => {
@@ -78,7 +78,7 @@ test("the page's silent install commands run install.ps1 from a file, in 64-bit 
     assert.match(command, /-File \.\\install\.ps1$|& \.\\install\.ps1; exit \$LASTEXITCODE"$/, "its exit code reaches the deployment tool");
   }
   // The option set in the example is one install.ps1 reads.
-  assert.match(installs.at(-1), /\$env:WINGMAN_CHANNEL = 'beta'/);
+  assert.match(installs.at(-1), /\$env:ORION_CHANNEL = 'beta'/);
   assert.match(installPs1, /\$chosenChannel = Get-Setting 'CHANNEL'/);
   // A 32-bit PowerShell stops, and says to use Sysnative.
   assert.match(installPs1, /if \(-not \[Environment\]::Is64BitProcess\) \{\r?\n\s+Stop-Install 'This is 32-bit PowerShell: run the installer in 64-bit PowerShell\.'/);
@@ -133,7 +133,7 @@ test("Set-DetectionVersion is the same text in install.ps1 and in the elevated u
   assert.match(updates, /after: detectionUpdateLines\(root\) \}\);/, "Settings, Updates passes them");
 });
 
-test("install-wingman.ps1 counts SYSTEM as an administrator, so a deployment tool's setup is for every user", () => {
+test("install-orion.ps1 counts SYSTEM as an administrator, so a deployment tool's setup is for every user", () => {
   assert.match(setupPs1, /return \[bool\]\(\(whoami \/groups\) -match 'S-1-16-\(12288\|16384\)'\)/);
   assert.match(setupPs1, /\[switch\]\$AllUsers/);
   assert.ok(installPs1.includes("if ($administrator -and -not $perUser -and $setupText -match '\\[switch\\]\\$AllUsers') { $setupArguments += '-AllUsers' }"));
@@ -360,7 +360,7 @@ async function runInstall(t, host, { groups, refuse = null, env: extra = {} }) {
   }
   writeFileSync(join(directory, "install.ps1"), local);
   mkdirSync(join(directory, "Temp"));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(EDITH|WINGMAN)_/i.test(name)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(EDITH|WINGMAN|ORION)_/i.test(name)));
   const child = spawnPowerShell(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
     { env: { ...env, EDITH_ELECTRON_PATH: process.execPath, EDITH_CHANNEL: "stable", LOCALAPPDATA: join(directory, "Local"),
       TEMP: join(directory, "Temp"), TMP: join(directory, "Temp"), ...extra },

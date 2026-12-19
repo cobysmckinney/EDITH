@@ -1,8 +1,8 @@
-// The WINGMAN_ variables beside the EDITH_ ones, the wingman command beside
-// edith (#762), and neutral names for what a web page can see (#768).
+// Orion settings and command aliases (#762), and neutral names for what a web page can see (#768).
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { removeTree } from "./helpers/fixture-home.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deleteEnv, envNames, childEnv, envSource, readEnv, setEnv } from "../src/env-names.js";
@@ -13,7 +13,7 @@ import { tuiSupported } from "../src/tui/index.js";
 import { claudeCodeStatus } from "../src/model-runtimes/claude-code.js";
 import { installBlocker, updateBaseUrl } from "../src/update/updater.js";
 import { preparedDesktopRuntime, resolveElectronExecutable } from "../src/desktop/launch.js";
-import { addWingmanCommand, posixCommandPath, terminalCommandPath, terminalCommandText, TERMINAL_COMMAND_NAMES } from "../src/desktop/app-identity.js";
+import { addOrionCommand, commandRunsInstall, posixCommandPath, terminalCommandPath, terminalCommandText, TERMINAL_COMMAND_NAMES } from "../src/desktop/app-identity.js";
 import { planUninstall, shortcutFolders } from "../src/update/uninstall.js";
 import { createRunBrowserHost, NO_DESKTOP } from "../src/browser/run-channel.js";
 import { launchOrigin, LAUNCHED_AT_ENV } from "../src/desktop/launch-timings.js";
@@ -22,7 +22,7 @@ import { PAGE_AGENT_INSTALL, PAGE_AGENT_MISSING, pageAgentCall } from "../src/br
 import { WORLD_NAME } from "../src/desktop/browser-driver.js";
 
 const fixture = mkdtempSync(join(tmpdir(), "wingman-env-"));
-after(() => rmSync(fixture, { recursive: true, force: true }));
+after(() => removeTree(fixture));
 let folders = 0;
 const folder = () => { const path = join(fixture, String(++folders)); mkdirSync(path, { recursive: true }); return path; };
 
@@ -165,66 +165,76 @@ test("the launch time is read from the new name or the one a release before 27.1
   assert.equal(launchOrigin({}, now, 1), 1);
 });
 
-// --- The wingman command --------------------------------------------------------
+// --- The orion command --------------------------------------------------------
 
 function installCopy() {
-  const root = join(folder(), "Wingman");
+  const root = join(folder(), "Orion");
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "src", "main.js"), "// launcher");
   writeFileSync(join(root, "release.json"), "{}");
   return root;
 }
 const isWindows = process.platform === "win32";
-const commandText = (root) => isWindows ? terminalCommandText({ executable: "C:\\Wingman\\electron.exe", launcherRoot: root })
-  : `#!/usr/bin/env bash\n# Starts Wingman\nexec /usr/bin/node ${join(root, "src", "main.js")} "$@"\n`;
+const commandText = (root) => isWindows ? terminalCommandText({ executable: "C:\\Orion\\electron.exe", launcherRoot: root })
+  : `#!/usr/bin/env bash\n# Starts Orion\nexec /usr/bin/node ${join(root, "src", "main.js")} "$@"\n`;
 const commandPaths = (bin) => Object.fromEntries(TERMINAL_COMMAND_NAMES.map((name) => [name, join(bin, isWindows ? `${name}.cmd` : name)]));
 
-test("the desktop adds wingman beside an edith command that runs this copy", () => {
-  assert.deepEqual(TERMINAL_COMMAND_NAMES, ["wingman", "edith"]);
+for (const previous of ["wingman", "edith"]) test(`the desktop adds orion beside the previous ${previous} command`, () => {
+  assert.deepEqual(TERMINAL_COMMAND_NAMES, ["orion", "wingman", "edith"]);
   const root = installCopy();
   const bin = folder();
   const paths = commandPaths(bin);
-  assert.equal(addWingmanCommand({ paths, launcherRoot: root }), false, "no edith command: nothing to follow");
-  assert.ok(!existsSync(paths.wingman));
-  writeFileSync(paths.edith, commandText(root));
-  if (!isWindows) chmodSync(paths.edith, 0o755);
+  assert.equal(addOrionCommand({ paths, launcherRoot: root }), false, "no installed command: nothing to follow");
+  assert.ok(!existsSync(paths.orion));
+  writeFileSync(paths[previous], commandText(root));
+  if (!isWindows) chmodSync(paths[previous], 0o755);
   const text = isWindows ? commandText(root) : null;
-  assert.equal(addWingmanCommand({ paths, launcherRoot: root, text }), true);
-  assert.equal(readFileSync(paths.wingman, "utf8"), commandText(root));
-  assert.equal(addWingmanCommand({ paths, launcherRoot: root, text }), false, "written once");
+  assert.equal(addOrionCommand({ paths, launcherRoot: root, text }), true);
+  assert.equal(readFileSync(paths.orion, "utf8"), commandText(root));
+  assert.equal(addOrionCommand({ paths, launcherRoot: root, text }), false, "written once");
 });
 
-test("another program's wingman, or an edith of another copy, is left alone", () => {
+test("another program's orion, or an edith of another copy, is left alone", () => {
   const root = installCopy();
   const bin = folder();
   const paths = commandPaths(bin);
   writeFileSync(paths.edith, commandText(root));
-  writeFileSync(paths.wingman, "another program\n");
-  assert.equal(addWingmanCommand({ paths, launcherRoot: root, text: commandText(root) }), false);
-  assert.equal(readFileSync(paths.wingman, "utf8"), "another program\n");
+  writeFileSync(paths.orion, "another program\n");
+  assert.equal(addOrionCommand({ paths, launcherRoot: root, text: commandText(root) }), false);
+  assert.equal(readFileSync(paths.orion, "utf8"), "another program\n");
 
   const other = folder();
   const elsewhere = commandPaths(other);
   writeFileSync(elsewhere.edith, commandText(installCopy()));
-  assert.equal(addWingmanCommand({ paths: elsewhere, launcherRoot: root, text: commandText(root) }), false);
-  assert.ok(!existsSync(elsewhere.wingman));
+  assert.equal(addOrionCommand({ paths: elsewhere, launcherRoot: root, text: commandText(root) }), false);
+  assert.ok(!existsSync(elsewhere.orion));
 });
 
-test("uninstall removes the wingman and edith commands of this copy, and only those", () => {
+test("command ownership requires a launcher, even when a comment names the right path", () => {
+  const root = installCopy();
+  const main = join(root, "src", "main.js");
+  assert.equal(commandRunsInstall(`rem "${main}"\r\n@echo off`, root, "win32"), false);
+  assert.equal(commandRunsInstall(`"${join(root, "other.exe")}" "${main}" %*`, root, "win32"), false);
+  assert.equal(commandRunsInstall(`# ${main}\nexec /usr/bin/other "$@"`, root, "linux"), false);
+  assert.equal(commandRunsInstall(`exec /usr/bin/node ${main}.old "$@"`, root, "linux"), false);
+});
+
+test("uninstall removes all three commands of this copy, and only those", () => {
   const root = installCopy();
   const bin = folder();
   const paths = commandPaths(bin);
   const home = folder();
   for (const { env } of spellings("BIN_DIR", bin, bin)) {
+    writeFileSync(paths.orion, commandText(root));
     writeFileSync(paths.wingman, commandText(root));
     writeFileSync(paths.edith, commandText(root));
     const plan = planUninstall({ root, home, env, folders: [], canChange: () => true });
     const removed = plan.remove.filter((item) => /command/.test(item.label)).map((item) => [item.label, item.path]);
-    assert.deepEqual(removed, [["The wingman command", paths.wingman], ["The edith command", paths.edith]]);
+    assert.deepEqual(removed, [["The orion command", paths.orion], ["The wingman command", paths.wingman], ["The edith command", paths.edith]]);
   }
-  writeFileSync(paths.wingman, "another program\n");
+  writeFileSync(paths.wingman, `another program referencing "${join(root, "src", "main.js")}"\n`);
   const plan = planUninstall({ root, home, env: { WINGMAN_BIN_DIR: bin }, folders: [], canChange: () => true });
-  assert.deepEqual(plan.remove.filter((item) => /command/.test(item.label)).map((item) => item.path), [paths.edith]);
+  assert.deepEqual(plan.remove.filter((item) => /command/.test(item.label)).map((item) => item.path), [paths.orion, paths.edith]);
 });
 
 // --- #768: what a web page can see ------------------------------------------------

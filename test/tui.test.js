@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { removeTree } from "./helpers/fixture-home.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTuiController, APPROVAL_ARM_DELAY_MS } from "../src/tui/controller.js";
@@ -421,7 +422,7 @@ test("the Ink view draws the transcript, a prompt and the status bar", async () 
     ui.setState("Ready", false);
     await wait(60);
     const text = stripVTControlCharacters(output);
-    for (const expected of ["W I N G M A N", "◆ Orion", "Done", "• one item", "Which file?", "2. b.txt", "✓ Finished", "Ready"]) {
+    for (const expected of ["O R I O N", "◆ Orion", "Done", "• one item", "Which file?", "2. b.txt", "✓ Finished", "Ready"]) {
       assert(text.includes(expected), `missing ${expected}`);
     }
   } finally {
@@ -446,6 +447,6 @@ test("/guidance in the full-screen terminal starts an editor that is a .cmd file
     assert.equal(saved.trim(), "edited");
   } finally {
     for (const [name, value] of Object.entries(before)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
-    rmSync(bin, { recursive: true, force: true });
+    removeTree(bin);
   }
 });
