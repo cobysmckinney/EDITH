@@ -6,6 +6,19 @@ import { MAX_INVITES } from '../../bot-mentions.js';
 const chats = methodsFor('chats');
 
 export default [
+  chats('changes', 'chats:changes', {
+    params: [chat()], returns: '`{ actions, files, scope }`',
+    notes: 'Latest task receipts and retained local file changes for this conversation. The opaque scope binds confirmation to the same conversation.',
+  }),
+  chats('undoChange', 'chats:undo-change', {
+    params: [chat(), arg('scope', v.string({ nonBlank: true, max: 160 })), arg('id', v.string({ nonBlank: true, max: 64 }))],
+    invalid: 'Invalid change.', returns: '`{ id, undoneAt }`',
+    notes: 'After confirmation, reverse an eligible file edit or move if the target is unchanged. No paths come from the window.',
+  }),
+  chats('clearChanges', 'chats:clear-changes', {
+    params: [chat(), arg('scope', v.string({ nonBlank: true, max: 160 }))], invalid: 'Invalid conversation.',
+    returns: 'count', notes: 'After confirmation, discard this conversation’s retained restore copies. Does not remove the task evidence.',
+  }),
   chats('list', 'chats:list', { returns: '`ChatsView`', notes: 'Same payload as `chats:status`.' }),
   chats('create', 'chats:create', {
     params: [arg('options', null, { default: {} })],

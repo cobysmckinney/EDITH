@@ -238,17 +238,22 @@ function createFakeEnterpriseTenant({ scopes = [...DEFAULT_PERMISSIONS, "Files.R
 
     const path = url.pathname.replace(/^\/v1\.0/i, "");
 
-    // ---- Batch endpoint (should never be reached when denied/blocked)
+    // A batch may return HTTP 200 with failed subrequests, in any order.
     if (method === "POST" && path === "/$batch") {
       externalEffects.batchRequests.push(parsedBody);
-      return jsonResponse({ responses: [] });
+      const responses = [];
+      for (const { id, method, url, body } of parsedBody.requests) {
+        const response = await handleGraph(new URL("/v1.0" + url, GRAPH_ORIGIN), { method, headers, body: JSON.stringify(body) });
+        responses.push({ id, status: response.status, body: parseJsonBody(await response.text()) });
+      }
+      return jsonResponse({ responses: responses.reverse() });
     }
 
-    // ---- Mail: list inbox or all messages
-    if (method === "GET" && (path === "/me/mailFolders/inbox/messages" || path === "/me/messages")) {
-      const onlyInbox = path.includes("/mailFolders/inbox/");
+    // ---- Mail: list a folder or all messages
+    const folder = /^\/me\/mailFolders\/(inbox|sentitems)\/messages$/.exec(path)?.[1];
+    if (method === "GET" && (folder || path === "/me/messages")) {
       const value = [...messages.values()]
-        .filter((msg) => (!onlyInbox || msg.folder === "inbox"))
+        .filter((msg) => !folder || msg.folder === folder)
         .map(({ attachments: _attachments, ...summary }) => summary);
       return jsonResponse({ value });
     }
@@ -765,6 +770,59 @@ test("denying draft send, sendMail, file sharing and inbox rules leaves zero ext
 // ---------------------------------------------------------------------------
 // 3. Unattended / scheduled run: drafts allowed, all outward/shared/opaque refused
 
+test("a mixed Graph batch keeps failed task evidence even when the model reports success", async () => {
+  const desktop = desktopHarness();
+  const { agent } = await startAgent({ ui: desktop.ui, replies: [
+    graphCall("mark-read", { method: "POST", path: "/$batch", body: { requests: [
+      { id: "present", method: "PATCH", url: "/me/messages/msg-exec-1", body: { isRead: true } },
+      { id: "missing", method: "PATCH", url: "/me/messages/deleted", body: { isRead: true } },
+    ] } }),
+    assistantFinal("Both messages were marked as read."),
+  ] });
+  await agent.submit("Mark both messages as read.");
+  const result = toolResult(agent, "mark-read");
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.batch, { total: 2, succeeded: 1, failed: 1, unconfirmed: 0 });
+  assert.match(result.error, /Do not repeat the whole batch/);
+  assert.equal(tenant.messages.get("msg-exec-1").isRead, true);
+  assert.equal(tenant.externalEffects.batchRequests.length, 1);
+  const { actions } = agent.sessionSnapshot().taskEvidence;
+  assert.deepEqual(actions.map(action => [action.name, action.state]), [["graph_request", "failed"]]);
+  assert.equal(desktop.finished().at(-1).outcome, "Blocked");
+});
+
+test("a lost send response permits checking Sent Items without sending another copy", async () => {
+  const desktop = desktopHarness(() => "approve");
+  const send = { method: "POST", path: "/me/messages/draft-1/send" };
+  activeFetch = async (url, init) => {
+    const response = await tenant.fetch(url, init);
+    if (init?.method === "POST" && new URL(url).pathname.endsWith("/send")) {
+      // The tenant has committed the send, but the client never gets its 202.
+      throw new DOMException("Response lost", "TimeoutError");
+    }
+    return response;
+  };
+  const { agent } = await startAgent({ ui: desktop.ui, replies: [
+    graphCall("draft", { method: "POST", path: "/me/messages/msg-exec-1/createReply", body: { comment: "Received." } }),
+    graphCall("send", send),
+    graphCall("inbox", { path: "/me/mailFolders/inbox/messages" }),
+    graphCall("resend", send),
+    graphCall("sent", { path: "/me/mailFolders/sentitems/messages" }),
+    assistantFinal("A matching message is in Sent Items. I did not send a second copy."),
+  ] });
+  await agent.submit("Send a reply once. Check Sent Items if the response is lost.");
+  assert.equal(toolResult(agent, "send").outcome_unknown, true);
+  assert.equal(toolResult(agent, "inbox").status, 200);
+  assert.equal(toolResult(agent, "resend").blocked_by_unknown, true);
+  assert.equal(toolResult(agent, "sent").count, 1);
+  assert.deepEqual(tenant.externalEffects.sentDrafts, ["draft-1"]);
+  assert.equal(desktop.prompts.length, 1);
+  const { actions } = agent.sessionSnapshot().taskEvidence;
+  assert.deepEqual(actions.map(action => action.state), ["submitted", "outcome_unknown"]);
+  assert.ok(actions[1].inspectedAt);
+  assert.equal(desktop.finished().at(-1).outcome, "Unknown");
+});
+
 test("an uncertain write needs a read of that mailbox item before a repeat can run", async () => {
   const desktop = desktopHarness();
   const change = { method: "PATCH", path: "/me/messages/msg-exec-1", body: { categories: ["Reviewed"] } };
@@ -1251,4 +1309,64 @@ test("blocks $batch send smuggling, case-smuggled $batch properties, and uploadi
   assert.equal(tenant.totalExternalEffects(), 0);
   assert.ok(!tenant.graphRequests.some((req) => req.pathname === "/v1.0/$batch"));
   assert.ok(!tenant.graphRequests.some((req) => req.pathname.endsWith("/attachments")));
+});
+
+test("a bot delivers a completed Graph run once after a restart without creating the task again", async () => {
+  const { createBot, unreportedRunCount } = await import("../src/bots.js");
+  const { runJobHere } = await import("../src/scheduler.js");
+  const { loadSession } = await import("../src/sessions.js");
+  const { createChatManager } = await import("../src/desktop/chats.js");
+  const { botChatDirectory } = await import("../src/desktop/bots-data.js");
+  const bot = createBot({ name: "Finance", mission: "Add a personal task to review the Q3 variance.", approvalMode: "auto" });
+  let savedList, confirmation;
+  const reports = [];
+  async function startChats() {
+    const manager = createChatManager({
+      createAgent,
+      store: { load: () => structuredClone(savedList), save: value => { savedList = structuredClone(value); } },
+      bots: { ...botChatDirectory, reported: (...args) => { confirmation = botChatDirectory.reported(...args); } },
+      send: event => {
+        if (event.type === "message" && event.entry.role === "RUN REPORT") reports.push(event.entry.text);
+      },
+      agentDependencies: { loadCustomTools: async () => [], executeLlmCall: async () => assert.fail("Delivery must not run the model") },
+    });
+    await new Promise((resolve, reject) => manager.start({ onReady: resolve, onSetupRequired: reject }));
+    return manager;
+  }
+
+  const first = await startChats();
+  const chat = first.openBot(bot.id);
+  await first.whenStarted(chat.id);
+  await first.quitAll();
+
+  // The scheduler commits the work and exits while the bot's chat is closed.
+  const replies = [
+    graphCall("add-task", { method: "POST", path: "/me/todo/lists/list-personal/tasks", body: { title: "Review Q3 variance" } }),
+    assistantFinal("Added the Q3 variance task."),
+  ];
+  const run = await runJobHere(bot.id, {
+    createAgent: (ui, options) => createAgent(ui, { ...options, loadCustomTools: async () => [], executeLlmCall: async () => replies.shift() }),
+  });
+  assert.equal(run.outcome, "Finished", run.error);
+  assert.equal(tenant.todoTasks.get("list-personal").length, 1);
+  assert.equal(unreportedRunCount(bot.id), 1);
+  const requests = tenant.graphRequests.length;
+
+  const restarted = await startChats();
+  try {
+    assert.equal(restarted.activeChatId, chat.id);
+    assert.equal(await confirmation, true);
+    assert.equal(unreportedRunCount(bot.id), 0);
+    assert.equal(restarted.deliverBotReports(), 0);
+    assert.equal(reports.length, 1);
+    assert.match(reports[0], /Unattended run: Finished[\s\S]*Added the Q3 variance task/);
+    assert.equal(restarted.get(chat.id).agent.conversation.at(-1).content, reports[0]);
+    const session = loadSession(run.sessionId);
+    assert.equal(session.scheduledBot, bot.id);
+    assert.deepEqual(session.taskEvidence.actions.map(action => [action.name, action.state]), [["graph_request", "submitted"]]);
+    assert.equal(tenant.graphRequests.length, requests);
+    assert.equal(tenant.todoTasks.get("list-personal").length, 1);
+  } finally {
+    await restarted.quitAll();
+  }
 });

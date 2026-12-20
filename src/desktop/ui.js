@@ -218,11 +218,11 @@ export function createDesktopUI(send, onClose = () => {}) {
     },
     // done: the model marked the work finished (src/agent/mark-done.js); the
     // chat manager may move the chat to Done once the user has seen it.
-    endRun(outcome, { done = false } = {}) {
+    endRun(outcome, { done = false, hasActions = false } = {}) {
       // The files this reply wrote, shown under it with "Show in folder".
       const written = files.finishRun();
       if (written.files.length) emit('turn-files', written);
-      emit('finished', { outcome, ...(done === true ? { done: true } : {}) });
+      emit('finished', { outcome, ...(done === true && { done: true }), ...(hasActions === true && { hasActions: true }) });
     },
     // The path behind a file id of a 'turn-files' event, or null.
     recordedFile: (id) => files.pathOf(id),
@@ -324,7 +324,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     // outcome }), or null: the chip over the message box.
     setContinuation(value) {
       const continuation = value && typeof value.objective === 'string'
-        ? { objective: value.objective.slice(0, 200), outcome: String(value.outcome ?? '').slice(0, 40) } : null;
+        ? { objective: value.objective.slice(0, 200), outcome: String(value.outcome ?? '').slice(0, 40), ...(value.manual === true && { manual: true }) } : null;
       emit('continuation', { continuation });
     },
     pickModel(models) { return request('choice', { title: 'Choose a model', items: models.map(value => ({ key: value, label: value })) }); },
@@ -393,7 +393,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     // show: bring it into view; card: add its card to the reply in progress.
     artifact(view = {}, { show = true, card = true } = {}) {
       const artifact = artifactNotice(view);
-      if (artifact) emit('artifact', { artifact, show: show === true, card: card === true });
+      if (!artifact || closed) return false;
+      emit('artifact', { artifact, show: show === true, card: card === true });
+      return true;
     },
     // A notice from the background learning loop: plain, bounded fields only.
     learned(notice = {}) { emit('learned', { notice: learnedNotice(notice, ++serial) }); },

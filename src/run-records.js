@@ -8,6 +8,7 @@
 // (parseLegacyRunRecord), so no migration is needed. This module is the one
 // writer and the one reader of run records, and removes them with their job.
 import { readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { removeTreeSync } from "./core/remove-tree.js";
 import { writeWholeFile } from "./core/store.js";
 import { join } from "node:path";
@@ -92,8 +93,8 @@ function runView(fields) {
   };
 }
 
-function readJsonRecord(path) {
-  const value = JSON.parse(readFileSync(path, "utf8"));
+function parseJsonRecord(source) {
+  const value = JSON.parse(source);
   if (!value || typeof value !== "object" || typeof value.outcome !== "string") return null;
   return runView({ ...value, session: value.sessionId, report: value.reply });
 }
@@ -103,12 +104,27 @@ export function readRun(id, stem) {
   if (!validJobId(id) || typeof stem !== "string" || stem.includes("/") || stem.includes("\\")) return null;
   const base = join(runsDirectory(id), stem);
   let run = null;
-  try { run = readJsonRecord(`${base}.json`); } catch { /* written before .json, or damaged: the .md has it */ }
+  try { run = parseJsonRecord(readFileSync(`${base}.json`, "utf8")); } catch { /* written before .json, or damaged: the .md has it */ }
   if (!run) {
     try { run = parseLegacyRunRecord(readFileSync(`${base}.md`, "utf8")); } catch { return null; }
   }
   // The name is the run's identity (bots' reported runs, seen results).
   return { ...run, started: runStartedOf(stem) ?? run.started };
+}
+
+// Review can cover the full retained history of many jobs. Keep file reads
+// off the desktop thread, with the same legacy fallback and identity as readRun.
+export async function readRunAsync(id, stem) {
+  const started = runStartedOf(stem);
+  if (!validJobId(id) || !started) return null;
+  const base = join(runsDirectory(id), stem);
+  let run;
+  try { run = parseJsonRecord(await readFile(base + ".json", "utf8")); } catch { /* legacy or damaged */ }
+  if (!run) {
+    try { run = parseLegacyRunRecord(await readFile(base + ".md", "utf8"), { requireRecord: true }); } catch { return null; }
+    if (!run) return null;
+  }
+  return { ...run, started };
 }
 
 // The newest runs of a job, newest first. An unreadable record is skipped.
@@ -185,15 +201,33 @@ function reportAndErrors(record) {
   return { header, report: body.trim(), errors: bulletList(section) };
 }
 
+// The Markdown copy stores a sentence. Recognize the writer's own wording
+// for both modes so a damaged JSON copy cannot hide steps awaiting approval.
+function legacyApproval(line) {
+  const refused = Number(/^(\d+) steps? /.exec(line)?.[1]);
+  if (!Number.isSafeInteger(refused) || refused <= 0) return null;
+  for (const mode of JOB_APPROVAL_MODES) {
+    if (refusedStepsLine({ mode, refused }) === line) return { mode, refused };
+  }
+  return null;
+}
+
 // A run record as earlier versions wrote it (Markdown only). Header fields
 // are read from the header alone, so a reply that contains "- Outcome: ..."
 // cannot change them.
-export function parseLegacyRunRecord(markdown) {
-  const { header, report, errors } = reportAndErrors(String(markdown ?? ""));
+export function parseLegacyRunRecord(markdown, { requireRecord = false } = {}) {
+  const source = String(markdown ?? "");
+  const normalized = source.includes(REPORT_HEADING) ? source : source.replace(/\r\n/g, "\n");
+  const { header, report, errors } = reportAndErrors(normalized);
   const field = (label) => new RegExp(`^- ${label}: (.*)$`, "m").exec(header)?.[1]?.trim() ?? null;
+  // Review counts unreadable files separately. Older views still display
+  // whatever can be recovered from a hand-edited or partial record.
+  const outcome = field("Outcome");
+  if (requireRecord && (!outcome || !normalized.includes(REPORT_HEADING))) return null;
   const coverage = COVERAGE.exec(field("Subagent coverage") ?? "");
   return runView({
-    started: field("Started"), finished: field("Finished"), outcome: field("Outcome"), session: field("Session"),
+    started: field("Started"), finished: field("Finished"), outcome, session: field("Session"),
+    approval: legacyApproval(field("Approval")),
     workspace: field("Workspace"), evidence: field("Evidence"),
     coverage: coverage ? { partial: coverage[1] === "partial", gaps: Number(coverage[2]), artifacts: Number(coverage[3]), changes: Number(coverage[4]) } : null,
     report, errors,

@@ -1,6 +1,8 @@
 // Run with npm run test:desktop. Uses the actual desktop entrypoint, isolated
 // configuration and a local fake provider; never touches the user's credentials.
 // --setup starts without configuration and goes through first-run setup.
+// --review exercises the cross-bot list, run receipts, Undo and schedule preview.
+// --artifacts runs just the focused Files panel checks after setup.
 // Screenshots: set ORION_TEST_SCREENSHOT_DIR, or pass --screenshots.
 // Focus: checks use the page's own focus (document.activeElement), so the
 // run passes with another window in front, such as another session's smoke
@@ -189,6 +191,7 @@ fetch('https://example.com/').then(() => { window.checks.fetch = 'loaded'; }, ()
 document.getElementById('out').textContent = 'script ran';</script></body></html>`;
 // Where the workbook of the artifact checks is saved (inside the fixture).
 let workbookPath = '';
+const previewClaims = new Map();
 const ARTIFACT_CALLS = [
   ['call_art_bad', { type: 'pptx', title: 'Broken deck', slides: [{ title: 'Chart', chart: { categories: ['a'], series: [{ name: 's', values: [1, 2] }] } }] }],
   ['call_art_html', { type: 'html', title: 'Supplier summary', html: ARTIFACT_PAGE(1) }],
@@ -218,6 +221,10 @@ function artifactScript(messages, response) {
   for (const [id, args, tool = 'create_artifact'] of ARTIFACT_CALLS) if (!results.has(id)) return toolCall(response, id, tool, typeof args === 'function' ? args() : args);
   const refused = /not_executed|Nothing was created/.test(results.get('call_art_bad')) ? 'one refused' : 'none refused';
   const pages = JSON.parse(results.get('call_art_pdf')).pages;
+  for (const [id] of ARTIFACT_CALLS.slice(1)) {
+    const { preview_status, shown_to_user } = JSON.parse(results.get(id));
+    previewClaims.set(id, { status: preview_status, shown: shown_to_user });
+  }
   const warned = /not_loaded/.test(results.get('call_art_html')) ? 'offline warning given' : 'no warning';
   return say(response, `Made the documents: ${refused}, PDF of ${pages} pages, ${warned}.`);
 }
@@ -271,6 +278,14 @@ function fakeProvider(request, response, body) {
   if (artifactScript(messages, response) !== false) return;
   // A reply that writes a file, listed under it with Show in folder (#215).
   // The path is absolute, inside the chat's folder (#342).
+  if (lastText.includes('Update the shipping estimate') || messages.some(message => message.tool_call_id === 'call_estimate')) {
+    if (!messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_estimate')) {
+      toolCall(response, 'call_estimate', 'edit_file', { path: summaryPath, old_str: 'Friday', new_str: 'Thursday' });
+    } else if (messages.some(message => message.role === 'assistant' && message.content === 'Updated the shipping estimate.')) {
+      say(response, 'I haven’t checked the saved file yet.');
+    } else say(response, 'Updated the shipping estimate.');
+    return;
+  }
   if (lastText.includes('Write the summary file')) {
     if (!messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_write')) {
       toolCall(response, 'call_write', 'edit_file', { path: summaryPath, old_str: '', new_str: '# Summary\n' });
@@ -334,7 +349,8 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 mkdirSync(join(fixture, '.edith'));
 const endpoint = `http://127.0.0.1:${server.address().port}/v1`;
 if (!setupMode) {
-  writeFileSync(join(fixture, '.edith/config'), `API_URL=${endpoint}\nAPI_KEY=smoke-fixture\nMODEL=fixture\nTOOL_MODE=native\nRECOVERY_ENABLED=0\n`);
+  const disableScheduler = process.argv.includes('--review') ? 'SCHEDULER_ENABLED=0\n' : '';
+  writeFileSync(join(fixture, '.edith/config'), `API_URL=${endpoint}\nAPI_KEY=smoke-fixture\nMODEL=fixture\nTOOL_MODE=native\nRECOVERY_ENABLED=0\n${disableScheduler}`);
 }
 // Fixture memory and schedule so the pages have something to show.
 mkdirSync(join(fixture, '.edith/memory'), { recursive: true });
@@ -352,7 +368,8 @@ writeFileSync(join(fixture, '.edith/learning/suggestions.json'), JSON.stringify(
 // Saved as 6.4 saves them: allow_computer stays in the file and is ignored (#828).
 writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   id: 'f1f1f1f1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
-  allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
+  allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z',
+  next_run_at: process.argv.includes('--review') ? '2026-12-18T16:00:00.000Z' : '2099-01-01T08:00:00.000Z',
   last_run_at: null, last_status: null, runs: 0 }, {
   id: 'b0b0b0b0', kind: 'bot', name: 'Supplier portal bot', schedule: null, prompt: 'Check the supplier portal for new orders.', workspace: fixture,
   allow_computer: true, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: null,
@@ -743,7 +760,7 @@ try {
       await fill(task + ' input', name);
       await fill(task + ' textarea', 'Review the new documents.');
       await fill(task + ' .when-fields select', kind);
-      await until("!!document.querySelector('.task-dialog[open] .page-note time[datetime]')");
+      await until("!!document.querySelector('.task-dialog[open] .schedule-preview time[datetime]')");
       await clickBot(task + ' [type=submit]');
       await until(`!document.querySelector('.task-dialog[open]') && document.querySelector('.bots-page .rows')?.textContent.includes('${name}')`);
     }
@@ -2205,7 +2222,20 @@ try {
     await until(`window.orion.chats.list().then(view => view.chats.find(item => item.id === ${JSON.stringify(chat)})?.ready === true)`);
     assert.equal(await js("typeof window.orion.chats.setMode"), 'undefined');
     await js("document.getElementById('input').focus()");
-    const artifactPage = () => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL().startsWith('orion-artifact://'));
+    const artifactPage = () => window.contentView.children.map(child => child.webContents)
+      .find(contents => contents && !contents.isDestroyed() && contents.getURL().startsWith('orion-artifact://'));
+    // A selection retires the old view before the worker finishes the next
+    // document. Never send a script to a PDF viewer that is being torn down.
+    const selectArtifact = async code => {
+      const previous = artifactPage()?.getURL();
+      await js(code);
+      for (let i = 0; i < 200; i++) {
+        const next = artifactPage();
+        if (next && !next.isLoading() && next.getURL() !== previous) return;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw new Error(`Timed out switching documents: ${code}`);
+    };
     const pageJs = async code => {
       for (let i = 0; i < 200; i++) {
         const page = artifactPage();
@@ -2238,6 +2268,12 @@ try {
     catch (error) { console.error('DEBUG', JSON.stringify(await js("document.getElementById('conversation').innerText.slice(-1500)"))); throw error; }
     await until(idle);
     assert.match(await js(answerText), /Made the documents: one refused, PDF of 2 pages, offline warning given\./);
+    for (const [id] of ARTIFACT_CALLS.slice(1)) {
+      const { status, shown } = previewClaims.get(id);
+      assert.ok(['shown', 'requested'].includes(status), `${id} preview was ${status}`);
+      if (id === 'call_art_pdf') assert.equal(status, 'requested', 'the PDF viewer does not confirm rendered pages');
+      assert.equal(shown, status === 'shown', `${id} only claims a confirmed load`);
+    }
     // One card per document under the answer; the refused request made none.
     assert.deepEqual(await js("[...lastTurn().querySelectorAll('.artifact-card .artifact-card-title')].map(node => node.textContent)"),
       ['Supplier summary', 'Supplier spend.xlsx', 'Supplier review', 'Supplier report']);
@@ -2267,7 +2303,7 @@ try {
 
     // The page: its own script runs; it has no bridge and no network, and it
     // cannot leave. A link it follows is offered to the user instead.
-    await js("lastTurn().querySelector('.artifact-card[data-artifact-id=a1]').click()");
+    await selectArtifact("lastTurn().querySelector('.artifact-card[data-artifact-id=a1]').click()");
     await pageUntil("document.getElementById('out')?.textContent === 'script ran'");
     await pageUntil("window.checks.fetch !== undefined");
     assert.deepEqual(await pageJs('window.checks'), { bridge: 'undefined', require: 'undefined', fetch: 'blocked' });
@@ -2298,7 +2334,7 @@ try {
     await until("!document.querySelector('.artifact-link')");
 
     // The workbook write_document saved: a preview built from the file.
-    await js("document.querySelector('#files-list [data-artifact-id=a2]').click()");
+    await selectArtifact("document.querySelector('#files-list [data-artifact-id=a2]').click()");
     await pageUntil("document.querySelectorAll('.tabs label').length === 2");
     assert.deepEqual(await pageJs("[...document.querySelectorAll('.sheet:first-child tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent).join('|'))"),
       ['Supplier|Q1|Q2', 'Northwind|1200|1500', 'Fabrikam|800|760.5']);
@@ -2308,7 +2344,7 @@ try {
     await pageShot('artifact-page-xlsx');
 
     // The presentation: its slides, drawn from the file.
-    await js("document.querySelector('#files-list [data-artifact-id=a3]').click()");
+    await selectArtifact("document.querySelector('#files-list [data-artifact-id=a3]').click()");
     await pageUntil("document.querySelectorAll('.slide').length === 3");
     assert.match(await pageJs("document.querySelector('.slide').textContent"), /Supplier reviewSmoke test/);
     assert.match(await pageJs("document.querySelectorAll('.slide')[1].textContent"), /Spend is up 13%.*Northwind leads.*<img src=x onerror=alert\(1\)>/);
@@ -2415,6 +2451,134 @@ try {
     await until("!document.querySelector('.folder-chip')");
   } finally { dialog.showOpenDialog = realOpenDialog; }
 
+  if (process.argv.includes('--artifacts')) {
+    await checkArtifacts();
+    assert.deepEqual(errors, []);
+    result = 0;
+    console.log('Desktop Files panel and preview confirmations passed.');
+    return;
+  }
+  if (process.argv.includes('--review')) {
+    const { writeRunRecord } = await import('../src/run-records.js');
+    const { readJobs } = await import('../src/schedule.js');
+    const { saveSession } = await import('../src/sessions.js');
+    const jobs = readJobs();
+    let supplierSession;
+    for (const [id, outcome, reply, hour] of [
+      ['f1f1f1f1', 'Blocked', 'Two invoices need a reply. The drafts are ready for your review.', 9],
+      ['b0b0b0b0', 'Unknown', 'The supplier portal stopped responding after the order update. Check the order before retrying.', 8],
+      ['b1b1b1b1', 'Partial', 'Checked three of four suppliers. The Northwind price sheet was unavailable.', 7],
+    ]) {
+      const started = new Date(Date.UTC(2026, 11, 18, hour + 8)).toISOString();
+      const job = jobs.find(job => job.id === id);
+      if (outcome === 'Unknown') {
+        supplierSession = saveSession({ messages: [{ role: 'user', content: job.prompt }, { role: 'assistant', content: reply }],
+          taskEvidence: { version: 1, taskId: 'supplier', observations: [], actions: [
+            { id: 'supplier:1', name: 'browser', state: 'outcome_unknown', expectedRevision: null, target: null, observedAt: started },
+          ] } }, { scheduledJob: id, scheduledBot: id }).id;
+      }
+      writeRunRecord(job, { started, finished: started, outcome, reply, sessionId: outcome === 'Unknown' ? supplierSession : undefined });
+    }
+    window.setContentSize(1200, 850);
+    const click = async selector => {
+      await until(`!!document.querySelector(${JSON.stringify(selector)})`);
+      await js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    };
+    await click('#nav-review');
+    await until("document.querySelectorAll('.review-row').length === 3");
+    await shot('needs-review');
+    await click('.review-row [aria-expanded]');
+    await until("document.querySelector('.review-details')?.textContent.includes('invoices')");
+    await click('.review-row .page-actions button:last-child');
+    await until("document.querySelectorAll('.review-row').length === 2");
+    await click('.review-notice button');
+    await until("document.querySelectorAll('.review-row').length === 3");
+    await click('#place-back');
+    const chatId = await selectedChat();
+    const realOpen = dialog.showOpenDialog;
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fixture] });
+    try { await js(`window.orion.chats.pickDirectory(${JSON.stringify(chatId)})`); }
+    finally { dialog.showOpenDialog = realOpen; }
+    summaryPath = join(fixture, 'Shipping estimate.md');
+    writeFileSync(summaryPath, 'Friday');
+    await send('Update the shipping estimate to Thursday.');
+    for (let i = 0; i < 400 && readFileSync(summaryPath, 'utf8') !== 'Thursday'; i++) {
+      await js("if (document.getElementById('confirm')?.getAttribute('aria-disabled') === 'false') document.getElementById('confirm').click()");
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(readFileSync(summaryPath, 'utf8'), 'Thursday');
+    await until(idle);
+    await until("!!document.querySelector('.turn-history')");
+    await shot('review-receipt');
+    await click('.turn-history');
+    await until("!!document.querySelector('.review-row button')");
+    await shot('action-history');
+    await click('.review-row button');
+    await until("!!document.querySelector('.modal-actions')");
+    await shot('confirm-undo');
+    await click('.modal-actions button:last-child');
+    await until("document.querySelector('.review-notice')?.textContent.includes('undone')");
+    assert.equal(readFileSync(summaryPath, 'utf8'), 'Friday');
+    await click('#place-back');
+    // Reopen an interrupted chat with a newer, unrelated run report. The
+    // model must not resume the earlier task until the user asks for it.
+    const { postNote } = await import('../src/agent/host-posts.js');
+    const { createTaskEvidence } = await import('../src/task-evidence.js');
+    const objective = 'Compare shipping quotes for next week.';
+    const taskId = 'compare-shipping';
+    const interrupted = saveSession({ toolMode: 'native', messages: [
+      { role: 'user', content: objective },
+      { role: 'assistant', content: 'I found the standard rate. The express rate still needs checking.' },
+      { role: 'user', content: postNote('RUN REPORT', 'The morning inbox summary finished.') },
+      { role: 'assistant', content: 'Two invoices need a reply. The drafts are ready for your review.' },
+    ], taskEvidence: createTaskEvidence(taskId, null, objective).snapshot(), openTask: { taskId, outcome: 'Blocked' } });
+    await send(`/resume ${interrupted.id}`);
+    await until("document.querySelector('.continuing-chip button')?.textContent === 'Resume previous task'");
+    await shot('resume-previous');
+    await click('.continuing-chip button');
+    await until(`!document.querySelector('.continuing-chip') && ${idle}`);
+    const previousChat = await selectedChat();
+    await fill('#input', 'Keep the shipping quotes separate.');
+    await click('#nav-review');
+    await until("document.querySelectorAll('.review-row').length === 3");
+    await click('.review-row .page-actions button:first-child');
+    await until("document.getElementById('input')?.value.includes('Morning inbox summary')");
+    assert.notEqual(await selectedChat(), previousChat, 'an Orion review opens separately from existing work');
+    assert.doesNotMatch(await js("document.getElementById('input').value"), /shipping quotes/);
+    await botOptions('main', 'Scheduled tasks');
+    await click('.row[data-task-id=f1f1f1f1] .row-head');
+    await click('.row[data-task-id=f1f1f1f1] button[aria-label="Edit Morning inbox summary"]');
+    await until("document.querySelector('.task-dialog .schedule-preview time')?.textContent.includes('Due since')");
+    await shot('schedule-overdue');
+    await click('.task-dialog[open] .editor-actions [type=button]');
+    await until("!document.querySelector('.task-dialog[open]')");
+    await click('#nav-review');
+    await until("document.querySelectorAll('.review-row').length === 3");
+    await click('.review-row:nth-child(2) [aria-expanded]');
+    await until("document.querySelector('.review-details .receipt-state')?.textContent === 'Check result'");
+    await shot('review-evidence');
+    await click('.review-row:nth-child(2) .page-actions button:first-child');
+    await until("document.getElementById('chat-title')?.textContent === 'Supplier portal bot' && document.getElementById('input')?.value.includes('Do not repeat')");
+    assert.equal(await js(idle), true, 'Review in chat only drafts a message');
+    assert.ok((await js("document.getElementById('input').value")).includes(supplierSession), 'the draft identifies the exact saved run');
+    await shot('review-draft');
+    await fill('#input', 'Keep this unsent supplier question.');
+    await click('#nav-review');
+    await click('.review-row:nth-child(2) .page-actions button:first-child');
+    await until("document.body.textContent.includes('Your existing draft is still here')");
+    assert.equal(await js("document.getElementById('input').value"), 'Keep this unsent supplier question.');
+    await shot('review-existing-draft');
+    await click('.bot-bar .bot-tasks');
+    await click('#new-task');
+    await until("document.querySelectorAll('.task-dialog .schedule-preview time').length === 3");
+    await shot('schedule-preview');
+    await js("const info = document.querySelector('.schedule-preview details'); info.open = true; info.scrollIntoView({ block: 'start' })");
+    await shot('schedule-details');
+    assert.deepEqual(errors, []);
+    result = 0;
+    console.log('Review, acknowledgement, action history, file restoration and schedule preview passed.');
+    return;
+  }
   // Slash commands.
   await fill('#input', '/sa');
   assert.ok(await js("document.querySelectorAll('#suggestions button').length >= 1"));
@@ -2793,8 +2957,8 @@ try {
   await seedOpenWork();
   await until("document.querySelector('.brief')?.textContent.includes('Morning inbox summary')");
   await shot('welcome');
-  // Usage is the only global work page. The rest belongs to a bot.
-  assert.equal(await js("[...document.querySelectorAll('#places .place-row')].map(row => row.textContent).join('|')"), 'Usage');
+  // Needs review and Usage cover every bot. The other work pages belong to a bot.
+  assert.equal(await js("[...document.querySelectorAll('#places .place-row')].map(row => row.id).join('|')"), 'nav-review|nav-usage');
   assert.equal(await js("[...document.querySelectorAll('.sidebar-foot .place-row')].map(row => row.textContent).join('|')"), 'Help|Settings');
   assert.equal(await js("!!document.querySelector('#nav-history, #nav-skills, #nav-memory, #nav-bots, #nav-upcoming, .sidebar-tools')"), false);
   assert.equal(await js("!!document.querySelector('#nav-more, #nav-menu, .page-nav, #nav-browser')"), false, 'no More menu and no icon row');
@@ -2894,7 +3058,7 @@ try {
   await fill('.task-dialog[open] .when-fields [aria-label="Interval unit"]', 'm');
   await until("document.querySelector('.task-dialog[open] .page-warning')?.textContent.includes('5 minutes')");
   await fill('.task-dialog[open] .when-fields input', '1440');
-  await until("!!document.querySelector('.task-dialog[open] .page-note time[datetime]')");
+  await until("!!document.querySelector('.task-dialog[open] .schedule-preview time[datetime]')");
   assert.ok(await js("document.querySelector('.task-dialog[open] .when-fields input').checkValidity()"));
   await shot('upcoming-new-task');
   await clickBot('.task-dialog[open] .editor-actions [type=button]');

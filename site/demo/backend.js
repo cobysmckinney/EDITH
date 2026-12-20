@@ -119,7 +119,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   // A replayed Activity line happens now, not when it was recorded.
   const emit = (chat, event) => {
     const sent = { ...event, ...(event.type === 'activity' ? { at: now() } : {}), chatId: chat.id, seq: ++chat.seq };
-    if (event.type === 'reset') chat.events = [];
+    if (event.type === 'reset') { chat.events = []; chat.actions = []; }
     chat.events.push(sent);
     chat.lastActivity = now();
     deliver(sent);
@@ -173,6 +173,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     run.timer = schedule(() => {
       run.timer = null;
       let sent = offsetIds(event, run.base);
+      if (sent.type === 'finished') chat.actions = run.actions ?? [];
       if (sent.type === 'message' && sent.entry?.role === 'YOU') sent = { ...sent, entry: { ...sent.entry, text: run.text } };
       emit(chat, sent);
       if (sent.type === 'run-start') { chat.status = 'working'; emitStatus(); }
@@ -202,7 +203,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
 
   function startRun(chat, text, recordingRun) {
     const events = recordingRun ? recordingRun.events : genericTurn(text);
-    const run = { text, events, base: chat.idBase, span: maxId(events), effects: recordingRun?.effects, scenario: recordingRun?.id, timer: null, waiting: null };
+    const run = { text, events, base: chat.idBase, span: maxId(events), actions: recordingRun?.actions, effects: recordingRun?.effects, scenario: recordingRun?.id, timer: null, waiting: null };
     chat.play = run;
     if (!chat.title) chat.title = titleFor(text);
     if (chat.settled) { chat.settled = false; chat.settledAt = null; }
@@ -254,6 +255,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     const branch = run.scenario ? scenarios.find(item => item.id === run.scenario && item.branch === (approve ? 'approve' : 'deny')) : null;
     if (branch) {
       run.events = branch.events;
+      run.actions = branch.actions;
       run.effects = branch.effects;
       run.span = Math.max(run.span, maxId(branch.events));
     }
@@ -332,7 +334,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
 
   const api = {
     ready: guarded(() => { if (!activeChatId) createChat(); return { activeChatId }; }),
+    review: { list: value(() => ({ items: [], unreadable: 0 })), detail: refuse, mark: refuse },
     chats: {
+      changes: guarded(chatId => ({ actions: find(chatId).actions ?? [], files: [], scope: '' })), undoChange: refuse, clearChanges: refuse,
       list: value(view),
       create: guarded((options = {}) => {
         const chat = createChat(options);

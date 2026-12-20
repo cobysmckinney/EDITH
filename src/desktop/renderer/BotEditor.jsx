@@ -181,7 +181,8 @@ export function Computer({ bot, onSave }) {
 
 // An existing bot's original mission can still run on a schedule. Only
 // that schedule uses the profile's instructions and can return to manual.
-export function TaskEditor({ owner, entry, onSave, onCancel }) {
+// host: the Bots page's view, for the preview's scheduler and background lines.
+export function TaskEditor({ owner, entry, host = null, onSave, onCancel }) {
   const { lookFor } = useBotProfiles();
   const mission = entry?.type === 'bot';
   const item = entry?.item;
@@ -208,8 +209,8 @@ export function TaskEditor({ owner, entry, onSave, onCancel }) {
             maxLength={MAX_PROMPT_CHARS} required placeholder="What should the bot do each time? What should it report?" />
         </Field>}
       </>}
-      <WhenFields form={form} input={input} allowManual={mission} schedule={schedule} item={item} />
-      {item && !item.enabled && item.schedule && <p className="page-warning">This schedule is paused.</p>}
+      <WhenFields form={form} input={input} allowManual={mission} schedule={schedule} item={item}
+        preview={{ owner, approvalMode: form.approvalMode, direct: health, host }} />
       {!mission && canBecomeBot(item) && <Toggle id="bot-learns" label="Make this task a bot" checked={Boolean(convert)}
         onChange={learns => change('learns', learns)} description="Give this task its own profile and notebook. Past runs stay available. You can’t undo this." />}
     </div>

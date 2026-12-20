@@ -15,7 +15,7 @@
 //   now()              the clock
 //   persistList(chat) -> whether the saved list can reopen the report, emitStatus()
 import { NEEDS_ATTENTION } from "./shared.js";
-import { isSuccess } from "../../outcomes.js";
+import { needsReview } from "../../run-outcome.js";
 
 const RUN_REPORT_ROLE = "RUN REPORT";
 const MAX_UNRECORDED_RUNS = 3;
@@ -74,19 +74,21 @@ export function createBotReports({ chats, bots, botChat, isWorking, isQuitting, 
       return 0;
     }
     if (recorded.length && owed.earlier > 0) {
-      chat.ui.message("SYSTEM", `${owed.earlier} earlier ${owed.earlier === 1 ? "run is" : "runs are"} not shown here. See the rest in the bot’s Runs tab.`);
+      chat.ui.message("SYSTEM", `${owed.earlier} earlier ${owed.earlier === 1 ? "run is" : "runs are"} not shown here. Open Needs review to check for unfinished work.`);
     }
-    let placed = 0, outcome = null;
+    let placed = 0;
+    // A newer success can belong to a completely different task.
+    let attention = chat.unseen && chat.lastOutcome === NEEDS_ATTENTION;
     for (const run of runs) {
       if (!postRunReport(chat, run)) break;
       placed++;
-      outcome = String(run.outcome ?? "");
+      attention ||= needsReview(run);
       if (!run.started) { chat.unrecordedRuns.shift(); continue; }
       // Remembered here as well: a failed write must not repeat the report.
       rememberReport(chat, run.started);
     }
     if (!placed) return 0;
-    chat.lastOutcome = isSuccess(outcome) ? null : NEEDS_ATTENTION;
+    chat.lastOutcome = attention ? NEEDS_ATTENTION : null;
     chat.unseen = chat.id !== activeChatId();
     chat.lastActivity = now();
     if (persistList(chat)) confirmReports(chat);

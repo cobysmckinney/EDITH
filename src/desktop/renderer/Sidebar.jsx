@@ -115,16 +115,16 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onMana
 // A place's row: its icon and its name. A place opens in the main area.
 // dot: why the row has a dot, such as an update waiting for an
 // administrator on Settings (updates-view.js settingsDot); '' for none.
-function PlaceRow({ id, label, icon, page, onNavigate, dot = '', domId = `nav-${id}` }) {
+function PlaceRow({ id, label, icon, page, onNavigate, count, dot = '', domId = `nav-${id}` }) {
   const name = dot ? `${label} · ${dot}` : label;
   return <button type="button" id={domId} className={`place-row${dot ? ' has-dot' : ''}`} aria-current={page === id ? 'page' : undefined}
-    aria-label={dot ? `${label} (${dot})` : label} title={tip(name, SHORTCUT_OF[id])} onClick={() => onNavigate(id)}>
-    <Icon name={icon} size={16} /><span>{label}</span>{dot && <span className="nav-dot" aria-hidden="true" />}
+    aria-label={count ? `${label} (${count})` : dot ? `${label} (${dot})` : label} title={tip(name, SHORTCUT_OF[id])} onClick={() => onNavigate(id)}>
+    <Icon name={icon} size={16} /><span>{label}</span>{count > 0 && <span className="review-count" aria-hidden="true">{count}</span>}{dot && <span className="nav-dot" aria-hidden="true" />}
   </button>;
 }
 
 // Search opens the first matching bot on Enter.
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, mainBot = orion, collapsed, compact, onCompact, overlay, finding, onToggle, settingsDot = '', update = null,
+export const Sidebar = memo(function Sidebar({ reviewCount, list, selectedChatId, page, main, savedDraft, bots, mainBot = orion, collapsed, compact, onCompact, overlay, finding, onToggle, settingsDot = '', update = null,
   onNavigate, onOpenBot, onManageBot, onNewBot, onOpenWork }) {
   const hide = useRef(null);
   const search = useRef(null);
@@ -201,7 +201,7 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
       </nav>
     </div>
     <nav id="places" className="places" aria-label="Places">
-      {PLACES.map(place => <PlaceRow key={place.id} {...place} {...placeProps} />)}
+      {PLACES.map(place => <PlaceRow count={place.id === 'review' ? reviewCount : undefined} key={place.id} {...place} {...placeProps} />)}
     </nav>
     <nav className="sidebar-foot" aria-label="Help and settings">
       {FOOT_PLACES.map(place => <PlaceRow key={place.id} {...place} {...placeProps} domId={place.id === 'settings' ? 'settings' : undefined}

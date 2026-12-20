@@ -254,7 +254,11 @@ try {
       const view = await js("window.orion.chats.list()");
       const summary = view.chats.find(chat => chat.id === chatId);
       const after = await pageData(['memories', 'schedule']);
+      // Record only the same display rows that Action history shows. No
+      // restoration data or confirmation scope belongs in a public replay.
+      const actions = await js(`window.orion.chats.changes(${JSON.stringify(chatId)}).then(view => view.actions)`);
       scenarios.push({ id: scenario.id, branch, request: scenario.request, title: summary?.title ?? null, startup,
+        actions,
         effects: { memories: added(before.memories, after.memories, 'name'), jobs: added(before.schedule.jobs, after.schedule.jobs, 'id') },
         events: recorded.map(({ at, event }) => { const { chatId: _chat, seq: _seq, ...rest } = event; return { at, event: rest }; }) });
     }

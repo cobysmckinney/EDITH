@@ -234,7 +234,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, focus, onEdit,
     {editor()}
     {review && <DeleteBotDialog bot={review} onDelete={removeBot} onCancel={() => setRemoving(null)} />}
     {draft && <EditorDialog key={draft.number} className="task-dialog" label={draft.entry ? 'Edit task' : 'New task'} onCancel={closeTask}>
-      <TaskEditor {...draft} onSave={saveTask} onCancel={closeTask} />
+      <TaskEditor {...draft} host={data} onSave={saveTask} onCancel={closeTask} />
     </EditorDialog>}
   </main>;
 });

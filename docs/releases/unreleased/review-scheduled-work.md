@@ -1,0 +1,1 @@
+**Needs review** collects scheduled runs with failures, uncertain results or skipped steps across your bots. Open a report, draft a follow-up in the right chat or mark it reviewed. A later success leaves earlier issues visible. When a report interrupts an unfinished task, you can resume it above the message box.

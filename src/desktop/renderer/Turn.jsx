@@ -182,7 +182,7 @@ function ReplyFiles({ files, onReveal }) {
 // author: who replies (a bot's name in the chat with that bot).
 // onRevealFile(id): "Show in folder" for a file the reply wrote.
 // onOpenArtifact(id): show one of the reply's documents in the Files panel.
-export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, needsUser, showReasoning, author = BRAND, onRevealFile, onOpenArtifact }) {
+export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, needsUser, showReasoning, author = BRAND, onRevealFile, onOpenArtifact, onHistory }) {
   const active = !turn.finishedAt;
   const now = useClock(active ? 1000 : 0);
   // A live reply gives one finishing nod. Reopening history never replays it.
@@ -227,6 +227,7 @@ export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, 
     <Artifacts entries={all} onOpen={onOpenArtifact} />
     {!active && all.length > 0 && <>
       <ReplyFiles files={turn.files} onReveal={onRevealFile} />
+      {onHistory && <Button small variant="text" className="turn-history" icon="undo" onClick={onHistory}>Action history</Button>}
       <MessageActions text={replyMarkdown(entries)} />
     </>}
   </article>;

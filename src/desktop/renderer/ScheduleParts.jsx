@@ -1,23 +1,24 @@
 // The pieces of the Bots page that bots and scheduled tasks share: the
 // schedule controls, the scheduler line and a run in a run list.
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Button, ConfirmButton, Field, Toggle, useLoader, useMinute, whenLabel, LineDiff, SettingsLink } from './ui.jsx';
 import { IconButton } from './Icons.jsx';
 import { MAX_INTERVAL_DAYS, MIN_INTERVAL_MINUTES, MINUTES_PER_UNIT } from '../../schedule-spec.js';
-import { schedulerNotice, schedulePreview, describeSchedule, DAYS,
+import { schedulerNotice, DAYS,
   scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from './schedule-view.js';
 import { outcomeTagClass } from './outcome-tags.js';
+import { SchedulePreview } from './SchedulePreview.jsx';
 import { refusedStepsLine } from '../../approval-wording.js';
 
 const api = window.orion;
 
-// The schedule controls of the Bots page's editor, for bots and tasks alike.
-export function WhenFields({ form, input, allowManual, schedule, item }) {
+// The schedule controls of the Bots page's editor, for bots and tasks alike,
+// with the preview of the times they give. preview: what else the preview
+// shows ({ owner, approvalMode, direct, host }; SchedulePreview).
+export function WhenFields({ form, input, allowManual, schedule, item, preview = {} }) {
   const { kind, unit } = form;
-  const now = useMinute();
   const needsTime = ['weekdays', 'daily', 'weekly'].includes(kind);
-  const preview = useMemo(() => schedulePreview(schedule, item, now), [schedule, item, now]);
   return <>
     <div className="when-fields">
       <Field label="When to run">
@@ -51,9 +52,7 @@ export function WhenFields({ form, input, allowManual, schedule, item }) {
         <input {...input('cron')} maxLength={200} placeholder="0 8 * * 1-5" required />
       </Field>}
     </div>
-    {schedule && (!needsTime || form.time) && <p className={preview.error ? 'page-warning' : 'page-note'} role="status">
-      {preview.error || (preview.text ? <>Next scheduled time · <time dateTime={new Date(preview.at).toISOString()}>{preview.text}</time></> : describeSchedule(schedule))}
-    </p>}
+    {schedule && (!needsTime || form.time) && <SchedulePreview spec={schedule} item={item} {...preview} />}
   </>;
 }
 

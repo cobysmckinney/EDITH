@@ -19,7 +19,9 @@ export async function runDesktopFixture([entrypoint, ...args], launch) {
   try {
     await launch(resolve(entrypoint), { args: [...args, PARENT + parent] });
   } finally {
-    await removeTree(parent, { maxRetries: 8, retryDelay: 100 });
+    // A child can retain the recorder's working directory briefly after
+    // Electron exits on Windows. Allow up to 21 seconds for that handle.
+    await removeTree(parent, { maxRetries: process.platform === "win32" ? 20 : 8, retryDelay: 100 });
   }
 }
 

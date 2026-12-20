@@ -2,7 +2,12 @@
 // (PROTOCOL.md, Bot chats). Ids, actions and fields are re-validated in main.
 import { arg, method, v } from './declare.js';
 
+const run = () => arg('id', v.string({ max: 160, nonBlank: true }));
+
 export default [
+  method('review.list', 'review-list'),
+  method('review.detail', 'review-detail', { params: [run()], invalid: 'Invalid run.' }),
+  method('review.mark', 'review-mark', { params: [run(), arg('done', v.boolean())], invalid: 'Invalid review.' }),
   method('schedule', 'schedule'),
   method('createScheduledTask', 'schedule-create', { params: [arg('fields')] }),
   // action payload: the task's fields for 'edit'; main re-validates them.

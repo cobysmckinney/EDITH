@@ -5,7 +5,7 @@
 // sidebar and pages get the window's handlers as props.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { MAIN_BOT } from './bot-appearance.js';
-import { reusableChat } from './workspace-view.js';
+import { reusableChat, reviewDraft, reviewDraftProblem } from './workspace-view.js';
 import { chatTitle, undoShowsChat } from './chat-store.js';
 
 const api = window.orion;
@@ -19,7 +19,7 @@ const DONE_NOTICE_MS = 10_000;
 
 // storeRef: the chat store, current. layout: useWorkspaceLayout's; pages:
 // usePageRequests'. Only their stable functions are used.
-export function useChatHandlers({ store, storeRef, dispatch, report, layout, pages, reloadBots, setProviders }) {
+export function useChatHandlers({ store, storeRef, dispatch, report, setToast, layout, pages, reloadBots, setProviders }) {
   const { beginVisit, showChat, openPage, closeSidebarIfNarrow } = layout;
   const { navigate, compose, showBots, showMemory } = pages;
   const drafts = useRef(new Map());
@@ -127,9 +127,11 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
 
   // Orion reuses its current work. Only a specialist has a job id to
   // send to the bot service. Selecting it also delivers any new reports.
-  const openBot = useCallback(async botId => {
+  const openBot = useCallback(async (botId, { blank = false } = {}) => {
     closeSidebarIfNarrow();
-    const current = botId === MAIN_BOT && layout.currentMain();
+    const current = botId === MAIN_BOT && (blank
+      ? reusableChat(storeRef.current, savedDraft(storeRef.current.selectedChatId))?.id
+      : layout.currentMain());
     if (current) { showChat(current); return current; }
     const stillHere = beginVisit();
     try {
@@ -147,6 +149,30 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     const chatId = await openBot(botId);
     if (chatId) compose(text, { chatId, append: true });
   }, []);
+  // Orion can start a separate conversation. A specialist has just one,
+  // which may still be restoring its previous task when openBot resolves.
+  const [pendingReview, setPendingReview] = useState(null);
+  const reviewRun = useCallback(async (item, started) => {
+    const stillHere = beginVisit();
+    const { sessionId } = await api.review.detail(item.id);
+    if (!stillHere()) return;
+    const chatId = await openBot(item.owner, { blank: true });
+    if (chatId) setPendingReview({ chatId, stillHere: beginVisit(), text: reviewDraft(item.task, started, sessionId) });
+  }, []);
+  useEffect(() => {
+    if (!pendingReview) return;
+    const { chatId, stillHere, text } = pendingReview;
+    if (!stillHere()) { setPendingReview(null); return; }
+    const chat = store.chats[chatId];
+    const summary = store.list.find(item => item.id === chatId);
+    if (!chat?.hydrated || !summary?.ready || store.selectedChatId !== chatId) return;
+    // Starting also reports 'working'. Wait for the restored continuation.
+    if (summary.status === 'working' && !chat.busy && !summary.background) return;
+    setPendingReview(null);
+    const problem = reviewDraftProblem(chat, summary, savedDraft(chatId));
+    if (problem) setToast(problem);
+    else compose(text, { chatId });
+  }, [pendingReview, store, savedDraft, layout.page]);
   const manageBot = useCallback((botId, section) => showBots(botId, section), []);
   const newBot = useCallback(() => showBots('new'), []);
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
@@ -244,6 +270,6 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     savedDraft, savedScroll: chatId => scrolls.current.get(chatId),
     resume, openSession,
     workspacePrompt, cancelWorkspacePrompt, switchModel, finishSetup, setReasoningVisible,
-    openBot, composeForBot, manageBot, newBot, openWork,
+    openBot, composeForBot, reviewRun, manageBot, newBot, openWork,
   };
 }

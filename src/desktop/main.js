@@ -21,6 +21,7 @@ import * as subagents from './subagents-data.js';
 import { createSignInStart } from './autostart.js';
 import { stageAttachmentsFromPaths, stageAttachmentFromBytes, unstageAttachment, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, groupSessionsByConversation } from '../sessions.js';
+import { installAutomationHandlers } from './automation-handlers.js';
 import { installHistoryHandlers } from './history.js';
 import { createPreferences } from './preferences.js';
 import { createLaunchTimings } from './launch-timings.js';
@@ -797,7 +798,7 @@ function installArtifactHandlers() {
   };
   artifacts = createArtifactManager({ send: sendEvent, lookup: record });
   artifacts.attachWindow(window);
-  setArtifactHost({ printPdf: artifacts.printPdf });
+  setArtifactHost({ printPdf: artifacts.printPdf, confirmPreview: artifacts.confirmPreview });
   onQuit(() => { setArtifactHost(null); artifacts.dispose(); });
   handle('artifacts:show', (chatId, id) => { chats.get(chatId); return artifacts.user.show(chatId, id); });
   handle('artifacts:reload', () => artifacts.user.reload());
@@ -937,29 +938,7 @@ function installDataHandlers(scheduler) {
   handle('memory-save', data.forBot(data.saveMemoryFromDesktop));
   handle('memory-delete', data.forBot((name, revision) => data.deleteMemoryFromDesktop(name, undefined, revision)));
   handle('memory-undo', data.forBot(data.undoLearnedMemoryFromDesktop));
-  handle('schedule', () => withBackground(data.scheduleView()));
-  handle('schedule-create', async fields => withBackground(await data.createJobFromDesktop(fields, process.cwd())));
-  handle('schedule-action', async (id, action, payload = null) => {
-    const view = await data.jobActionFromDesktop(id, action, payload);
-    return withBackground(view);
-  });
-  // Detach deleted bots and deliver outstanding reports to open bot chats.
-  handle('bots', () => {
-    chats.forgetMissingBots();
-    chats.deliverBotReports();
-    return withBackground(bots.botsView());
-  });
-  handle('bot-create', async fields => withBackground(await bots.createBotFromDesktop(fields, process.cwd())));
-  handle('bot-notebook-history', id => bots.notebookHistoryView(id));
-  handle('bot-folder', id => openWorkingFolder(bots.botFolder(id)));
-  handle('bot-action', async (id, action, payload) => {
-    const controls = action === 'remove' ? { closeBot: chats.closeBot, clearBotProfile: browser.clearBotProfile }
-      : action === 'computer' ? chats.computerChange(id) : undefined;
-    const view = await bots.botActionFromDesktop(id, action, payload, controls);
-    return withBackground(view);
-  });
-  // Shows the chat with a bot (its last conversation, or a new one).
-  handle('bot-chat', id => chats.openBot(id));
+  installAutomationHandlers({ handle, chats, clearBotProfile: id => browser.clearBotProfile(id), openWorkingFolder, withBackground });
   handle('skills', data.forBot(data.skillsView));
   const pstack = createPstackImporter();
   handle('pstack-catalog', () => pstackCatalog());

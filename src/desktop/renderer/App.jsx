@@ -170,6 +170,11 @@ export function App() {
   const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: useSyncExternalStore(watchWidth, windowWidth), list, bots: sidebarBots, shownRef });
   showBrowserRef.current = layout.followBrowser;
   const { page, collapsed, sidebarOverlay, solo } = layout;
+  // Deleting a bot or task updates the directory directly, even when no
+  // scheduler event fires. Keep its reports out of the sidebar count.
+  const reviewKey = JSON.stringify([store.scheduleVersion, page === 'review',
+    sidebarBots?.map(bot => bot.id), timetable.data?.jobs?.map(job => job.id)]);
+  const review = useLoader(() => api.review.list(), reviewKey);
   const requests = usePageRequests({ page, report, openPage: layout.openPage, closeSidebarIfNarrow: layout.closeSidebarIfNarrow, storeRef });
   const { navigate } = requests;
 
@@ -177,7 +182,7 @@ export function App() {
   const chat = selectedId ? store.chats[selectedId] : null;
   const summary = list.find(item => item.id === selectedId) ?? null;
   const { providers, setProviders } = useProviders(report, chat?.model, refresh);
-  const handlers = useChatHandlers({ store, storeRef, dispatch, report, layout, pages: requests, reloadBots, setProviders });
+  const handlers = useChatHandlers({ store, storeRef, dispatch, report, setToast, layout, pages: requests, reloadBots, setProviders });
   const openMain = useCallback(() => handlers.openBot(orion.id), []);
   // Models whose context window is not known, for Settings, AI model (#742); a
   // new list only when the models change.
@@ -331,7 +336,7 @@ export function App() {
     <Announcer list={list} selectedChatId={selectedId} />
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
-    <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} main={layout.main} savedDraft={handlers.savedDraft}
+    <Sidebar reviewCount={review.data?.items.length} list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} main={layout.main} savedDraft={handlers.savedDraft}
       collapsed={collapsed} finding={layout.finding} compact={layout.compact} onCompact={layout.setCompact} overlay={sidebarOverlay} onToggle={layout.toggleSidebar}
       onNavigate={navigate} onOpenBot={handlers.openBot} onOpenWork={handlers.openWork}
       onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsMark(requests.configWarnings, store.updateStatus)} update={update} />
@@ -365,7 +370,7 @@ export function App() {
                 : <p className="page-note">Starting Orion…</p>}
             </main>)}
           <ErrorBoundary area="page" resetKey={page}>
-          <SectionPage page={page} onBack={layout.back} refresh={refresh} onLibraryChanged={reloadOverview}
+          <SectionPage review={review} chatId={selectedId} page={page} onBack={layout.back} refresh={refresh} onLibraryChanged={reloadOverview}
             requests={requests} handlers={handlers} onError={report} directory={directory} timetable={timetable} list={list}
             providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
             unknownWindows={windowsUnknown} />

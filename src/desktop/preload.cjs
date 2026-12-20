@@ -226,6 +226,9 @@ function createBridge({ ipcRenderer, webUtils }, methods) {
 
 // ---- the methods (src/desktop/ipc/*.js)
 const METHODS = [
+  {"path":"chats.changes","channel":"chats:changes","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
+  {"path":"chats.undoChange","channel":"chats:undo-change","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"scope","check":["string",{"nonBlank":true,"max":160}]},{"name":"id","check":["string",{"nonBlank":true,"max":64}]}],"invalid":"Invalid change."},
+  {"path":"chats.clearChanges","channel":"chats:clear-changes","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"scope","check":["string",{"nonBlank":true,"max":160}]}],"invalid":"Invalid conversation."},
   {"path":"chats.list","channel":"chats:list","params":[]},
   {"path":"chats.create","channel":"chats:create","params":[{"name":"options","default":{}}]},
   {"path":"chats.close","channel":"chats:close","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
@@ -343,6 +346,9 @@ const METHODS = [
   {"path":"learning.decide","channel":"learning-suggestion","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"suggestionId","check":["string"]},{"name":"decision","check":["oneOf",["approve","reject"]]},{"name":"text","check":["nullOr",["string"]],"default":null},{"name":"revision","check":["string",{"min":64,"max":64}],"optional":true}],"invalid":"Invalid suggestion.","rules":[["nullUnless","text","decision","approve"]]},
   {"path":"learning.source","channel":"learning-source","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]}],"invalid":"Invalid skill."},
   {"path":"learning.edit","channel":"learning-edit","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]},{"name":"text","check":["string"]},{"name":"version","check":["integer"]},{"name":"revision","check":["string",{"min":64,"max":64}],"optional":true}],"invalid":"Invalid skill edit."},
+  {"path":"review.list","channel":"review-list","params":[]},
+  {"path":"review.detail","channel":"review-detail","params":[{"name":"id","check":["string",{"max":160,"nonBlank":true}]}],"invalid":"Invalid run."},
+  {"path":"review.mark","channel":"review-mark","params":[{"name":"id","check":["string",{"max":160,"nonBlank":true}]},{"name":"done","check":["boolean"]}],"invalid":"Invalid review."},
   {"path":"schedule","channel":"schedule","params":[]},
   {"path":"createScheduledTask","channel":"schedule-create","params":[{"name":"fields"}]},
   {"path":"scheduleAction","channel":"schedule-action","params":[{"name":"id","check":["string"]},{"name":"action","check":["string"]},{"name":"payload","default":null}],"invalid":"Invalid scheduled task action."},

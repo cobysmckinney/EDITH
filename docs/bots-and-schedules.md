@@ -67,6 +67,8 @@ You can also ask your bot, “Every weekday at 8, summarize my unread email.” 
 
 Orion saves each schedule and its workspace in `~/.orion/schedule.json` and keeps a backup in `schedule.json.bak`. If the file becomes unreadable, Orion sets it aside as `schedule.json.unreadable-<time>`, restores the last good copy when available and shows a notice in the bot’s task settings.
 
+While you set a task's timing, the editor previews it before you save: its next three times on this computer's clock (with a note on any that a daylight saving change moves or repeats), the account and working folder its runs use, which browser serves its website steps (only the Orion app provides one; a run by the terminal or the background scheduler reports website steps as not done), what happens to steps that need approval, and what happens to times missed while Orion was closed or the computer was asleep. The preview runs nothing and asks no model. **Run now** stays in the task's row.
+
 Edit a task in place to keep its past reports. For a standalone Orion task, **Make this task a bot** creates a specialist with the same id, timing and past reports. This conversion is permanent. **Run now** starts a paused task once and leaves it paused. Removing a task in progress stops it without recording or announcing an outcome.
 
 On desktop, `/schedule` opens the selected bot’s tasks. Use `/schedule list` for that bot’s task ids or `/schedule pause|resume|run|remove <id>` to manage one. In the terminal you can manage tasks across all bots.

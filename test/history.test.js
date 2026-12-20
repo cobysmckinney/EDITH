@@ -28,7 +28,9 @@ function handlers(chats = {}) {
 }
 
 test("the renderer cannot enumerate or search stored conversations or change them by session id", () => {
-  assert.deepEqual([...handlers().registered.keys()], ["chats:keep", "sessions:storage"]);
+  assert.deepEqual([...handlers().registered.keys()], [
+    "chats:changes", "chats:undo-change", "chats:clear-changes", "chats:keep", "sessions:storage",
+  ]);
 });
 
 test("a bot can recall a word from inside a saved conversation with a redacted excerpt", () => {
