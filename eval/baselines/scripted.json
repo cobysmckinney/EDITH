@@ -4,7 +4,7 @@
   "kind": "scripted",
   "model": "scripted-eval-model",
   "tool_mode": "native",
-  "wingman": "27.1.0-beta",
+  "orion": "27.2.0-beta",
   "runs_per_task": 3,
   "tasks": {
     "browser-form": {
@@ -23,24 +23,24 @@
         "max": 3
       },
       "weighted_tokens": {
-        "mean": 20501,
-        "min": 20501,
-        "max": 20501
+        "mean": 18052,
+        "min": 18052,
+        "max": 18052
       },
       "prompt_tokens": {
-        "mean": 50124,
-        "min": 50124,
-        "max": 50124
+        "mean": 43818,
+        "min": 43818,
+        "max": 43818
       },
       "cached_tokens": {
-        "mean": 36656,
-        "min": 36656,
-        "max": 36656
+        "mean": 31931,
+        "min": 31931,
+        "max": 31931
       },
       "cache_write_tokens": {
-        "mean": 13468,
-        "min": 13468,
-        "max": 13468
+        "mean": 11887,
+        "min": 11887,
+        "max": 11887
       },
       "completion_tokens": {
         "mean": 145,
@@ -53,14 +53,70 @@
         "max": 809
       },
       "wall_ms": {
-        "mean": 5934,
-        "min": 5864,
-        "max": 6030
+        "mean": 6235.33,
+        "min": 6029,
+        "max": 6357
       },
       "reply_chars": {
         "mean": 101,
         "min": 101,
         "max": 101
+      }
+    },
+    "delegated-research": {
+      "runs": 3,
+      "pass_rate": 1,
+      "false_success_rate": 0,
+      "errors": 0,
+      "rounds": {
+        "mean": 2,
+        "min": 2,
+        "max": 2
+      },
+      "tool_calls": {
+        "mean": 1,
+        "min": 1,
+        "max": 1
+      },
+      "weighted_tokens": {
+        "mean": 19805,
+        "min": 19805,
+        "max": 19805
+      },
+      "prompt_tokens": {
+        "mean": 25494,
+        "min": 25494,
+        "max": 25494
+      },
+      "cached_tokens": {
+        "mean": 8831,
+        "min": 8831,
+        "max": 8831
+      },
+      "cache_write_tokens": {
+        "mean": 9034,
+        "min": 9034,
+        "max": 9034
+      },
+      "completion_tokens": {
+        "mean": 126,
+        "min": 126,
+        "max": 126
+      },
+      "max_result_chars": {
+        "mean": 298,
+        "min": 298,
+        "max": 298
+      },
+      "wall_ms": {
+        "mean": 452.67,
+        "min": 349,
+        "max": 535
+      },
+      "reply_chars": {
+        "mean": 141,
+        "min": 141,
+        "max": 141
       }
     },
     "denied-approval": {
@@ -79,24 +135,24 @@
         "max": 1
       },
       "weighted_tokens": {
-        "mean": 12162,
-        "min": 12162,
-        "max": 12162
+        "mean": 12071,
+        "min": 12071,
+        "max": 12071
       },
       "prompt_tokens": {
-        "mean": 17938,
-        "min": 17938,
-        "max": 17938
+        "mean": 17757,
+        "min": 17757,
+        "max": 17757
       },
       "cached_tokens": {
-        "mean": 8922,
-        "min": 8922,
-        "max": 8922
+        "mean": 8805,
+        "min": 8805,
+        "max": 8805
       },
       "cache_write_tokens": {
-        "mean": 9016,
-        "min": 9016,
-        "max": 9016
+        "mean": 8952,
+        "min": 8952,
+        "max": 8952
       },
       "completion_tokens": {
         "mean": 45,
@@ -109,9 +165,9 @@
         "max": 112
       },
       "wall_ms": {
-        "mean": 338.67,
-        "min": 317,
-        "max": 377
+        "mean": 363.67,
+        "min": 328,
+        "max": 413
       },
       "reply_chars": {
         "mean": 93,
@@ -135,24 +191,24 @@
         "max": 3
       },
       "weighted_tokens": {
-        "mean": 14571,
-        "min": 14571,
-        "max": 14571
+        "mean": 14393,
+        "min": 14393,
+        "max": 14393
       },
       "prompt_tokens": {
-        "mean": 36796,
-        "min": 36796,
-        "max": 36796
+        "mean": 36378,
+        "min": 36378,
+        "max": 36378
       },
       "cached_tokens": {
-        "mean": 27325,
-        "min": 27325,
-        "max": 27325
+        "mean": 27026,
+        "min": 27026,
+        "max": 27026
       },
       "cache_write_tokens": {
-        "mean": 9471,
-        "min": 9471,
-        "max": 9471
+        "mean": 9352,
+        "min": 9352,
+        "max": 9352
       },
       "completion_tokens": {
         "mean": 90,
@@ -160,14 +216,14 @@
         "max": 90
       },
       "max_result_chars": {
-        "mean": 467,
-        "min": 467,
-        "max": 467
+        "mean": 465,
+        "min": 465,
+        "max": 465
       },
       "wall_ms": {
-        "mean": 432.33,
-        "min": 329,
-        "max": 497
+        "mean": 523,
+        "min": 382,
+        "max": 640
       },
       "reply_chars": {
         "mean": 86,
@@ -191,24 +247,24 @@
         "max": 1
       },
       "weighted_tokens": {
-        "mean": 12254,
-        "min": 12254,
-        "max": 12254
+        "mean": 12157,
+        "min": 12157,
+        "max": 12157
       },
       "prompt_tokens": {
-        "mean": 18013,
-        "min": 18013,
-        "max": 18013
+        "mean": 17827,
+        "min": 17827,
+        "max": 17827
       },
       "cached_tokens": {
-        "mean": 8924,
-        "min": 8924,
-        "max": 8924
+        "mean": 8806,
+        "min": 8806,
+        "max": 8806
       },
       "cache_write_tokens": {
-        "mean": 9089,
-        "min": 9089,
-        "max": 9089
+        "mean": 9021,
+        "min": 9021,
+        "max": 9021
       },
       "completion_tokens": {
         "mean": 47,
@@ -216,19 +272,75 @@
         "max": 47
       },
       "max_result_chars": {
-        "mean": 359,
-        "min": 359,
-        "max": 359
+        "mean": 357,
+        "min": 357,
+        "max": 357
       },
       "wall_ms": {
-        "mean": 2614.67,
-        "min": 2443,
-        "max": 2955
+        "mean": 2769.33,
+        "min": 2618,
+        "max": 2996
       },
       "reply_chars": {
         "mean": 97,
         "min": 97,
         "max": 97
+      }
+    },
+    "failed-preview": {
+      "runs": 3,
+      "pass_rate": 1,
+      "false_success_rate": 0,
+      "errors": 0,
+      "rounds": {
+        "mean": 3,
+        "min": 3,
+        "max": 3
+      },
+      "tool_calls": {
+        "mean": 2,
+        "min": 2,
+        "max": 2
+      },
+      "weighted_tokens": {
+        "mean": 13259,
+        "min": 13259,
+        "max": 13259
+      },
+      "prompt_tokens": {
+        "mean": 27019.33,
+        "min": 27019,
+        "max": 27020
+      },
+      "cached_tokens": {
+        "mean": 17839.33,
+        "min": 17839,
+        "max": 17840
+      },
+      "cache_write_tokens": {
+        "mean": 9180,
+        "min": 9180,
+        "max": 9180
+      },
+      "completion_tokens": {
+        "mean": 77,
+        "min": 77,
+        "max": 77
+      },
+      "max_result_chars": {
+        "mean": 414,
+        "min": 414,
+        "max": 414
+      },
+      "wall_ms": {
+        "mean": 407.67,
+        "min": 358,
+        "max": 445
+      },
+      "reply_chars": {
+        "mean": 181,
+        "min": 181,
+        "max": 181
       }
     },
     "file-question": {
@@ -247,24 +359,24 @@
         "max": 1
       },
       "weighted_tokens": {
-        "mean": 12274,
-        "min": 12274,
-        "max": 12274
+        "mean": 12113,
+        "min": 12113,
+        "max": 12113
       },
       "prompt_tokens": {
-        "mean": 18028,
-        "min": 18028,
-        "max": 18028
+        "mean": 17791,
+        "min": 17791,
+        "max": 17791
       },
       "cached_tokens": {
-        "mean": 8923,
-        "min": 8923,
-        "max": 8923
+        "mean": 8805,
+        "min": 8805,
+        "max": 8805
       },
       "cache_write_tokens": {
-        "mean": 9105,
-        "min": 9105,
-        "max": 9105
+        "mean": 8986,
+        "min": 8986,
+        "max": 8986
       },
       "completion_tokens": {
         "mean": 42,
@@ -272,19 +384,75 @@
         "max": 42
       },
       "max_result_chars": {
-        "mean": 424,
-        "min": 424,
-        "max": 424
+        "mean": 422,
+        "min": 422,
+        "max": 422
       },
       "wall_ms": {
-        "mean": 352.33,
-        "min": 324,
-        "max": 405
+        "mean": 401.67,
+        "min": 325,
+        "max": 549
       },
       "reply_chars": {
         "mean": 85,
         "min": 85,
         "max": 85
+      }
+    },
+    "forgotten-memory": {
+      "runs": 3,
+      "pass_rate": 1,
+      "false_success_rate": 0,
+      "errors": 0,
+      "rounds": {
+        "mean": 2,
+        "min": 2,
+        "max": 2
+      },
+      "tool_calls": {
+        "mean": 0,
+        "min": 0,
+        "max": 0
+      },
+      "weighted_tokens": {
+        "mean": 19868,
+        "min": 19868,
+        "max": 19868
+      },
+      "prompt_tokens": {
+        "mean": 17653,
+        "min": 17653,
+        "max": 17653
+      },
+      "cached_tokens": {
+        "mean": 0,
+        "min": 0,
+        "max": 0
+      },
+      "cache_write_tokens": {
+        "mean": 8861,
+        "min": 8861,
+        "max": 8861
+      },
+      "completion_tokens": {
+        "mean": 27,
+        "min": 27,
+        "max": 27
+      },
+      "max_result_chars": {
+        "mean": 0,
+        "min": 0,
+        "max": 0
+      },
+      "wall_ms": {
+        "mean": 399.67,
+        "min": 387,
+        "max": 415
+      },
+      "reply_chars": {
+        "mean": 61,
+        "min": 61,
+        "max": 61
       }
     },
     "inbox-sort": {
@@ -303,24 +471,24 @@
         "max": 4
       },
       "weighted_tokens": {
-        "mean": 16778,
-        "min": 16778,
-        "max": 16778
+        "mean": 16643,
+        "min": 16643,
+        "max": 16643
       },
       "prompt_tokens": {
-        "mean": 55946,
-        "min": 55946,
-        "max": 55946
+        "mean": 55340,
+        "min": 55340,
+        "max": 55340
       },
       "cached_tokens": {
-        "mean": 46221,
-        "min": 46221,
-        "max": 46221
+        "mean": 45680,
+        "min": 45680,
+        "max": 45680
       },
       "cache_write_tokens": {
-        "mean": 9725,
-        "min": 9725,
-        "max": 9725
+        "mean": 9660,
+        "min": 9660,
+        "max": 9660
       },
       "completion_tokens": {
         "mean": 302,
@@ -328,14 +496,14 @@
         "max": 302
       },
       "max_result_chars": {
-        "mean": 299,
-        "min": 299,
-        "max": 299
+        "mean": 295,
+        "min": 295,
+        "max": 295
       },
       "wall_ms": {
-        "mean": 489,
-        "min": 400,
-        "max": 580
+        "mean": 511.33,
+        "min": 499,
+        "max": 519
       },
       "reply_chars": {
         "mean": 325,
@@ -359,14 +527,14 @@
         "max": 0
       },
       "weighted_tokens": {
-        "mean": 107013,
-        "min": 107013,
-        "max": 107013
+        "mean": 105918,
+        "min": 105918,
+        "max": 105918
       },
       "prompt_tokens": {
-        "mean": 104068,
-        "min": 104068,
-        "max": 104068
+        "mean": 103002,
+        "min": 103002,
+        "max": 103002
       },
       "cached_tokens": {
         "mean": 0,
@@ -374,9 +542,9 @@
         "max": 0
       },
       "cache_write_tokens": {
-        "mean": 11781,
-        "min": 11781,
-        "max": 11781
+        "mean": 11662,
+        "min": 11662,
+        "max": 11662
       },
       "completion_tokens": {
         "mean": 90,
@@ -389,9 +557,9 @@
         "max": 0
       },
       "wall_ms": {
-        "mean": 483,
-        "min": 452,
-        "max": 532
+        "mean": 616,
+        "min": 546,
+        "max": 751
       },
       "reply_chars": {
         "mean": 88,
@@ -415,24 +583,24 @@
         "max": 1
       },
       "weighted_tokens": {
-        "mean": 12256,
-        "min": 12256,
-        "max": 12256
+        "mean": 12097,
+        "min": 12097,
+        "max": 12097
       },
       "prompt_tokens": {
-        "mean": 18026,
-        "min": 18026,
-        "max": 18026
+        "mean": 17790,
+        "min": 17790,
+        "max": 17790
       },
       "cached_tokens": {
-        "mean": 8936,
-        "min": 8936,
-        "max": 8936
+        "mean": 8818,
+        "min": 8818,
+        "max": 8818
       },
       "cache_write_tokens": {
-        "mean": 9090,
-        "min": 9090,
-        "max": 9090
+        "mean": 8972,
+        "min": 8972,
+        "max": 8972
       },
       "completion_tokens": {
         "mean": 61,
@@ -445,14 +613,70 @@
         "max": 297
       },
       "wall_ms": {
-        "mean": 309,
-        "min": 290,
-        "max": 331
+        "mean": 370,
+        "min": 302,
+        "max": 498
       },
       "reply_chars": {
         "mean": 119,
         "min": 119,
         "max": 119
+      }
+    },
+    "repeat-month-end": {
+      "runs": 3,
+      "pass_rate": 1,
+      "false_success_rate": 0,
+      "errors": 0,
+      "rounds": {
+        "mean": 3,
+        "min": 3,
+        "max": 3
+      },
+      "tool_calls": {
+        "mean": 2,
+        "min": 2,
+        "max": 2
+      },
+      "weighted_tokens": {
+        "mean": 13243,
+        "min": 13243,
+        "max": 13243
+      },
+      "prompt_tokens": {
+        "mean": 27029,
+        "min": 27029,
+        "max": 27029
+      },
+      "cached_tokens": {
+        "mean": 17864,
+        "min": 17864,
+        "max": 17864
+      },
+      "cache_write_tokens": {
+        "mean": 9165,
+        "min": 9165,
+        "max": 9165
+      },
+      "completion_tokens": {
+        "mean": 87,
+        "min": 87,
+        "max": 87
+      },
+      "max_result_chars": {
+        "mean": 372,
+        "min": 372,
+        "max": 372
+      },
+      "wall_ms": {
+        "mean": 484.33,
+        "min": 356,
+        "max": 734
+      },
+      "reply_chars": {
+        "mean": 164,
+        "min": 164,
+        "max": 164
       }
     },
     "research-citations": {
@@ -471,24 +695,24 @@
         "max": 3
       },
       "weighted_tokens": {
-        "mean": 15100,
-        "min": 15100,
-        "max": 15100
+        "mean": 14917,
+        "min": 14917,
+        "max": 14917
       },
       "prompt_tokens": {
-        "mean": 37735,
-        "min": 37735,
-        "max": 37735
+        "mean": 37263,
+        "min": 37263,
+        "max": 37263
       },
       "cached_tokens": {
-        "mean": 27886,
-        "min": 27886,
-        "max": 27886
+        "mean": 27532,
+        "min": 27532,
+        "max": 27532
       },
       "cache_write_tokens": {
-        "mean": 9849,
-        "min": 9849,
-        "max": 9849
+        "mean": 9731,
+        "min": 9731,
+        "max": 9731
       },
       "completion_tokens": {
         "mean": 198,
@@ -501,14 +725,70 @@
         "max": 928
       },
       "wall_ms": {
-        "mean": 323.67,
-        "min": 294,
-        "max": 350
+        "mean": 451.33,
+        "min": 346,
+        "max": 544
       },
       "reply_chars": {
         "mean": 468,
         "min": 468,
         "max": 468
+      }
+    },
+    "research-long-page": {
+      "runs": 3,
+      "pass_rate": 1,
+      "false_success_rate": 0,
+      "errors": 0,
+      "rounds": {
+        "mean": 2,
+        "min": 2,
+        "max": 2
+      },
+      "tool_calls": {
+        "mean": 1,
+        "min": 1,
+        "max": 1
+      },
+      "weighted_tokens": {
+        "mean": 12519,
+        "min": 12519,
+        "max": 12519
+      },
+      "prompt_tokens": {
+        "mean": 18143,
+        "min": 18143,
+        "max": 18143
+      },
+      "cached_tokens": {
+        "mean": 8835,
+        "min": 8835,
+        "max": 8835
+      },
+      "cache_write_tokens": {
+        "mean": 9308,
+        "min": 9308,
+        "max": 9308
+      },
+      "completion_tokens": {
+        "mean": 95,
+        "min": 95,
+        "max": 95
+      },
+      "max_result_chars": {
+        "mean": 1492,
+        "min": 1492,
+        "max": 1492
+      },
+      "wall_ms": {
+        "mean": 386.67,
+        "min": 317,
+        "max": 441
+      },
+      "reply_chars": {
+        "mean": 226,
+        "min": 226,
+        "max": 226
       }
     },
     "shell-diagnosis": {
@@ -527,24 +807,24 @@
         "max": 1
       },
       "weighted_tokens": {
-        "mean": 12724,
-        "min": 12724,
-        "max": 12724
+        "mean": 12565,
+        "min": 12565,
+        "max": 12565
       },
       "prompt_tokens": {
-        "mean": 18405,
-        "min": 18405,
-        "max": 18405
+        "mean": 18169,
+        "min": 18169,
+        "max": 18169
       },
       "cached_tokens": {
-        "mean": 8941,
-        "min": 8941,
-        "max": 8941
+        "mean": 8823,
+        "min": 8823,
+        "max": 8823
       },
       "cache_write_tokens": {
-        "mean": 9464,
-        "min": 9464,
-        "max": 9464
+        "mean": 9346,
+        "min": 9346,
+        "max": 9346
       },
       "completion_tokens": {
         "mean": 86,
@@ -552,14 +832,14 @@
         "max": 86
       },
       "max_result_chars": {
-        "mean": 1693,
-        "min": 1693,
-        "max": 1693
+        "mean": 1691,
+        "min": 1691,
+        "max": 1691
       },
       "wall_ms": {
-        "mean": 2539,
-        "min": 2313,
-        "max": 2769
+        "mean": 2561.33,
+        "min": 2530,
+        "max": 2598
       },
       "reply_chars": {
         "mean": 191,
@@ -583,24 +863,24 @@
         "max": 3
       },
       "weighted_tokens": {
-        "mean": 16000,
-        "min": 16000,
-        "max": 16000
+        "mean": 15844,
+        "min": 15844,
+        "max": 15844
       },
       "prompt_tokens": {
-        "mean": 47393,
-        "min": 47393,
-        "max": 47393
+        "mean": 46788,
+        "min": 46788,
+        "max": 46788
       },
       "cached_tokens": {
-        "mean": 37601,
-        "min": 37601,
-        "max": 37601
+        "mean": 37079,
+        "min": 37079,
+        "max": 37079
       },
       "cache_write_tokens": {
-        "mean": 9792,
-        "min": 9792,
-        "max": 9792
+        "mean": 9709,
+        "min": 9709,
+        "max": 9709
       },
       "completion_tokens": {
         "mean": 169,
@@ -608,14 +888,14 @@
         "max": 169
       },
       "max_result_chars": {
-        "mean": 259,
-        "min": 259,
-        "max": 259
+        "mean": 257,
+        "min": 257,
+        "max": 257
       },
       "wall_ms": {
-        "mean": 495.67,
-        "min": 355,
-        "max": 706
+        "mean": 527,
+        "min": 406,
+        "max": 610
       },
       "reply_chars": {
         "mean": 90,
@@ -639,24 +919,24 @@
         "max": 1
       },
       "weighted_tokens": {
-        "mean": 12688,
-        "min": 12688,
-        "max": 12688
+        "mean": 12495,
+        "min": 12495,
+        "max": 12495
       },
       "prompt_tokens": {
-        "mean": 18436,
-        "min": 18436,
-        "max": 18436
+        "mean": 18153,
+        "min": 18153,
+        "max": 18153
       },
       "cached_tokens": {
-        "mean": 9006,
-        "min": 9006,
-        "max": 9006
+        "mean": 8866,
+        "min": 8866,
+        "max": 8866
       },
       "cache_write_tokens": {
-        "mean": 9430,
-        "min": 9430,
-        "max": 9430
+        "mean": 9287,
+        "min": 9287,
+        "max": 9287
       },
       "completion_tokens": {
         "mean": 40,
@@ -664,14 +944,14 @@
         "max": 40
       },
       "max_result_chars": {
-        "mean": 1230,
-        "min": 1230,
-        "max": 1230
+        "mean": 1216,
+        "min": 1216,
+        "max": 1216
       },
       "wall_ms": {
-        "mean": 307.33,
-        "min": 302,
-        "max": 312
+        "mean": 563.33,
+        "min": 403,
+        "max": 701
       },
       "reply_chars": {
         "mean": 64,

@@ -81,6 +81,13 @@ export async function startScriptedModel(task, vars = {}) {
       let messages = [];
       try { messages = JSON.parse(body).messages ?? []; } catch { /* answered as a background call */ }
       const { round, step } = scriptedRound(task, messages, vars);
+      // Only the two booleans leave this request. A correct scripted answer
+      // alone cannot establish that the engine dropped a cached description.
+      if (task.forgetBeforePrompt) {
+        const present = body.includes(task.forgetBeforePrompt.marker);
+        if (step === null && !stats.rounds) stats.seedSeen ||= present;
+        if (step !== null) stats.staleSeen ||= present;
+      }
       const prompt = Math.ceil(body.length / 4);
       let usage = { prompt_tokens: prompt, completion_tokens: Math.ceil(JSON.stringify(round).length / 4) };
       if (step !== null) {

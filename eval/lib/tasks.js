@@ -8,6 +8,8 @@
 //                 the address of the task's local site (site below).
 //   turns         optional: earlier messages of the same chat, sent one
 //                 by one before prompt (a long chat: planted facts, filler)
+//   forgetBeforePrompt   optional synthetic memory { text, marker }. Seed it
+//                 before turns and forget it just before the final prompt.
 //   quick         true: part of the quick check (at most QUICK_LIMIT tasks)
 //   approvals     { [tool name]: "approve" | "deny" }, and "*" for the rest:
 //                 the scripted answers to approval prompts. A tool the task
@@ -91,6 +93,14 @@ export function validateTask(task, fileId) {
   }
   if (task.skills !== undefined && !(Array.isArray(task.skills) && task.skills.every((name) => SKILL_NAME.test(name)))) {
     throw new Error(`${where}: skills is a list of skill names.`);
+  }
+  if (task.forgetBeforePrompt !== undefined) {
+    const { text, marker } = task.forgetBeforePrompt ?? {};
+    if (!task.turns?.length || typeof text !== "string" || text.length > 200 ||
+        typeof marker !== "string" || !/^[A-Za-z0-9-]{8,48}$/.test(marker) || !text.includes(marker) ||
+        [task.prompt, ...task.turns].some(turn => turn.includes(marker))) {
+      throw new Error(`${where}: forgetBeforePrompt needs earlier turns and a marker unique to the memory text.`);
+    }
   }
   if (task.site !== undefined && task.site !== true) throw new Error(`${where}: site is true or left out.`);
   if (task.needs !== undefined && task.needs !== "desktop") throw new Error(`${where}: needs is "desktop" or left out.`);

@@ -265,6 +265,8 @@ test("every task but the desktop's passes its dry run: research on the fixture w
     assert.equal(result.pass, true, `${result.task} failed its checks: ${JSON.stringify(result.checks)}`);
   }
   const byTask = Object.fromEntries(results.map((result) => [result.task, result]));
+  assert.equal(byTask["forgotten-memory"].checks.memory_present_before, true);
+  assert.equal(byTask["forgotten-memory"].checks.memory_absent_after, true);
   // The long chat was compacted before its last question, and still answered it.
   assert.ok(byTask["long-chat-recall"].compactions >= 1);
   assert.ok(byTask["long-chat-recall"].requests >= 5, "one request per message of the chat");
@@ -373,6 +375,9 @@ test("task modules are checked: chat turns, settings, skills, a site and the des
   const base = { id: "t", title: "T", prompt: "P", check: () => ({}), dryRun: [{ content: "x" }] };
   assert.equal(validateTask({ ...base, turns: ["a", "b"], settings: { CONTEXT_TOKENS: 24000 }, skills: ["a-skill"], site: true, needs: "desktop" }, "t").needs, "desktop");
   assert.throws(() => validateTask({ ...base, turns: "a" }, "t"), /turns/);
+  assert.throws(() => validateTask({ ...base, forgetBeforePrompt: {} }, "t"), /forgetBeforePrompt/);
+  const note = { text: "My town is synthetic-town", marker: "synthetic-town" };
+  assert.throws(() => validateTask({ ...base, turns: [note.text], forgetBeforePrompt: note }, "t"), /forgetBeforePrompt/);
   assert.throws(() => validateTask({ ...base, settings: { API_KEY: "x" } }, "t"), /settings takes/);
   assert.throws(() => validateTask({ ...base, skills: ["../x"] }, "t"), /skill names/);
   assert.throws(() => validateTask({ ...base, needs: "computer" }, "t"), /needs/);
