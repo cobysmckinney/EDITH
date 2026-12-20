@@ -5,9 +5,9 @@
 // explicitly linked /continue of the same task: its recorded actions and
 // unknown effects carry over, and nothing that already ran is replayed.
 //
-// The pause is cancelled by anything the user does in the chat (a message,
-// a command, /stop, /new) and by closing it. Unattended (scheduled) runs never
-// pause: nobody would see the result, and their own schedule retries them.
+// Closing the chat, acting on the task or receiving a saved report cancels
+// automatic continuation. Unattended (scheduled) runs never pause: nobody
+// would see the result, and their own schedule retries them.
 import { untilLabel } from "../usage-limits.js";
 
 // Longer than this, the user decides when to continue.
@@ -53,8 +53,7 @@ export function installQuotaPause(ctx) {
     ctx.submit(`/continue ${job.taskId} ${RESUME_TEXT}`);
   }
 
-  // Anything the user does replaces the automatic continuation. Returns
-  // true when one was pending.
+  // Returns true when an automatic continuation was pending.
   function cancelPendingResume() {
     if (!pending) return false;
     clearTimeout(pending.timer);

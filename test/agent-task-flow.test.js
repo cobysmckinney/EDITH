@@ -403,9 +403,47 @@ test("the open task is saved with the session and only for its own task", () => 
   assert.equal(loadSession(other.id).openTask, undefined);
 });
 
+for (const followUp of ["/continue", "Which invoices need a reply?", "/task new"]) {
+  test(`a report leaves a blocked task available for explicit resume after restart (${followUp})`, async () => {
+    const taskId = "vendor-check";
+    const objective = "Check the vendor list";
+    const source = saveSession({ messages: [{ role: "user", content: objective }, { role: "assistant", content: "Waiting for access." }],
+      toolMode: "native", taskEvidence: createTaskEvidence(taskId, null, objective).snapshot(), openTask: { taskId, outcome: "Blocked" } });
+    let fail = false;
+    const { agent, ui } = await agentWith(async () => final(), { deps: { saveRecovery(...args) {
+      if (fail) throw new Error("disk full");
+      return saveRecovery(...args);
+    } } });
+    const chip = () => ui.events.findLast(([event]) => event === "continuation")?.[1];
+    const post = { label: "RUN REPORT", note: "Inbox check", text: "Two invoices need a reply." };
+    try {
+      await agent.submit(`/resume ${source.id}`);
+      assert.deepEqual(chip(), { objective, outcome: "Blocked" });
+      fail = true;
+      assert.equal(agent.postMessage(post), false);
+      assert.deepEqual(chip(), { objective, outcome: "Blocked" });
+      fail = false;
+      assert.equal(agent.postMessage(post), true);
+      assert.deepEqual(chip(), { objective, outcome: "Blocked", manual: true });
+      const saved = agent.reopenSessionId;
+      await agent.submit("/new");
+      assert.equal(chip(), null);
+      await agent.submit(`/resume ${saved}`);
+      assert.deepEqual(chip(), { objective, outcome: "Blocked", manual: true });
+      await agent.submit(followUp);
+      assert.equal(chip(), null);
+      if (followUp === "/continue") assert.match(agent.conversation.at(-2).content, /previous task from before the posted reports/);
+      if (followUp === "/task new") assert.equal(agent.sessionSnapshot().openTask, null);
+      else assert.equal(agent.sessionSnapshot().taskEvidence.taskId === taskId, followUp === "/continue");
+    } finally { await agent.quit(); }
+  });
+}
+
 test("the renderer keeps the continuation chip's state from its event", () => {
   const chat = applyChatEvent(createChat("c1"), { type: "continuation", continuation: { objective: "Book the trip", outcome: "Stopped" } });
   assert.deepEqual(chat.continuation, { objective: "Book the trip", outcome: "Stopped" });
+  const manual = { ...chat.continuation, manual: true };
+  assert.deepEqual(applyChatEvent(chat, { type: "continuation", continuation: manual }).continuation, manual);
   assert.equal(applyChatEvent(chat, { type: "continuation", continuation: null }).continuation, null);
 });
 

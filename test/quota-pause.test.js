@@ -11,6 +11,7 @@ import { approvingUi } from "./helpers/agent-ui.js";
 const { workspace } = agentFixture("quota");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
+const { saveRecovery } = await import("../src/sessions.js");
 const { finishReply } = await import("../src/api.js");
 const { final } = await import("./helpers/model-replies.js");
 const { RESUME_TEXT } = await import("../src/agent/quota-pause.js");
@@ -67,6 +68,43 @@ test("anything the user does cancels the automatic continuation", async () => {
   assert.equal(count, 1, "nothing ran after /stop");
   agent.quit();
 });
+
+for (const saved of [true, false]) {
+  test(`a ${saved ? "saved report requires explicit resume" : "failed report leaves automatic resume in place"} after a quota pause`, async t => {
+    const report = { label: "RUN REPORT", note: "Inbox check", text: "Two invoices need a reply." };
+    const ui = mockUi({ also: ["beginRun", "endRun", "setContinuation"] });
+    let calls = 0;
+    const agent = createAgent(ui, {
+      loadCustomTools: async () => [],
+      executeLlmCall: async () => { if (++calls === 1) throw exhausted(); return final("Finished the checklist."); },
+      saveRecovery(state, ...args) {
+        if (!saved && state.messages.at(-1)?.content === report.text) throw new Error("disk full");
+        return saveRecovery(state, ...args);
+      },
+    });
+    try {
+      await agent.start();
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      await agent.submit("Review the checklist");
+      assert.deepEqual(outcomes(ui), ["Paused"]);
+      const taskId = agent.sessionSnapshot().taskEvidence.taskId;
+      assert.equal(agent.postMessage(report), saved);
+      const chip = ui.events.findLast(([event]) => event === "setContinuation")[1];
+      assert.equal(chip.manual === true, saved);
+      t.mock.timers.tick(1_500);
+      t.mock.timers.reset();
+      const notices = messages(ui, "SYSTEM").join("\n");
+      assert.equal(notices.includes("Continuing the paused task"), !saved);
+      assert.equal(notices.includes("will not continue automatically"), saved);
+      if (saved) {
+        assert.equal(agent.busy, false);
+        await agent.submit("/continue");
+      } else await until(() => outcomes(ui).length === 2);
+      assert.deepEqual(outcomes(ui), ["Paused", "Finished"]);
+      assert.equal(agent.sessionSnapshot().taskEvidence.taskId, taskId);
+    } finally { await agent.quit(); }
+  });
+}
 
 test("unattended runs and limits without a known reset are not paused", async () => {
   const headlessUi = mockUi({ headless: true });
