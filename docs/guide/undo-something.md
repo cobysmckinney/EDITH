@@ -8,6 +8,16 @@ Orion makes routine changes automatically. Use **Settings → Rules** to block a
 
 To stop a task that is under way, press **Stop** in the bot's header. Stopping does not undo a step that already ran, so check what it did.
 
+## Undo a file change
+
+1. Open the chat where Orion changed the file. Choose **Action history** under the latest reply or in the bot's **⋯** menu.
+2. Under **File changes in this chat**, check the path and the time. If Orion changed the same file several times, start with the latest change.
+3. Choose **Undo edit** or **Undo move** and confirm. Orion checks the current file, the original location for a move, and your current rules. If another program changed the file, review the new version before deciding what to do.
+
+Undo covers eligible edits to existing text files and moves of individual files on the same volume, up to 4 MiB each. A move needs a file system that supports hard links. Creating a file, deleting one, running a command, and changing a folder have no automatic undo.
+
+Orion keeps plain local copies of previous file contents for up to seven days, with a shared limit of 100 changes or 32 MiB of copies. **Clear file history** removes this chat's copies and move records. It leaves your working files and the task record in place.
+
 ## What you can undo
 
 - Choose **Undo** on the notice after marking work **Done**. To revisit an older task, ask the bot to recall it.
