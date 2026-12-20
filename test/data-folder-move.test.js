@@ -350,7 +350,7 @@ test("a host's record of itself is found by the next start and gone after it exi
 });
 
 test("the scheduler's leases are probed under the names the scheduler takes them by", async () => {
-  const scheduler = readFileSync(join(repo, "src", "scheduler.js"), "utf8");
+  const scheduler = readFileSync(join(repo, "src", "scheduler-lock.js"), "utf8");
   const daemon = readFileSync(join(repo, "src", "scheduler-daemon.js"), "utf8");
   // The same derivation, so a held lease is seen.
   assert.match(scheduler, /const lockLeaseName = \(path\) => `scheduler-\$\{createHash\("sha256"\)\.update\(resolve\(path\)\)\.digest\("hex"\)\.slice\(0, 16\)\}`;/);

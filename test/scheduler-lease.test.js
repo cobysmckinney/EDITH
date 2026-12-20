@@ -132,3 +132,9 @@ test("6.4 and this release never both win the scheduler lock", { timeout: 300_00
     }
   }
 });
+
+test("the lock has its own module, and the scheduler still exports what it always did", async () => {
+  const lock = await import("../src/scheduler-lock.js");
+  for (const name of ["acquireSchedulerLock", "beatSchedulerLock", "schedulerStatus"]) assert.equal(scheduler[name], lock[name], name);
+  assert.equal(lock.LOCK_PATH.endsWith("scheduler.lock"), true);
+});
