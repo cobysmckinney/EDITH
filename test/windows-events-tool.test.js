@@ -106,6 +106,16 @@ test("known fixes come from memories scoped to the event's provider/id", () => {
   assert.equal(memory.searchMemories("foo", 5, { application: scope })[0].name, "fix-foo-service");
 });
 
+test("known fixes redact older memories before clipping a preview", () => {
+  const group = { provider: "Service Control Manager", id: 7000 };
+  const entry = { status: "active", name: "old-fix", application: events.eventMemoryScope(group.provider, group.id),
+    description: "Service password=synthetic-secret", content: "x".repeat(280) + " password=synthetic-long-secret" };
+  const [fix] = events.knownFixesFor([group], [entry]);
+  assert.doesNotMatch(JSON.stringify(fix), /synthetic/);
+  assert.match(fix.description, /Service/);
+  assert.match(entry.content, /synthetic-long-secret/);
+});
+
 function eventReply(result, lines) {
   return async (loader) => {
     // The loader reads script.ps1 from the private temp dir; write the fake result there.

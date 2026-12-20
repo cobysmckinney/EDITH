@@ -15,6 +15,7 @@ import { prepareEmbeddingModel } from "./memory-embedding.js";
 import { encodeMemory, queryWords, semanticCandidates, semanticMatches } from "./memory-semantic.js";
 import { oneLine, holdsControlCharacters } from "./plain-text.js";
 import { toolDefinition, param } from "./features/tool-definition.js";
+import { containsSecret, redactText, REDACTED } from "./learning/redact.js";
 
 export const MEMORY_TYPES = ["user", "preference", "project", "reference", "fact"];
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -25,6 +26,10 @@ const MAX_INDEX_CHARS = 6_000;
 const MAX_SEARCH_OUTPUT_CHARS = 40_000;
 const MEMORY_PREVIEW_CHARS = 300;
 const SECRET_PATTERN = /\bsk-[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[baprs]-[A-Za-z0-9-]{10,}/;
+// The learning loop's check (src/learning/redact.js) also catches
+// assignments such as "password = hunter2" and keeps prose such as "the
+// password is in 1Password". The older token patterns stay as they were.
+const holdsSecret = (text) => SECRET_PATTERN.test(text) || containsSecret(text);
 const SCOPE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DATE_PATTERN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 function scope(value) {
@@ -233,9 +238,14 @@ function memoryToSave({ name, description, type = "fact", content, provenance, p
   if (typeof content !== "string" || !content.trim() || content.length > MAX_CONTENT_CHARS) throw new Error(`content must be 1-${MAX_CONTENT_CHARS} characters.`);
   if (typeof description !== "string" || !description.trim()) throw new Error("description must be a one-line summary.");
   if (holdsControlCharacters(content)) throw new Error("content holds control characters (such as terminal color codes); remove them and save again.");
-  if (SECRET_PATTERN.test(content) || SECRET_PATTERN.test(description)) throw new Error("This looks like a credential. Orion does not store secrets in memory.");
+  // Checked on the text as given, before the description is cut to one line.
+  if (holdsSecret(content) || holdsSecret(description)) throw new Error("This looks like a credential. Orion does not store secrets in memory.");
   const memories = listMemories();
   const existing = memories.find((memory) => memory.name === name) ?? null;
+  // A memory saved before this check may still hold a secret, which the
+  // model only ever sees as <redacted>. Saving that copy back would erase it.
+  if (existing && (holdsSecret(existing.content) || holdsSecret(existing.description)) && (content.includes(REDACTED) || description.includes(REDACTED)))
+    throw new Error(`${name} holds text that looks like a credential, which Orion hides from the model. The user can edit or forget it on the Memory page.`);
   if (provenance !== undefined && !['user-explicit', 'inferred'].includes(provenance)) throw new Error('Invalid memory provenance; verified observation cannot be declared by a model.');
   scope(project); scope(application); observedDate(observed_at);
   if (learnedFrom !== undefined && (typeof learnedFrom !== 'string' || !CONVERSATION_PATTERN.test(learnedFrom))) throw new Error('Invalid conversation id.');
@@ -449,21 +459,28 @@ export function searchMemories(query, limit = 8, context = {}) {
 
 // One line per scope outside the context: how many memories it holds and
 // how to search it, so scoped memories are discoverable without listing them.
-function scopeSummaryLines(memories, context) {
+function scopeCounts(memories, context) {
   const counts = new Map();
   for (const memory of memories) {
     if (memory.status !== 'active' || inScope(memory, context)) continue;
     const label = scopeLabel(memory);
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
+  return counts;
+}
+
+function scopeSummaryLines(counts) {
   return [...counts].sort((a, b) => a[0].localeCompare(b[0])).slice(0, 40).map(([label, count]) =>
     `- ${count} ${count === 1 ? "memory" : "memories"} for ${label}; search with memory_search ${label.replace(", ", " ")}`);
 }
 
 // The index that goes into the stable context block.
 export function memoryIndexText(memories = listMemories(), context = {}) {
-  const scoped = scopeSummaryLines(memories, context);
-  memories = memories.filter(memory => inScope(memory, context));
+  return indexText(memories.filter(memory => inScope(memory, context)), scopeCounts(memories, context));
+}
+
+function indexText(memories, scopes) {
+  const scoped = scopeSummaryLines(scopes);
   if (!memories.length && !scoped.length) {
     return "No saved memories yet. Save durable facts about the user with memory_save when you learn them.";
   }
@@ -471,7 +488,7 @@ export function memoryIndexText(memories = listMemories(), context = {}) {
   let used = 0, omitted = 0;
   for (const memory of [...memories].sort((a, b) => b.updated.localeCompare(a.updated))) {
     const detail = memory.provenance === 'legacy' ? '' : `; ${memory.provenance}${memory.observed_at ? `, observed ${memory.observed_at}` : ''}`;
-    const line = `- ${memory.name} (${memory.type}): ${memory.description}${detail}`;
+    const line = `- ${memory.name} (${memory.type}): ${redactText(memory.description)}${detail}`;
     if (used + line.length > MAX_INDEX_CHARS) { omitted++; continue; }
     used += line.length + 1;
     lines.push(line);
@@ -484,10 +501,33 @@ export function memoryIndexText(memories = listMemories(), context = {}) {
 // The memory index as of one moment, kept for a conversation so the request
 // prefix that carries it stays the same (and prompt caches keep hitting)
 // when memories are saved mid-conversation. memoryChangesText lists what
-// changed since, for the varying end of the request.
+// was added since, for the varying end of the request. Once an entry it
+// lists is edited, replaced, deleted or moved to another scope, in Orion or
+// by hand, the snapshot no longer holds (memorySnapshotHolds) and the caller
+// takes a new one, so the old entry is not sent again.
 export function memorySnapshot(memories = listMemories(), context = {}) {
   const scoped = memories.filter(memory => inScope(memory, context));
-  return { text: memoryIndexText(memories, context), versions: new Map(scoped.map(memory => [memory.name, memory.updated])) };
+  const scopes = scopeCounts(memories, context);
+  return { text: indexText(scoped, scopes), scopes, versions: new Map(scoped.map(memory => [memory.name, snapshotVersion(memory)])) };
+}
+
+// What an index entry shows, with its time and scope. A hand edit may leave
+// `updated` alone; one that changes only the body leaves the entry true.
+const snapshotVersion = (memory) => JSON.stringify([memory.updated, memory.type, memory.description, memory.provenance,
+  memory.observed_at, memory.project, memory.application]);
+
+// A changed count also invalidates the prefix, including the last memory
+// leaving a scope. New entries and scopes can go after the prefix.
+export function memorySnapshotHolds(snapshot, memories = listMemories(), context = {}) {
+  if (!snapshot) return false;
+  const counts = scopeCounts(memories, context);
+  for (const [label, count] of snapshot.scopes) if (counts.get(label) !== count) return false;
+  const current = new Map(memories.filter(memory => inScope(memory, context)).map(memory => [memory.name, memory]));
+  for (const [name, version] of snapshot.versions) {
+    const memory = current.get(name);
+    if (!memory || snapshotVersion(memory) !== version) return false;
+  }
+  return true;
 }
 
 const MAX_CHANGES_CHARS = 2_000;
@@ -497,11 +537,14 @@ export function memoryChangesText(snapshot, memories = listMemories(), context =
   const lines = [];
   for (const memory of [...current].sort((a, b) => b.updated.localeCompare(a.updated))) {
     const before = snapshot.versions.get(memory.name);
-    if (before === memory.updated) continue;
-    lines.push(`- ${memory.name} (${memory.type}): ${memory.description} [${before === undefined ? "new" : "updated"}]`);
+    if (before === snapshotVersion(memory)) continue;
+    lines.push(`- ${memory.name} (${memory.type}): ${redactText(memory.description)} [${before === undefined ? "new" : "updated"}]`);
   }
   const names = new Set(current.map(memory => memory.name));
   for (const name of snapshot.versions.keys()) if (!names.has(name)) lines.push(`- ${name}: deleted`);
+  const addedScopes = scopeCounts(memories, context);
+  for (const label of snapshot.scopes.keys()) addedScopes.delete(label);
+  lines.push(...scopeSummaryLines(addedScopes));
   if (!lines.length) return "";
   const kept = [];
   let used = 0;
@@ -514,9 +557,15 @@ export function memoryChangesText(snapshot, memories = listMemories(), context =
   return "MEMORY CHANGES SINCE THE MEMORY LIST ABOVE WAS TAKEN (these supersede it)\n" + kept.join("\n");
 }
 
-const publicMemory = ({ name, description, type, updated, content, provenance, project, application, observed_at, status, replaces, replaced_by }) =>
-  ({ name, description, type, updated, content, provenance, project, application, observed_at, status, replaces, replaced_by,
-    ...(project || application ? { scope: scopeLabel({ project, application }) } : {}) });
+// What memory_search shows the model. A memory saved before the credential
+// check may hold a secret: the file keeps it for the user, and the model
+// gets it redacted and marked so.
+function publicMemory({ name, description, type, updated, content, provenance, project, application, observed_at, status, replaces, replaced_by }) {
+  const shown = { description: redactText(description), content: redactText(content) };
+  const redacted = shown.description !== description || shown.content !== content;
+  return { name, description: shown.description, type, updated, content: shown.content, provenance, project, application, observed_at, status,
+    replaces, replaced_by, ...(project || application ? { scope: scopeLabel({ project, application }) } : {}), ...(redacted ? { redacted: true } : {}) };
+}
 
 export function memorySaveTool(args = {}) {
   try {

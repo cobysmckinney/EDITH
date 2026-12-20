@@ -5,6 +5,7 @@
 import { runPowerShellJson } from "./powershell-json.js";
 import { isLocalHostName } from "./hosts.js";
 import { listMemories } from "./memory.js";
+import { redactText } from "./learning/redact.js";
 
 export const LEVELS = { critical: 1, error: 2, warning: 3, information: 4 };
 const LEVEL_NAMES = { 0: "information", 1: "critical", 2: "error", 3: "warning", 4: "information", 5: "verbose" };
@@ -109,8 +110,8 @@ export function knownFixesFor(groups, memories = listMemories()) {
   const fixes = [];
   for (const memory of memories) {
     if (memory.status !== "active" || !wanted.has(memory.application)) continue;
-    fixes.push({ event: wanted.get(memory.application), memory: memory.name, description: memory.description,
-      preview: String(memory.content ?? "").replace(/\s+/g, " ").slice(0, 300) });
+    fixes.push({ event: wanted.get(memory.application), memory: memory.name, description: redactText(memory.description),
+      preview: redactText(memory.content).replace(/\s+/g, " ").slice(0, 300) });
   }
   return fixes.slice(0, 20);
 }
