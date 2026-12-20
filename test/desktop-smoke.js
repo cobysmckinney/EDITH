@@ -492,6 +492,16 @@ try {
     await clickBot('dialog[open] .avatar-colors [aria-label=Mint]');
     await clickBot('dialog[open] .avatar-expressions button:last-child');
     await until("!!document.querySelector('dialog .avatar-preview .face-done')");
+    assert.ok(await js(`(async () => {
+      const preview = () => document.querySelector('dialog .avatar-preview .face-done');
+      const animations = () => preview().getAnimations({ subtree: true });
+      const first = animations();
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return !first.length;
+      first.forEach(animation => animation.finish());
+      document.querySelector('dialog .avatar-expressions button:last-child').click();
+      await new Promise(requestAnimationFrame);
+      return animations().some(animation => !first.includes(animation) && animation.playState === 'running');
+    })()`), 'selecting Done again replays the preview unless motion is reduced');
     await clickBot('dialog[open] .primary-button');
     await until("!document.querySelector('dialog[open]') && !!document.querySelector('.avatar-shapes [aria-label=Kite][aria-pressed=true]')");
     await clickBot('.bot-starters button:last-child');

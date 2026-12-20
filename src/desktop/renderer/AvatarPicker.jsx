@@ -6,7 +6,7 @@ import { COLORS, SHAPES, EXPRESSIONS } from './bot-appearance.js';
 import { randomLook } from './bot-editor.js';
 import { Icon, IconButton } from './Icons.jsx';
 
-const HOLD_MS = [1450, 3300, 4150, 2800, 2200];
+const HOLD_MS = [2300, 3300, 4150, 2800, 2200];
 
 const SHAPE_NAMES = SHAPES.map(({ name }) => [name]);
 
@@ -51,12 +51,17 @@ function Palette({ part, look, onChange, onCustomize }) {
 // clock. The bot doing real work gets its expression from its live status.
 export function AvatarPicker({ look, onChange, name, onExpand }) {
   const [pose, setPose] = useState(2);
+  const [replay, setReplay] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [part, setPart] = useState(null);
   const customize = next => { setPlaying(false); setPart(next); };
   const close = () => setPart(null);
   const [state] = EXPRESSIONS[pose];
-  const preview = index => { setPlaying(false); setPose(index); };
+  const preview = (index, playAll = false) => {
+    setPlaying(playAll);
+    if (index === pose) setReplay(value => value + 1);
+    setPose(index);
+  };
   useEffect(() => {
     if (!playing) return undefined;
     const timer = setTimeout(() => {
@@ -66,7 +71,7 @@ export function AvatarPicker({ look, onChange, name, onExpand }) {
     return () => clearTimeout(timer);
   }, [playing, pose]);
   const large = !onExpand;
-  const avatar = <BotAvatar look={look} size={large ? 180 : 102} state={state} />;
+  const avatar = <BotAvatar key={replay} look={look} size={large ? 180 : 102} state={state} />;
   return <div className={large ? 'avatar-picker expanded' : 'avatar-picker'}>
     <div className="avatar-preview vstack">
       {large ? avatar : <>
@@ -77,7 +82,7 @@ export function AvatarPicker({ look, onChange, name, onExpand }) {
     <div className="avatar-options">
       {large && <div className="bot-section-head">
         <h2>{name || 'Your bot'}</h2>
-        <Button small onClick={() => { if (!playing) setPose(0); setPlaying(!playing); }}>
+        <Button small onClick={() => playing ? setPlaying(false) : preview(0, true)}>
           <Icon name={playing ? 'stop' : 'play'} size={15} />{playing ? 'Stop preview' : 'Play all'}
         </Button>
       </div>}
