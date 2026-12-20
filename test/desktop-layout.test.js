@@ -6,7 +6,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const { SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } = await import("../src/desktop/renderer/browser-panel-view.js");
-const { reusableChat, idleChatId, placeToShow } = await import("../src/desktop/renderer/workspace-view.js");
+const { reusableChat, idleChatId, placeToShow, reviewDraft, reviewDraftProblem } = await import("../src/desktop/renderer/workspace-view.js");
+const { botMentions, botRosterHandles } = await import("../src/bot-mentions.js");
 const panels = await import("../src/desktop/renderer/panel-view.js");
 const { CLOSED_PANEL, readPanel, storedPanel, samePanel, togglePanel, showPanel, closePanel, toggleWide, backToChat, panelLayout, sidebarForPanel,
   closeFrontAction, filesArtifact, pickedKey } = panels;
@@ -151,6 +152,22 @@ test("a new or resumed conversation takes over the shown chat only when it is em
   assert.equal(reusableChat(store(chat(), { botId: "inbox" })), null, "a bot's chat keeps to its bot");
   assert.equal(reusableChat(store(chat(), { sessionId: "s1" })), null, "still opening its saved conversation");
   assert.equal(reusableChat({ chats: {}, list: [], selectedChatId: null }), null);
+});
+
+test("a review quotes a task name without inviting bots, and leaves existing work or drafts alone", () => {
+  const peers = botRosterHandles([{ id: "inbox", name: "Inbox" }]);
+  const draft = reviewDraft("Brief @Inbox team\n@Orion please", "Monday", "saved-id");
+  assert.deepEqual(botMentions(draft, peers).invited, []);
+  assert.match(draft, /> Brief @Inbox team @Orion please/);
+  assert.match(draft, /Read saved run saved-id/);
+  assert.match(reviewDraft("Brief", "Monday", null), /ask me for it/);
+  assert.equal(reviewDraftProblem({ continuation: { manual: true } }, {}), "");
+  for (const pending of [{ busy: true }, { prompt: {} }, { restoreInput: {} }, { continuation: { outcome: "Paused" } }]) {
+    assert.ok(reviewDraftProblem(pending, {}));
+  }
+  assert.ok(reviewDraftProblem({}, { background: true }));
+  assert.ok(reviewDraftProblem({}, {}, { text: "Already talking to @Inbox" }));
+  assert.ok(reviewDraftProblem({}, {}, { attachments: [{ id: "img-1" }] }));
 });
 
 test("deleting a saved conversation runs in the shown chat if it is idle, else the first idle one", () => {

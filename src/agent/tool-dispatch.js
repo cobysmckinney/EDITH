@@ -233,6 +233,8 @@ export function installToolDispatch(ctx) {
       return null;
     };
     const context = { signal: turn.signal, requestId: current.id, generation: current.generation,
+      actionId: actionIds.get(tool) ?? null,
+      scheduled: Boolean(ctx.dependencies?.scheduledJob),
       authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId,
       // What a running /learn task learns from ("" otherwise): save_skill
       // then takes the skills the model names.

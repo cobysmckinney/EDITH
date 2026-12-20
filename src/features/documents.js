@@ -22,6 +22,7 @@ import { buildXlsx, normalizeSheets, expectedCells } from "../documents/xlsx-wri
 import { runsText } from "../documents/markdown.js";
 import { unsupportedCharacter } from "../documents/xml.js";
 import { offerArtifact } from "../artifacts/store.js";
+import { previewResult } from "../artifacts/host.js";
 
 const TOOL = "write_document";
 const FORMATS = { ".docx": "docx", ".xlsx": "xlsx" };
@@ -208,10 +209,11 @@ async function writeDocument(args = {}, context = {}) {
     return { path, error: "The document was written, but the file on disk is not what was written. Check it with extract_document.", outcome_unknown: true };
   }
   // A workbook opens beside the chat, in the desktop app's Artifacts panel.
-  const shown = offerArtifact(context.featureStates, { path: target, bytes: bytes.length }) && typeof context.ui?.artifact === "function";
+  const offered = offerArtifact(context.featureStates, { path: target, bytes: bytes.length });
+  const { note, ...preview } = offered ? await previewResult(offered.preview, offered, context) : {};
   return { action: existing ? "document_replaced" : "document_created", path, format, bytes_written: bytes.length, sha256,
-    read_back: { ...readBack, same_text: true }, ...(shown ? { shown_to_user: true } : {}),
-    note: "Orion's own reader read the file back with the same text. Formatting was not checked in Word or Excel." };
+    read_back: { ...readBack, same_text: true }, ...preview,
+    note: "Orion's own reader read the file back with the same text. Formatting was not checked in Word or Excel." + (note ? ` ${note}` : "") };
 }
 
 const definition = {

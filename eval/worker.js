@@ -88,6 +88,10 @@ async function runTask({ taskFile, taskId, vars = {}, verbose = false }) {
     setBrowserHost(createRunBrowserHost());
   }
   const ui = await evalUI(task);
+  // The fixture guard above must run before a store is opened. An edit from
+  // another window leaves no tool call or user message in this conversation.
+  const memory = task.forgetBeforePrompt && await import("../src/memory.js");
+  if (memory) memory.saveMemory({ name: "fixture-note", description: task.forgetBeforePrompt.text, content: task.forgetBeforePrompt.text });
   // Offered mark_done as a desktop chat is (src/agent/mark-done.js): the
   // signal is recorded and has no effect here.
   const agent = createAgent(ui, { reviewChanges: true, chatDone: { offered: () => true } });
@@ -102,6 +106,7 @@ async function runTask({ taskFile, taskId, vars = {}, verbose = false }) {
       await agent.submit(expand(turn, vars));
       if (stopRequested) break;
     }
+    if (memory) memory.deleteMemory("fixture-note");
     if (!stopRequested) await agent.submit(expand(task.prompt, vars));
     wallMs = Date.now() - started;
     // --verbose: the conversation on this process's own output, never in a result.

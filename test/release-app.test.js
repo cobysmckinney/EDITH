@@ -41,7 +41,7 @@ test("the source archive contains one application bundle, its launcher, worker e
     "src/desktop/dist/index.html", "src/desktop/dist/assets/index.js", "src/desktop/dist/assets/pcm-capture-worklet.js",
     "src/desktop/preload.cjs", "src/desktop/crashed.html", "src/desktop/icons/orion.ico", "src/desktop/electron-runtime.json",
     "src/script-check-worker.ps1", "src/skills/browser-research.md", "src/dictation/parakeet-model.json", "src/dictation/worker.js",
-    "src/desktop/pdf-print-main.js", "src/pdf-worker.js", "src/session-writer.js", "scripts/install-orion.ps1", "README.md"]) {
+    "src/desktop/pdf-print-main.js", "src/pdf-worker.js", "src/artifacts/preview-worker.js", "src/session-writer.js", "scripts/install-orion.ps1", "README.md"]) {
     assert.ok(paths.includes(path), path);
   }
   assert.ok(!paths.some((path) => /^(?:site\/|eval\/|src\/desktop\/renderer\/|src\/agent\/|node_modules\/)/.test(path)));
@@ -144,6 +144,18 @@ test("the bundled installer verifies the signed archive before installing its ru
   assert.equal(result.status, "installed");
   assert.equal(installs, 1);
   assert.ok(readFileSync(join(directory, APPLICATION)).equals(app.code));
+});
+
+test("the installed preview worker can read a workbook without the checkout's modules", async () => {
+  const { buildXlsx, normalizeSheets } = await import("../src/documents/xlsx-writer.js");
+  const path = join(root, "preview.xlsx");
+  writeFileSync(path, buildXlsx(normalizeSheets([{ rows: [["<installer>"]] }])));
+  const worker = new Worker(join(copy, "src", "artifacts", "preview-worker.js"), { workerData: { kind: "xlsx", path } });
+  try {
+    const [result] = await once(worker, "message");
+    assert.equal(result.problem, undefined);
+    assert.match(Buffer.from(result.body).toString(), /&lt;installer&gt;/);
+  } finally { await worker.terminate(); }
 });
 
 test("bundled search and transfer run in their own workers", async () => {

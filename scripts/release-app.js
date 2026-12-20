@@ -39,6 +39,7 @@ const ENTRY_POINTS = {
   "desktop/main.js": [],
   "desktop/pdf-print-main.js": [],
   "desktop/transfer-worker.js": [],
+  "artifacts/preview-worker.js": [],
   "search-worker.js": [],
   "update/install-release.js": ["INSTALLER_CONTRACT", "installerDownloads", "installRelease"],
 };

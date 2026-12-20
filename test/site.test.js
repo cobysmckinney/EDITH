@@ -988,12 +988,15 @@ test("demo shortcuts open the selected bot’s Tasks and Help without replaying 
 
 test("every demo scenario replays into the renderer's store and finishes", async () => {
   for (const scenario of SCENARIOS) {
-    const { chat, store: current } = await play(scenario.request, "approve");
+    const { chat, store: current, api } = await play(scenario.request, "approve");
     const store = current();
     assert.equal(chat.busy, false, `${scenario.id} finished`);
     assert.equal(chat.prompt, null);
     const turn = Object.values(chat.turns).at(-1);
     assert.ok(turn.finishedAt, `${scenario.id} turn closed`);
+    const history = await api.chats.changes(chat.id);
+    assert.equal(Boolean(turn.hasActions), history.actions.length > 0, "the replay shows receipts when available");
+    assert.deepEqual(history.files, [], "a recording cannot offer a real Undo");
     assert.equal(chat.entries.find((entry) => entry.role === "YOU").text, scenario.request);
     assert.ok(chat.entries.some((entry) => isReplyRole(entry.role) && entry.text.length > 20), `${scenario.id} answered`);
     assert.ok(chat.entries.filter((entry) => entry.role === "STEP").every((step) => step.status === "done"), `${scenario.id} steps done`);
@@ -1014,6 +1017,8 @@ test("a demo approval follows the user's choice", async () => {
   assert.equal(denied.entries.find((entry) => entry.role === "STEP").status, "failed");
   const approved = await play(request, "approve");
   assert.match(approved.chat.entries.findLast((entry) => isReplyRole(entry.role)).text, /Deleted/);
+  assert.notDeepEqual((await waiting.api.chats.changes(denied.id)).actions.map(row => row.state),
+    (await approved.api.chats.changes(approved.chat.id)).actions.map(row => row.state), "receipts follow the approval choice");
 });
 
 test("a demo bot opens one chat of its own", async () => {

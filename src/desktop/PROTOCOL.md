@@ -36,6 +36,9 @@ on `orion:<channel>` and the main process rejects requests from any other frame.
 <!-- BEGIN GENERATED ipc chats: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
 | --- | --- | --- |
+| `changes(chatId)` | `{ actions, files, scope }` | Latest task receipts and retained local file changes for this conversation. The opaque scope binds confirmation to the same conversation. |
+| `undoChange(chatId, scope, id)` | `{ id, undoneAt }` | After confirmation, reverse an eligible file edit or move if the target is unchanged. No paths come from the window. |
+| `clearChanges(chatId, scope)` | count | After confirmation, discard this conversation’s retained restore copies. Does not remove the task evidence. |
 | `list()` | `ChatsView` | Same payload as `chats:status`. |
 | `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once Orion is configured. Up to 24 general sessions can be open, plus one for each specialist. |
 | `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint, quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
@@ -67,6 +70,15 @@ on `orion:<channel>` and the main process rejects requests from any other frame.
 | `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
 | `onEvent(cb)` | unsubscribe fn | Every event (chat events and global events). |
 <!-- END GENERATED ipc -->
+
+### Scheduled runs that need review
+
+`review.list()` returns short summaries and an unreadable count across
+the current tasks. `review.detail(id)` returns the report and errors. The
+action receipts and session id are available only when the saved run's
+job and owner match. `review.mark(id, done)` acknowledges one run or
+undoes its acknowledgement. None of these methods executes a task.
+The chat draft uses the owning bot and waits for the user to send it.
 
 ### Bot chats
 
@@ -505,7 +517,11 @@ The page runs in its own in-memory session with no network
 preload. An HTML artifact is served as written, with a content security
 policy that allows only its own inline scripts and styles; a PDF is shown by
 Chromium's PDF viewer; a presentation or workbook is a preview page without
-scripts that the main process builds from the file (`src/artifacts/`).
+scripts built by a cancellable worker (`src/artifacts/preview-worker.js`).
+The main process confirms display only after the same chat, file and version
+have loaded in a visible native view. A tool without confirmation reports a
+preview request and the saved path. Closing or replacing the page cancels
+its outstanding preview.
 
 Per-chat event `artifact` (see Events) announces one. Global events:
 `artifact-link` `{ url }` when the page tried to open a web link (an http or
@@ -771,7 +787,7 @@ batched per chat). Events without `chatId` are global.
 | `initialize` | `{ commands: [{ command, description, usage, desktop? }] }` the slash commands, everyday ones first, each subcommand after its command. `desktop: false` marks one the app has a control for (or `/exit`): leave it out of the command menu, but still treat it as a command (while a task runs it is refused, not sent as a follow-up). |
 | `meta` | `{ meta: { toolMode, approvalMode, directory, skillCount? }, model }`. Interactive chats always report `auto` in `approvalMode`. `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
 | `state` | `{ phase, busy }` live status line |
-| `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
+| `run-start` / `finished` | `finished: { outcome, done?, hasActions? }` with an outcome such as `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial` or `Paused`. The optional `done` flag records the request to mark this chat done. With `hasActions`, offer Action history on the latest reply. Read the records only when requested. |
 | `message` | `{ entry: { id, role, text, retry? } }` (`YOU`, `ORION`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); `retry: true` on an `ERROR` marks a chat turn that failed (not one that was stopped or paused): while the chat is idle and it is the last message, offer Try again, which submits `/continue` (the ordinary request path, with its own retries). `ORION` is Orion's reply; `EDITH`, which releases before 27.1 sent, means the same (src/ui-roles.js). Render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `ORION` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
 | `follow-up` | `{ status, text }` a follow-up sent while the task runs (`updateTask`). `queued`: show `text` as waiting; a newer `queued` replaces it. `applied`: Orion read it; remove the waiting copy (the same text follows as a `YOU` message). `cancelled`: the task stopped first; remove it and put `text` back in the message box if that is empty. A `finished` with one still waiting does the same, except for outcome `Paused` (the task continues by itself and still reads it). Replayed with the chat; a replayed `cancelled` must not refill the message box. `next: true` marks a note the user handed back with a browser tab while the chat was idle (#848): it waits for the user's next message, not a step of a task, so a `finished` leaves it, and its `applied` comes as that message is sent (the message, notes first, follows as a `YOU` message). |
 | `side` | `{ id, phase, question?, text? }` the answer to a side question (`sideQuestion`). `start` (`question`) opens the answer panel, `delta` (`text`, batched like `append`) adds to it, `done` ends it, `error` (`text`) ends it with a message. `id` is unique within the chat; ignore events whose `id` is not the question shown. Render as safe Markdown in a panel over the message box, never in the conversation. Not replayed (see Replay). |
@@ -780,7 +796,7 @@ batched per chat). Events without `chatId` are global.
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
 | `context-window` | `{ unknown: { providerId, provider, model, assumedTokens } }` when the chat's model does not report its context window and none is saved (Orion assumes `assumedTokens`), or `{ unknown: null }` once it is known. Sent before each of the chat's requests; replayed with the chat. Never a message in the conversation: mark the model picker ("Set context window") and list the model in Settings, Models, where `window.orion.setModelWindow(providerId, model, tokens)` saves it. |
-| `continuation` | `{ continuation: { objective, outcome } }` or `{ continuation: null }`: the unfinished task the chat's next message continues (`objective` at most 200 characters; `outcome` such as `Stopped`, `Needs attention`, `Partial`), or none when the next message starts a new task. While the chat is idle, show `Continuing: <objective>` above the message box with "Start a new task instead", which submits `/task new`. Replayed with the chat. |
+| `continuation` | `{ continuation: { objective, outcome, manual? } }` or `{ continuation: null }`. The unfinished task has an objective of at most 200 characters and an outcome such as `Stopped` or `Partial`. The next message normally continues it, with `/task new` to start over. After an incoming report, `manual: true` offers **Resume previous task** (`/continue`) and a plain reply starts a new task. Replayed with the chat. |
 | `usage` | `{ text, sessionText }` |
 | `turn-files` | `{ files: [{ id, name, folder, kind }], more }` just before a run's `finished`, when its tools reported files they wrote. `kind`: `created`, `changed`, `moved`, `copied` or `saved` (a document `web_fetch` or Graph downloaded). At most 20 files; `more` counts the rest. List them under the finished reply as plain text with "Show in folder" (`revealFile(chatId, id)`); the paths stay in the main process. |
 | `open-help` | `{ topic, query }` `/help` or `/docs [topic]` was typed: show the Help page on `topic` (an id from `help.topics()`, or `null`) and search for `query` (`''` when a topic matched). Nothing is added to the conversation. Not replayed. |
@@ -943,6 +959,9 @@ in main.
 <!-- BEGIN GENERATED ipc index: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Channel | Arguments checked in the preload and in main | Refused as |
 | --- | --- | --- | --- |
+| `chats.changes(chatId)` | `chats:changes` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.undoChange(chatId, scope, id)` | `chats:undo-change` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `scope`: text of at most 160 characters, not blank; `id`: text of at most 64 characters, not blank | Invalid change. |
+| `chats.clearChanges(chatId, scope)` | `chats:clear-changes` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `scope`: text of at most 160 characters, not blank | Invalid conversation. |
 | `chats.list()` | `chats:list` | none | |
 | `chats.create({ title?, activate? = true })` | `chats:create` | none | |
 | `chats.close(chatId)` | `chats:close` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
@@ -1060,6 +1079,9 @@ in main.
 | `learning.decide(botId, suggestionId, decision, text?, revision?)` | `learning-suggestion` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `suggestionId`: text; `decision`: `'approve'` or `'reject'`; `text`: `null` or text (default `null`); `revision`: text of 64 to 64 characters (optional); `text` other than `null` only when `decision` is `'approve'` | Invalid suggestion. |
 | `learning.source(botId, name)` | `learning-source` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text | Invalid skill. |
 | `learning.edit(botId, name, text, version, revision?)` | `learning-edit` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text; `text`: text; `version`: a safe integer; `revision`: text of 64 to 64 characters (optional) | Invalid skill edit. |
+| `review.list()` | `review-list` | none | |
+| `review.detail(id)` | `review-detail` | `id`: text of at most 160 characters, not blank | Invalid run. |
+| `review.mark(id, done)` | `review-mark` | `id`: text of at most 160 characters, not blank; `done`: a boolean | Invalid review. |
 | `schedule()` | `schedule` | none | |
 | `createScheduledTask(fields)` | `schedule-create` | none | |
 | `scheduleAction(id, action, payload = null)` | `schedule-action` | `id`: text; `action`: text | Invalid scheduled task action. |

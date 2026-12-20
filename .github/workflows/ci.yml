@@ -181,6 +181,10 @@ jobs:
         env:
           ORION_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\orion-desktop-screenshots
         run: npm run test:desktop -- --setup --os-focus
+      - name: Review scheduled runs, undo a file change and preview a schedule
+        env:
+          ORION_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\orion-desktop-screenshots
+        run: npm run test:desktop -- --review
       # axe-core on every screen of the built demo, which is the renderer
       # replaying recorded runs, in both themes, at 200% zoom and by keyboard
       # (#759). Offline: the demo is served from the checkout on 127.0.0.1.

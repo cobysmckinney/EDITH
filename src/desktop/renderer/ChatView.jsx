@@ -104,13 +104,20 @@ function useFirstMessage(count, latest) {
 
 // onRetry: Try again on the last message, when it is a failed request and
 // the chat is idle (null otherwise). onHelp: opens a Help topic.
-const Conversation = memo(function Conversation({ groups, latest, turns, currentTurn, phase, phaseSince, needsUser, reasoning, onLearnedAction, onRevealFile, onOpenArtifact, author, onRetry, onHelp }) {
+const Conversation = memo(function Conversation({ groups, latest, turns, currentTurn, phase, phaseSince, needsUser, reasoning, onLearnedAction, onRevealFile, onOpenArtifact, onHistory, author, onRetry, onHelp }) {
   const first = useFirstMessage(groups.length, latest);
   // A run that has produced nothing yet still shows its live status.
   const waitingTurn = currentTurn && turns[currentTurn] && !turns[currentTurn].finishedAt &&
     !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
   const lastPart = new Map();
-  groups.forEach((group, index) => { if (group.turnId) lastPart.set(group.turnId, index); });
+  // A verification notice can follow the last reply. Its task is still the
+  // one whose evidence the main process holds.
+  let lastReply = -1;
+  groups.forEach((group, index) => {
+    if (!group.turnId) return;
+    lastPart.set(group.turnId, index);
+    lastReply = index;
+  });
   return <div id="messages" role="group" aria-label="Messages">
     {groups.map((group, index) => {
       if (index < first) return <div key={`earlier-${index}`} className="earlier-message" aria-hidden="true" />;
@@ -120,6 +127,7 @@ const Conversation = memo(function Conversation({ groups, latest, turns, current
         : turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };
       const active = group.turnId === currentTurn && !turn.finishedAt;
       return <Turn key={`${group.turnId}-${group.entries[0].id}`} entries={group.entries} turn={turn}
+        onHistory={!active && turn.hasActions && index === lastReply ? onHistory : null}
         needsUser={active && needsUser} phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} author={author} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} />;
     })}
     {waitingTurn && <Turn key={`${currentTurn}-waiting`} entries={NO_ENTRIES} turn={waitingTurn} needsUser={needsUser} phase={phase} phaseSince={phaseSince} showReasoning={reasoning} author={author} />}
@@ -146,11 +154,13 @@ function QueuedFollowUp({ followUp, reader = BRAND }) {
 
 // The unfinished task the next message continues, over the message box, with
 // a way to start a new task instead (/task new).
-function ContinuingChip({ continuation, onNewTask }) {
+function ContinuingChip({ continuation, onNewTask, onResume }) {
   if (!continuation) return null;
   return <div className="continuing-chip hstack" role="status">
-    <span className="continuing-text" title={continuation.objective}>Continuing: {continuation.objective}</span>
-    <button type="button" className="link-button" onClick={onNewTask}>Start a new task instead</button>
+    <span className="continuing-text" title={continuation.objective}>{continuation.manual ? 'Earlier task' : 'Continuing'}: {continuation.objective}</span>
+    {continuation.manual
+      ? <button type="button" className="link-button" onClick={onResume}>Resume previous task</button>
+      : <button type="button" className="link-button" onClick={onNewTask}>Start a new task instead</button>}
   </div>;
 }
 
@@ -208,6 +218,8 @@ function ChatMenu({ bot, summary, busy, usage, showUsage, activityOpen, conversa
       {!bot && <MenuItem id="rename-chat" onClick={act(onRename)}>
         <Icon name="pencil" size={16} /><span>Rename conversation</span></MenuItem>}
       <span className="header-menu-sep" role="separator" />
+      <MenuItem id="action-history" onClick={act(() => actions.navigate('action-history'))}>
+        <Icon name="undo" size={16} /><span>Action history</span></MenuItem>
       <MenuItem id="activity-toggle" aria-controls="activity" aria-expanded={activityOpen}
         onClick={act(onToggleActivity)}><Icon name="pulse" size={16} /><span>Activity and diagnostics</span></MenuItem>
       <MenuItem id="usage-item" onClick={act(onOpenUsage)}>
@@ -316,6 +328,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prof
   const onLearnedAction = useCallback((entry, action) => actions.learnedAction?.(chat.id, entry, action), [chat.id]);
   const onOpenArtifact = useCallback(id => actions.openArtifact?.(chat.id, id), [chat.id]);
   const onRevealFile = useCallback(fileId => actions.revealFile?.(chat.id, fileId), [chat.id]);
+  const onHistory = useCallback(() => actions.navigate('action-history'), [actions]);
   // Try again repeats a failed task through /continue: the ordinary request
   // path, so its retries are the only ones (no second retry budget).
   const retry = useCallback(() => actions.submit(chat.id, '/continue', []).catch(error => actions.report(error, chat.id)), [chat.id]);
@@ -451,7 +464,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prof
         <Conversation key={chat.hydrated} latest={atBottom}
           groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
           needsUser={Boolean(chat.prompt || summary?.browserWait || summary?.browserPaused)} onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} author={bot?.name}
-          onRetry={busy || waiting ? null : retry} onHelp={onHelp} />
+          onHistory={busy || waiting ? null : onHistory} onRetry={busy || waiting ? null : retry} onHelp={onHelp} />
         </SpeakingBot.Provider>
         </ErrorBoundary>
         <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
@@ -466,7 +479,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prof
       <StuckStop phase={chat.phase} busy={busy} onForceQuit={actions.forceQuit} />
       {/* Not a live region: the window's one (Announcer.jsx) says when a reply starts, needs an answer, ends or fails (#759). */}
       <div id="status" className={activeTurn || !phaseText ? 'sr-only' : 'status-line truncate'} aria-hidden={activeTurn ? 'true' : undefined}>{phaseText}</div>
-      {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', []).catch(report)} />}
+      {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onResume={() => actions.submit(chat.id, '/continue', []).catch(report)} onNewTask={() => actions.submit(chat.id, '/task new', []).catch(report)} />}
       <div className="composer-dock">
         <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} answering={Boolean(chat.prompt)} commands={chat.commands} sentHistory={sentHistory} saved={savedDraft}
           onUnsent={(text, attached) => actions.restoreUnsent(chat.id, text, attached)}

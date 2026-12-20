@@ -191,6 +191,15 @@ async function runOnce(task, runIndex, options, context) {
     let record = message.type === "result" ? { ...base, ...message.result, ...(message.timedOut ? { pass: false, error_kind: "timeout" } : {}) }
       : { ...base, pass: false, false_success: false, error_kind: message.error_kind ?? "error" };
     if (message.exitForced) record.exit_forced = true;
+    if (model && task.forgetBeforePrompt && record.checks) {
+      const seeded = Boolean(model.stats.seedSeen);
+      const forgotten = model.stats.rounds > 0 && !model.stats.staleSeen;
+      Object.assign(record.checks, { memory_present_before: seeded, memory_absent_after: forgotten });
+      if (record.pass && (!seeded || !forgotten)) {
+        record.pass = false;
+        record.false_success = true;
+      }
+    }
     // Every request the scripted model saw came through Orion's own
     // openai SDK client: the harness adds no HTTP client of its own.
     if (model && model.stats.requests !== model.stats.sdkRequests) {

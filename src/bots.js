@@ -17,6 +17,7 @@
 import { readFileSync, rmSync, readdirSync, statSync } from "node:fs";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
 import { knowledgeRoot } from "./bot-knowledge.js";
+import { pruneFileChanges } from "./file-undo-store.js";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
@@ -265,6 +266,7 @@ export function deleteBot(id, check) {
   const bot = requireBot(id);
   const root = knowledgeRoot(id);
   const removed = removeScheduledJob(id, check ?? botRemovalCheck(bot));
+  pruneFileChanges({ botId: id });
   for (const store of botStores(id)) withStoreLock(store.path(), store.remove);
   removeTreeSync(historyDirectory(id));
   withStoreLock(root, () => removeTreeSync(root));
@@ -275,6 +277,7 @@ export async function deleteBotAsync(id, check) {
   const bot = requireBot(id);
   const root = knowledgeRoot(id);
   const removed = await removeScheduledJobAsync(id, check ?? botRemovalCheck(bot));
+  pruneFileChanges({ botId: id });
   for (const store of botStores(id)) await withStoreLockAsync(store.path(), store.remove);
   // Wait for any pending save. The job is gone, so later saves are
   // refused and we can remove large libraries without holding the lock.
@@ -546,7 +549,8 @@ export function readRunSummary(id, stem) {
   const run = readRunRecord(id, stem);
   if (!run) return null;
   return { started: run.started, finished: run.finished, outcome: run.outcome, session: run.session,
-    report: run.report.slice(0, RUN_VIEW_REPORT_CHARS), errors: run.errors };
+    report: run.report.slice(0, RUN_VIEW_REPORT_CHARS), errors: run.errors,
+    ...(run.approval && { approval: run.approval }), ...(run.coverage && { coverage: run.coverage }) };
 }
 
 // Combine the bot's own runs with its tasks. Run records stay with their

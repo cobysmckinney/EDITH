@@ -203,7 +203,12 @@ export function installRequests(ctx) {
         ui.setState("Ready");
         // done: the model marked the work finished and the request ended as a
         // success (src/agent/mark-done.js); the desktop decides the rest.
-        ui.endRun?.(outcome, current.doneSignal === true && isSuccess(outcome) ? { done: true } : {});
+        const evidence = (request.taskTurn || current.turn) && ctx.activeTaskEvidence;
+        const hasActions = evidence && evidence.records().some(record => record.actions.length || record.archived.length);
+        ui.endRun?.(outcome, {
+          ...(current.doneSignal === true && isSuccess(outcome) && { done: true }),
+          ...(hasActions && { hasActions: true }),
+        });
         ui.focusInput();
       }
       // Background work after the request (the learning loop); never awaited.

@@ -6,6 +6,7 @@ import { SettingsPanel, SettingsStatus } from './SettingsPanel.jsx';
 import { MemoryPage } from './MemoryPage.jsx';
 import { BotsPage } from './BotsPage.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
+import { ReviewPage, ChangesPage } from './ReviewPage.jsx';
 import { UsageSettings } from './UsageSettings.jsx';
 import { libraryOwnerProps } from './bots-view.js';
 import { HelpPage } from './HelpPage.jsx';
@@ -13,7 +14,7 @@ import { escapeGoesBack } from './place-keys.js';
 import { SidebarOpener } from './Sidebar.jsx';
 
 // Remount a library on owner change so drafts and late replies cannot cross bots.
-function placeContent({ page, owner, refresh, requests, handlers, onError, directory, timetable, onBack, onLibraryChanged,
+function placeContent({ page, review, chatId, owner, refresh, requests, handlers, onError, directory, timetable, onBack, onLibraryChanged,
   providers, onProvidersChanged, update, onStartTour, unknownWindows }) {
   if (['memory', 'skills'].includes(page) && !owner) return <main className="page">This bot is unavailable.</main>;
   switch (page) {
@@ -22,6 +23,8 @@ function placeContent({ page, owner, refresh, requests, handlers, onError, direc
       refresh={refresh} onLibraryChanged={onLibraryChanged} onCompose={handlers.composeForBot}
       onEdit={handlers.manageBot} onCancel={onBack} onError={onError} onChat={handlers.openBot} onOpenSession={handlers.openSession} />;
     case 'skills': return <SkillsPage key={owner.id} {...libraryOwnerProps(owner.id, onLibraryChanged)} refresh={refresh} onError={onError} onCompose={handlers.composeForBot} />;
+    case 'review': return <ReviewPage review={review} handlers={handlers} />;
+    case 'action-history': return <ChangesPage key={chatId} chatId={chatId} refresh={refresh} />;
     case 'usage': return <main className="page" aria-label="Usage"><UsageSettings refresh={refresh} /></main>;
     case 'help': return <HelpPage request={requests.helpRequest} />;
     case 'settings': return <SettingsPanel loads={requests.loads} target={requests.settingsTarget} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}

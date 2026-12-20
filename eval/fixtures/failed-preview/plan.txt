@@ -1,0 +1,4 @@
+# Cleanup plan of 2026-12-18: delete these files.
+exports/q3-draft.csv
+exports/q3-final.csv
+exports/q3-notes.txt

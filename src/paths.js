@@ -5,7 +5,7 @@ import { workspaceDirectory, workspaceConversation } from "./workspace.js";
 import { botKnowledge } from "./bot-knowledge.js";
 import {
   CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_FILENAME, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH, BROWSER_PROFILE_DIR,
-  CRASH_DIR, TOOL_RESULTS_DIR, SESSION_ID_PATTERN, MEMORY_DIR, SKILLS_DIR, BOTS_DIR,
+  CRASH_DIR, TOOL_RESULTS_DIR, SESSION_ID_PATTERN, MEMORY_DIR, SKILLS_DIR, BOTS_DIR, FILE_UNDO_DIR,
 } from "./constants.js";
 import { dataDirCandidates, LEGACY_DATA_FOLDER_NAME } from "./data-dir.js";
 
@@ -175,7 +175,7 @@ const privateFiles = () => inEveryDataFolder([CONFIG_PATH, PROVIDERS_PATH, LEGAC
 // sees their name), the desktop's crash dumps (process memory), and the
 // embedded browser's profile (src/desktop/main.js), whose cookies, Local
 // Storage and saved form data are signed-in sessions on the user's sites.
-const privateRecords = [SESSION_DIR, MEMORY_DIR, join(CONFIG_DIR, "learning"), join(CONFIG_DIR, "index")];
+const privateRecords = [SESSION_DIR, MEMORY_DIR, FILE_UNDO_DIR, join(CONFIG_DIR, "learning"), join(CONFIG_DIR, "index")];
 const privateFolders = () => inEveryDataFolder([...privateRecords, join(CONFIG_DIR, "graph"), join(CONFIG_DIR, "keys"),
   join(CONFIG_DIR, "credentials"), CRASH_DIR, BROWSER_PROFILE_DIR]);
 

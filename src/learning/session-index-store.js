@@ -9,9 +9,9 @@ import { atomicWrite } from "./skill-store.js";
 
 export const INDEX_DIR = join(CONFIG_DIR, "index");
 export const INDEX_PATH = join(INDEX_DIR, "sessions.json");
-// 3: documents record the chat owner and scheduled job. Rebuild older
-// indexes, which cannot distinguish Orion's conversations from other bots'.
-export const INDEX_VERSION = 3;
+// 4: both titles and their term counts are redacted. Older caches can
+// contain unredacted copies even when the session file did not change.
+export const INDEX_VERSION = 4;
 
 // The parsed index, kept while the file's identity, size and modification
 // time are unchanged: it can hold tens of megabytes, and every search and
@@ -40,6 +40,9 @@ function loadIndex() {
       cached = { key, index: data };
       return data;
     }
+    // A search by a bot with no sessions may never write a replacement.
+    // Drop the old unredacted cache even in that case.
+    if (data?.version < INDEX_VERSION && fileKey() === key) rmSync(INDEX_PATH, { force: true });
   } catch {}
   return null;
 }

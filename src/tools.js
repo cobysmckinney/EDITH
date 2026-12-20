@@ -1,5 +1,6 @@
 import { fileRevision } from "./file-writes.js";
 import { writeDocumentBytes, writeFileBytesSync } from "./file-destination.js";
+import { beforeFileChange, rememberFileChange } from "./file-undo.js";
 import { readFileSync, statSync, lstatSync, realpathSync } from "node:fs";
 import {
   SHELL_TOOL_NAME, DEFAULT_READ_MAX_LINES,
@@ -41,6 +42,13 @@ const readCache = new Map();
 // whatever folder the chat works in.
 function editResult(fullPath, extra) {
   return { path: fullPath, ...extra };
+}
+
+function unchangedEdit(fullPath) {
+  return editResult(fullPath, {
+    action: "unchanged",
+    note: "The replacement text is identical to the existing text, so the file was left alone.",
+  });
 }
 
 function readRange(args) {
@@ -256,12 +264,13 @@ function matchEol(oldStr, eol) {
 // An edit_file error returned before any write began is a clean refusal: the
 // file was not touched, so the call is marked not_executed and a linked batch
 // row stays open for a corrected call. A failure during the write is not.
-export function editFileTool(args = {}, { signal } = {}) {
+export function editFileTool(args = {}, context = {}) {
+  const { signal } = context;
   const plan = {};
   const result = prepareEdit(args, plan);
   if (result.error) return { ...result, not_executed: true };
   if (!plan.write) return result;
-  const { target, bytes, previous } = plan.write;
+  const { target, bytes, previous, originalBytes } = plan.write;
   // Retry only the planned write. Recomputing the edit could apply it to
   // different text if another program saved the file while we waited.
   const failed = error => {
@@ -269,7 +278,10 @@ export function editFileTool(args = {}, { signal } = {}) {
     return editResult(result.path, { error: error.message });
   };
   // Agent calls have a signal and can yield to other chats or be stopped.
-  if (signal) return writeDocumentBytes(target, bytes, previous, signal).then(() => result, failed);
+  if (signal) {
+    const change = originalBytes && beforeFileChange(context, result.path, originalBytes);
+    return writeDocumentBytes(target, bytes, previous, signal).then(() => rememberFileChange(change, result), failed);
+  }
   // Direct callers without a request keep the synchronous interface.
   try {
     writeFileBytesSync(target, bytes, previous);
@@ -340,7 +352,9 @@ function prepareEdit(args, plan) {
         return editResult(fullPath, { error: "File already exists. Whole-file replacement requires overwrite:true and expected_revision from read_file. Use nonempty old_str for an exact edit." });
       }
       const replacementBytes = encode(normalizeText(args.new_str));
-      plan.write = { target: writePath, bytes: replacementBytes, previous };
+      // An atomic rewrite would invalidate the last undoable file identity.
+      if (replacementBytes.equals(originalBytes)) return unchangedEdit(fullPath);
+      plan.write = { target: writePath, bytes: replacementBytes, previous, originalBytes };
       return editResult(fullPath, { action: "file_overwritten", bytes_before: originalBytes.length, bytes_written: replacementBytes.length, revision: fileRevision(replacementBytes) });
     }
     const normalizedOld = normalizeText(oldStr);
@@ -370,15 +384,10 @@ function prepareEdit(args, plan) {
       : original.replace(normalizedOld, () => newStr);
     const firstIndex = original.indexOf(normalizedOld);
 
-    if (replacement === original) {
-      return editResult(fullPath, {
-        action: "unchanged",
-        note: "The replacement text is identical to the existing text, so the file was left alone.",
-      });
-    }
+    if (replacement === original) return unchangedEdit(fullPath);
 
     const replacementBytes = encode(replacement);
-    plan.write = { target: writePath, bytes: replacementBytes, previous };
+    plan.write = { target: writePath, bytes: replacementBytes, previous, originalBytes };
 
     const linesBefore = original.split("\n").length;
     const linesAfter = replacement.split("\n").length;

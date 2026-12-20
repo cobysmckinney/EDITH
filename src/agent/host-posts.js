@@ -41,6 +41,8 @@ export function postedLabel(message) {
 
 const isPost = (note, reply) => postedLabel(note) !== null && reply?.role === "assistant" && !reply.tool_calls?.length;
 
+export const endsWithPost = history => isPost(history?.at(-2), history?.at(-1));
+
 // Where the run of posts that ends the conversation begins (its length when
 // the conversation does not end with a post).
 function unansweredPostsStart(conversation) {
@@ -73,21 +75,26 @@ export function installHostPosts(ctx) {
     // Save the last identified post with its messages. If the host stops
     // before it records delivery, it can recognize the post after /resume.
     // The id is never part of either message sent to the model.
-    const { openTask, lastPostId } = ctx;
-    ctx.openTask = null;
+    // Keep the unfinished task available to /continue. Its trailing report
+    // tells continuation.js to require an explicit choice, even on resume.
+    const { lastPostId } = ctx;
     if (id != null) ctx.lastPostId = id;
     let saved;
     try { saved = ctx.persistIdle(next); }
     finally {
-      if (!saved) { ctx.openTask = openTask; ctx.lastPostId = lastPostId; }
+      if (!saved) ctx.lastPostId = lastPostId;
     }
     if (!saved) return false;
-    ctx.publishContinuation();
+    // A quota reset must not restart the earlier task behind the new report.
+    // Until the post is saved, the promised automatic resume stands.
+    const cancelledResume = ctx.cancelPendingResume();
     // In place: the conversation stays the same array for everything that holds it.
     ctx.conversation.splice(from, keepFrom - from);
     ctx.conversation.push(...post);
+    ctx.publishContinuation();
     if (ui.viewMode === "splash") ui.enterConversation();
     ui.message(label, text);
+    if (cancelledResume) ui.message("SYSTEM", "A new report arrived, so the paused task will not continue automatically. Use /continue to resume it.");
     return true;
   }
 

@@ -28,7 +28,7 @@ const oauth = await import("../src/graph/oauth.js");
 const { createTokenStore, accountSummary, GRAPH_DIR } = await import("../src/graph/token-store.js");
 const { createGraphSession, SignInRequired } = await import("../src/graph/session.js");
 const { openInBrowser } = await import("../src/graph/open-browser.js");
-const { buildGraphRequest, sendGraphRequest, localTimeZone, CONTENT_NOTE } = await import("../src/graph/request.js");
+const { buildGraphRequest, sendGraphRequest, localTimeZone, mayHaveBeenApplied, CONTENT_NOTE } = await import("../src/graph/request.js");
 const { graphApprovalDetail, graphTargetsCurrent } = await import("../src/graph/approval.js");
 const { createGraphConnection } = await import("../src/graph/connection.js");
 const { createGraphFeature } = await import("../src/features/msgraph.js");
@@ -1823,6 +1823,97 @@ test("Graph errors: what was refused, what may have happened, and when to retry"
   assert.equal(crashed.outcome_unknown, true);
   assert.match(crashed.note, /may have been applied/);
   assert.match(crashed.error, /504: upstream timeout/);
+});
+
+// One rule decides whether a failed write may have been applied, for a single
+// request and for each request inside a $batch.
+test("a 408 or 5xx leaves a write uncertain, alone or in a batch; other refusals did nothing", async () => {
+  const uncertain = [408, 500, 502, 503, 504];
+  const refused = [400, 403, 404, 409, 412, 422, 429];
+  const write = { method: "PATCH", path: "/me/messages/A", body: { isRead: true } };
+  const batchOf = (inner) => ({ method: "POST", path: "/$batch", body: { requests: [{ id: "w", ...inner }] } });
+  const single = async (args, status) => sendGraphRequest(args, { session: fakeSession(),
+    fetch: fakeGraph(json({ error: { code: "x", message: "failed" } }, status)).fetch });
+  const inside = async (args, status) => sendGraphRequest(batchOf({ method: args.method, url: args.path, body: args.body }), { session: fakeSession(),
+    fetch: fakeGraph(json({ responses: [{ id: "w", status }] })).fetch });
+  const read = { method: "GET", path: "/me/messages/A" };
+  for (const status of uncertain) {
+    assert.equal(policy.classifyGraphRequest(write).effect !== "read", true);
+    const alone = await single(write, status);
+    assert.equal(alone.outcome_unknown, true, `single ${status}`);
+    assert.equal(alone.not_executed, undefined, `single ${status}`);
+    assert.match(alone.note, /may have been applied/);
+    const batched = await inside(write, status);
+    assert.equal(batched.outcome_unknown, true, `batch ${status}`);
+    assert.match(batched.error, /Do not repeat the whole batch/);
+    assert.equal(batched.batch.failed, 1);
+    // The same status on a read changes nothing, so nothing is uncertain.
+    const readAlone = await single(read, status);
+    assert.equal(readAlone.outcome_unknown, undefined, `read ${status}`);
+    assert.equal(readAlone.not_executed, undefined, `read ${status}`);
+    const readBatched = await inside(read, status);
+    assert.equal(readBatched.outcome_unknown, undefined, `batched read ${status}`);
+    assert.ok(readBatched.error);
+  }
+  for (const status of refused) {
+    const alone = await single(write, status);
+    assert.equal(alone.not_executed, true, `single ${status}`);
+    assert.equal(alone.outcome_unknown, undefined, `single ${status}`);
+    const batched = await inside(write, status);
+    assert.equal(batched.outcome_unknown, undefined, `batch ${status}`);
+    assert.equal(batched.batch.failed, 1);
+  }
+  assert.equal(mayHaveBeenApplied(408), true);
+  assert.equal(mayHaveBeenApplied(499), false);
+  assert.equal(mayHaveBeenApplied(500), true);
+  assert.equal(mayHaveBeenApplied(429), false);
+});
+
+test("a batch whose own answer is a 408 or 5xx is uncertain when it holds a write and not when it only reads", async () => {
+  const mixed = { method: "POST", path: "/$batch", body: { requests: [
+    { id: "r", method: "GET", url: "/me/messages" }, { id: "w", method: "PATCH", url: "/me/messages/A", body: { isRead: true } }] } };
+  const reads = { method: "POST", path: "/$batch", body: { requests: [{ id: "r", method: "GET", url: "/me/messages" }] } };
+  for (const status of [408, 503]) {
+    const fetch = fakeGraph(json({ error: { code: "Timeout", message: "slow" } }, status)).fetch;
+    assert.equal((await sendGraphRequest(mixed, { session: fakeSession(), fetch })).outcome_unknown, true, `mixed ${status}`);
+    assert.equal((await sendGraphRequest(reads, { session: fakeSession(), fetch })).outcome_unknown, undefined, `reads ${status}`);
+  }
+});
+
+test("only what is known not to have run is safe to send again", async () => {
+  const write = { method: "POST", path: "/me/sendMail", body: { message: { subject: "Hi" } } };
+  // Throttled: nothing ran, and Retry-After says when to try.
+  const throttled = fakeGraph(json({ error: { code: "TooManyRequests", message: "slow down" } }, 429, { "retry-after": "5" }));
+  const slow = await sendGraphRequest(write, { session: fakeSession(), fetch: throttled.fetch });
+  assert.deepEqual([slow.not_executed, slow.retry_after_seconds, slow.outcome_unknown], [true, 5, undefined]);
+  assert.equal(throttled.requests.length, 1, "a refused write is not resent on its own");
+  // A server failure or timeout: the request is.
+  for (const answer of [json({ error: { code: "x", message: "y" } }, 503, { "retry-after": "5" }), json({}, 408)]) {
+    const graph = fakeGraph(answer);
+    const result = await sendGraphRequest(write, { session: fakeSession(), fetch: graph.fetch });
+    assert.equal(result.outcome_unknown, true);
+    assert.equal(graph.requests.length, 1);
+  }
+  // A dropped connection after sending is uncertain; one that never left is safe; a read never matters.
+  const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+  const dropped = await sendGraphRequest(write, { session: fakeSession(), fetch: fakeGraph(timeout).fetch });
+  assert.equal(dropped.outcome_unknown, true);
+  const refusedAddress = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }) });
+  const never = await sendGraphRequest(write, { session: fakeSession(), fetch: fakeGraph(refusedAddress).fetch });
+  assert.equal(never.not_executed, true);
+  assert.equal(never.outcome_unknown, undefined);
+  const readTimeout = await sendGraphRequest({ path: "/me/messages" }, { session: fakeSession(), fetch: fakeGraph(timeout).fetch });
+  assert.equal(readTimeout.outcome_unknown, undefined);
+  assert.equal(readTimeout.not_executed, undefined);
+  // A 401 ran nothing: the same bytes go once more with a renewed token, and only once.
+  const expired = fakeGraph(json({}, 401), json({}, 202));
+  const renewed = await sendGraphRequest(write, { session: fakeSession(), fetch: expired.fetch });
+  assert.equal(renewed.status, 202);
+  assert.deepEqual(expired.requests.map((request) => request.body), [expired.requests[0].body, expired.requests[0].body]);
+  const stillRefused = fakeGraph(json({}, 401));
+  const refused = await sendGraphRequest(write, { session: fakeSession(), fetch: stillRefused.fetch });
+  assert.equal(stillRefused.requests.length, 2);
+  assert.equal(refused.not_executed, true);
 });
 
 // ---------------------------------------------------------------------------

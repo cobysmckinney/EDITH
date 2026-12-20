@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { createDesktopUI } from "./ui.js";
 import { loadSession as loadSavedSession, sessionTitle, savedSessionInfo, updateSavedConversation, sessionExists, deleteSession as deleteSavedSession } from "../sessions.js";
 import { sameFile } from "../paths.js";
+import { clearFileChanges } from "../file-undo.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { parseSetting } from "../settings-registry.js";
 import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN } from "./ids.js";
@@ -1183,6 +1184,7 @@ export function createChatManager(options) {
     if (chat.background) throw new Error(BACKGROUND_BUSY);
     if (isWorking(chat) || chat.ui.prompting || chat.starting || chat.opening) throw new Error("Finish or stop the task before deleting this conversation.");
     const sessionId = reopenSessionOf(chat);
+    const conversationId = chat.agent?.conversationId;
     if (activeChatId === chat.id) showNewChat(chat);
     const listed = sessionId ? historyEntryOf(sessionId, chat.agent?.conversation.length ? chat.agent.conversationId : null) : null;
     const ids = sessionId ? [...new Set([...(listed?.ids ?? []), sessionId])] : [];
@@ -1192,6 +1194,8 @@ export function createChatManager(options) {
     for (const id of ids) {
       try { if (sessionExists(id)) deleteSavedSession(id); } catch { failed.push(id); }
     }
+    // An unsaved conversation has no session deletion to drop its backups.
+    if (!listed && conversationId) await clearFileChanges({ botId: null, conversationId });
     recordChat("delete");
     if (failed.length) throw new Error("The conversation closed but could not be deleted. Try again after any other Orion windows using it have closed.");
     return { deleted: true, activeChatId: closed.activeChatId };

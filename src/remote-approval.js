@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { credentialStamp } from "./credentials.js";
 import { readHosts, resolveTargets } from "./hosts.js";
+import { remoteTargetField } from "./features/session-fields.js";
 
 const approvals = new WeakMap();
 const refused = error => ({ blocked: { error, not_executed: true } });
@@ -38,13 +39,7 @@ function draftTarget(text) {
 }
 
 export const remoteSession = {
-  field: "remoteTarget",
-  validate(value, { taskId }) {
-    if (!taskId || value?.taskId !== taskId || typeof value.target !== "string" || !value.target || value.target.length > 512) {
-      throw new Error("Invalid remote target for this task.");
-    }
-    return { taskId, target: value.target };
-  },
+  ...remoteTargetField,
   save: state => state?.scope ?? null,
   restore(state, value, { taskId }) {
     state.scope = taskId && value?.taskId === taskId ? value : null;

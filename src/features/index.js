@@ -138,6 +138,8 @@
 //                the frame's task evidence.
 //   session:     per-task state saved with sessions and recovery checkpoints,
 //                optional: { field, validate, save, restore }.
+//                Declare field, validate and keepNewest in session-fields.js
+//                so session readers can use them without loading the tools.
 //     field:     top-level session field name, e.g. "taskBatch"
 //     validate(value, { taskId }) → normalized value; throws when invalid.
 //                Only called for a present (non-null) value; taskId is the
@@ -487,45 +489,13 @@ export function notifyFeatureEvidence(states = {}, evidence, context = {}) {
 
 const sessionFeatures = () => FEATURES.filter((feature) => feature.session);
 
-// The features' validated session fields from an untrusted payload
-// ({ field: value | null }); throws when a present value is invalid.
-export function validateFeatureSessionFields(payload = {}, taskId) {
-  const fields = {};
-  for (const { session } of sessionFeatures()) {
-    const value = payload[session.field];
-    fields[session.field] = value == null ? null : session.validate(value, { taskId });
-  }
-  return fields;
-}
+export { validateFeatureSessionFields, pickFeatureSessionFields, featureSessionKeepFields, featureSessionKeepKey } from "./session-fields.js";
 
 // The features' session fields of one agent ({ field: value | null }).
 export function featureSessionFields(states = {}) {
   const fields = {};
   for (const feature of sessionFeatures()) fields[feature.session.field] = feature.session.save(states[feature.name]) ?? null;
   return fields;
-}
-
-// The features' fields copied from a loaded session, as they were saved.
-export function pickFeatureSessionFields(saved = {}) {
-  const fields = {};
-  for (const { session } of sessionFeatures()) fields[session.field] = saved[session.field];
-  return fields;
-}
-
-// The session fields featureSessionKeepKey reads: a listing carries them.
-export function featureSessionKeepFields() {
-  return sessionFeatures().filter(({ session }) => typeof session.keepNewest === "function").map(({ session }) => session.field);
-}
-
-// A key for a saved session whose newest recovery record must be kept (see
-// `keepNewest` above), or null. saved: a session or its listed metadata.
-export function featureSessionKeepKey(saved = {}) {
-  for (const { session } of sessionFeatures()) {
-    const value = saved[session.field];
-    if (value == null || typeof session.keepNewest !== "function") continue;
-    try { if (session.keepNewest(value)) return `${session.field}:${JSON.stringify(value)}`; } catch { /* not kept */ }
-  }
-  return null;
 }
 
 // Restores (or, with no saved fields, clears) each feature's per-task state.

@@ -18,6 +18,7 @@ import {
 import { createChatReviewer } from "../bot-chat-review.js";
 import { readJobs, SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool, jobModeFromChat, newJobApproval } from "../schedule.js";
 import { removeScheduledJob } from "../scheduler.js";
+import { botChatField } from "./session-fields.js";
 import { toolDefinition as definition, param } from "./tool-definition.js";
 
 const SCHEDULE_HELP = "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), " +
@@ -259,14 +260,9 @@ export default {
   // The bound bot's id is saved with the conversation. The binding itself
   // belongs to the chat (the host sets it), so nothing is restored from it.
   session: {
-    field: "botChat",
-    // A pointer, not history: a malformed one is dropped, and the
-    // conversation still loads.
-    validate: (value) => (isBotId(value) ? value : null),
+    ...botChatField,
     save: (state) => state?.botId ?? null,
     restore() {},
-    // The newest conversation of an existing bot's chat is never pruned.
-    keepNewest(value) { try { return Boolean(findBot(value)); } catch { return true; } },
   },
   group: {
     id: "bots",

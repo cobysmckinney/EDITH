@@ -48,6 +48,8 @@ Two approaches per stuck thread, then mark it deferred and continue. Do not spen
 
 Keep summaries selective and do not copy sensitive content into files unless asked. Offer to memory_save triage rules the user states, such as "always flag mail from my landlord".
 
+For a recurring report the user wants to keep, use browser-research's structured mode: threads are the sources, cited by sender, subject and received date, and each run lists what is new, changed or resolved since the last verified one.
+
 ## Pitfalls
 
 - Treating unread as important, or read as handled.

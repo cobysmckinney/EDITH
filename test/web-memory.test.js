@@ -15,7 +15,7 @@ const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWe
 const { isPrivateAddress } = await import("../src/web-guard.js");
 const { sanitizeFilename, documentExtension, saveDocument } = await import("../src/web-downloads.js");
 const { extractDocument } = await import("../src/document-extraction.js");
-const { memorySaveTool, memorySearchTool, memoryDeleteTool, memoryIndexText, listMemories, memorySnapshot } = await import("../src/memory.js");
+const { memorySaveTool, memorySearchTool, memoryDeleteTool, memoryIndexText, listMemories, memorySnapshot, memorySnapshotHolds, memoryChangesText } = await import("../src/memory.js");
 const publicLookup = async () => [{ address: "93.184.215.14", family: 4 }];
 
 function withFetch(handler, run) {
@@ -419,6 +419,90 @@ test("memory refuses credentials and malformed names", () => {
   assert.match(memorySaveTool({ name: "api", description: "key", type: "fact", content: "sk-" + "abcdefghijklmnopqrstuvwxyz123456" }).error, /credential/);
   assert.match(memorySaveTool({ name: "Bad Name", description: "x", type: "fact", content: "x" }).error, /lowercase/);
   assert.match(memorySaveTool({ name: "ok", description: "x", type: "diary", content: "x" }).error, /type/);
+});
+
+const readMemoryFile = (name) => { try { return readFileSync(join(home, ".edith", "memory", `${name}.md`), "utf8"); } catch { return null; } };
+
+test("memory refuses the secrets the learning loop's check finds, in the body and the whole description", () => {
+  const refused = (fields) => memorySaveTool({ name: "nas-login", type: "reference", ...fields }).error;
+  assert.match(refused({ description: "NAS login", content: "Sign in to the NAS with password = hunter2" }), /credential/);
+  assert.match(refused({ description: "NAS login", content: "admin password: Tr0ub4dor&3" }), /credential/);
+  assert.match(refused({ description: "NAS password = hunter2", content: "Sign in as admin." }), /credential/);
+  // Past the 200 characters the index keeps: checked before it is cut.
+  assert.match(refused({ description: `${"NAS details ".repeat(20)}password = hunter2`, content: "Sign in as admin." }), /credential/);
+  assert.match(refused({ description: "Old key", content: "sk-" + "abcdefghijklmnopqrstuvwxyz123456" }), /credential/);
+  assert.equal(readMemoryFile("nas-login"), null, "nothing refused reaches the disk");
+  // Prose that says where a secret is kept, and placeholders, stay savable.
+  for (const content of ["The NAS password is in 1Password.", "Connect with -Password <your password>.", "Reset the password at the portal."]) {
+    assert.equal(memorySaveTool({ name: "nas-login", description: "Where the NAS password is kept", type: "reference", content }).error, undefined, content);
+  }
+  memoryDeleteTool({ name: "nas-login" });
+});
+
+test("a memory saved before the check keeps its secret on disk but never shows it to the model", () => {
+  const file = "---\nname: legacy-wifi\ndescription: Wifi password = hunter2\ntype: fact\nupdated: 2025-01-01T00:00:00.000Z\n---\n\nHome wifi: password = hunter2, router in the hall.\n";
+  writeFileSync(join(home, ".edith", "memory", "legacy-wifi.md"), file);
+  assert.match(memoryIndexText(), /- legacy-wifi \(fact\): Wifi password = <redacted>/);
+  assert.doesNotMatch(memoryIndexText(), /hunter2/);
+  const [shown] = memorySearchTool({ name: "legacy-wifi" }).memories;
+  assert.equal(shown.redacted, true);
+  assert.equal(shown.content, "Home wifi: password = <redacted>, router in the hall.");
+  assert.doesNotMatch(JSON.stringify(memorySearchTool({ query: "wifi router" })), /hunter2/);
+  // Saving the redacted copy back would erase what the user kept.
+  assert.match(memorySaveTool({ name: "legacy-wifi", description: "Wifi password = <redacted>", type: "fact", content: shown.content }).error, /Memory page/);
+  assert.equal(readMemoryFile("legacy-wifi"), file, "the legacy file is left as it was");
+  // Memories without a secret are not marked, and forgetting it still works.
+  memorySaveTool({ name: "plain-fact", description: "Plain", type: "fact", content: "Nothing hidden." });
+  assert.equal(memorySearchTool({ name: "plain-fact" }).memories[0].redacted, undefined);
+  assert.equal(memoryDeleteTool({ name: "legacy-wifi" }).action, "memory_deleted");
+  memoryDeleteTool({ name: "plain-fact" });
+});
+
+test("a memory snapshot holds while memories are only added, and not once a listed entry changes", () => {
+  const save = (name, fields = {}) => memorySaveTool({ name, description: `About ${name}`, type: "fact", content: `${name} body`, ...fields });
+  save("snap-edit"); save("snap-delete"); save("snap-replace"); save("snap-scope"); save("snap-hand");
+  const holds = () => memorySnapshotHolds(snapshot);
+  let snapshot = memorySnapshot();
+  assert.equal(holds(), true);
+  save("snap-new");
+  assert.equal(holds(), true, "an addition leaves the snapshot in place");
+  assert.match(memoryChangesText(snapshot), /snap-new \(fact\): About snap-new \[new\]/);
+  const changes = [
+    () => save("snap-edit", { description: "Edited" }),
+    () => memoryDeleteTool({ name: "snap-delete" }),
+    () => save("snap-replacement", { replaces: "snap-replace" }),
+    () => save("snap-scope", { project: "alpha" }),
+    // A hand edit that leaves the `updated` header alone.
+    () => {
+      const path = join(home, ".edith", "memory", "snap-hand.md");
+      writeFileSync(path, readFileSync(path, "utf8").replace("About snap-hand", "Hand edit"));
+    },
+  ];
+  for (const change of changes) {
+    snapshot = memorySnapshot();
+    change();
+    assert.equal(holds(), false, change.toString());
+  }
+  assert.equal(memorySnapshotHolds(null), false);
+  for (const name of ["snap-edit", "snap-replacement", "snap-replace", "snap-scope", "snap-hand", "snap-new"]) memoryDeleteTool({ name });
+});
+
+test("a cached scope summary expires when its count or label changes and new scopes stay discoverable", () => {
+  const first = { name: "one", status: "active", project: "summit", application: "mail" };
+  const second = { ...first, name: "two" };
+  const other = { ...first, name: "three", project: "coast" };
+  const snapshot = memorySnapshot([first, second]);
+  assert.match(snapshot.text, /2 memories for project=summit, application=mail/);
+  assert.equal(memorySnapshotHolds(snapshot, [first]), false);
+  assert.equal(memorySnapshotHolds(snapshot, [first, { ...second, status: "replaced" }]), false);
+  assert.equal(memorySnapshotHolds(snapshot, [first, second, other]), true);
+  const changes = memoryChangesText(snapshot, [first, second, other]);
+  assert.match(changes, /1 memory for project=coast, application=mail/);
+  assert.doesNotMatch(changes, /summit/);
+  const last = memorySnapshot([first]);
+  assert.equal(memorySnapshotHolds(last, []), false);
+  assert.equal(memorySnapshotHolds(last, [{ ...first, project: "coast" }]), false);
+  assert.equal(memorySnapshotHolds(last, [{ ...first, application: "calendar" }]), false);
 });
 
 test("scoped memory persists provenance, replacement and selective discovery", () => {

@@ -4,15 +4,36 @@
 // terminal, a scheduled run) starts the desktop runtime just for the print
 // (src/artifacts/pdf-runtime.js).
 //
-// A host is { printPdf(html, options, { signal }) => Buffer }. options:
-// { size, landscape, marginMm } as checked by pdfPageOptions.
+// A host supplies printPdf(html, options, { signal }) and optionally
+// confirmPreview(chatId, record, signal), resolved by the native viewer.
 import { printPdfWithRuntime } from "./pdf-runtime.js";
+import { MAX_VIEW_BYTES } from "./kinds.js";
 
 let host = null;
 
 export function setArtifactHost(next) {
   if (next !== null && typeof next?.printPdf !== "function") throw new Error("An artifact host needs a printPdf function.");
   host = next;
+}
+
+// A file can be created successfully even when its preview cannot load.
+// "requested" means we did not get confirmation, e.g. for a background chat.
+export async function previewResult(announcement, record, { chatId, signal } = {}) {
+  let status = await announcement;
+  if (status === "requested" && chatId && host?.confirmPreview) {
+    try { status = await host.confirmPreview(chatId, record, signal); }
+    catch { status = "failed"; }
+  }
+  const notes = {
+    shown: "The file loaded in the Files panel.",
+    requested: record.kind === "pdf"
+      ? "A PDF preview was requested. The viewer cannot confirm that the pages rendered. Give the user the file path."
+      : "A preview was requested. Display is unconfirmed. Give the user the file path.",
+    unavailable: "This interface has no Files panel. Tell the user where the file is.",
+    too_large: `The file was saved but is larger than ${MAX_VIEW_BYTES / 1024 / 1024} MB, too large for the Files panel. Give the user the file path.`,
+    failed: "The preview failed. Give the user the file path. They can reload the preview without recreating the file.",
+  };
+  return { shown_to_user: status === "shown", preview_status: status, note: notes[status] };
 }
 
 export const PDF_PAGE_SIZES = Object.freeze(["Letter", "A4", "Legal", "Tabloid", "A3", "A5"]);

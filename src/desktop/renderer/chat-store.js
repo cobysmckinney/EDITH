@@ -252,7 +252,8 @@ function finishTurn(chat, event, now) {
   const id = chat.currentTurn;
   let next = { ...chat, currentTurn: null, busy: false };
   if (!id) return next;
-  next.turns = withTurn(chat, id, { ...chat.turns[id], finishedAt: now, outcome: event.outcome ? String(event.outcome) : 'Finished' });
+  next.turns = withTurn(chat, id, { ...chat.turns[id], finishedAt: now, outcome: event.outcome ? String(event.outcome) : 'Finished',
+    ...(event.hasActions === true && { hasActions: true }) });
   // Steps whose result never arrived (a stop) must not keep spinning.
   const settled = settleRunningSteps(chat.entries, id);
   return releaseHeld(settled === chat.entries ? next : withGroups(next, settled));
@@ -354,7 +355,7 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'step-finish': return finishStep(chat, event, now);
     case 'plan': return { ...chat, plan: Array.isArray(event.plan) ? event.plan : [] };
     case 'continuation': return { ...chat, continuation: typeof event.continuation?.objective === 'string'
-      ? { objective: event.continuation.objective, outcome: String(event.continuation.outcome ?? '') } : null };
+      ? { objective: event.continuation.objective, outcome: String(event.continuation.outcome ?? ''), ...(event.continuation.manual === true && { manual: true }) } : null };
     case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
     case 'turn-files': return setTurnFiles(chat, event);
     case 'activity': return addActivity(chat, activityEntry(`activity-${chat.id}-${event.seq ?? now}`, event, now));

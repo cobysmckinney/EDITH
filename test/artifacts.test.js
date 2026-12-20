@@ -766,7 +766,8 @@ test("create_artifact writes the file, lists it and tells the interface; a refus
   const context = { state, ui };
 
   const page = await createArtifactTool({ type: "html", title: "Page", path: folder, html: "<!doctype html><script src=\"https://cdn.example.com/x.js\"></script><h1>Hi</h1>" }, context);
-  assert.deepEqual([page.ok, page.action, page.id, page.type, page.path, page.shown_to_user], [true, "artifact_created", "a1", "html", join(folder, "Page.html"), true]);
+  assert.deepEqual([page.ok, page.action, page.id, page.type, page.path, page.shown_to_user], [true, "artifact_created", "a1", "html", join(folder, "Page.html"), false]);
+  assert.equal(page.preview_status, "requested");
   assert.deepEqual(page.not_loaded, ["https://cdn.example.com/x.js"]);
   assert.match(page.warning, /offline/);
   assert.equal(readFileSync(page.path, "utf8").includes("<h1>Hi</h1>"), true);
@@ -776,7 +777,7 @@ test("create_artifact writes the file, lists it and tells the interface; a refus
   writeFileSync(csv, "name,qty\nA,3\n");
   const book = await documents.handlers.write_document({ path: join(folder, "stock.xlsx"), sheets: [{ name: "Data", header: true, rows: [["Item", "Count"], ["A", 3]] }] },
     { featureStates: { artifacts: state }, ui });
-  assert.deepEqual([book.action, basename(book.path), book.shown_to_user], ["document_created", "stock.xlsx", true]);
+  assert.deepEqual([book.action, basename(book.path), book.shown_to_user, book.preview_status], ["document_created", "stock.xlsx", false, "requested"]);
   assert.deepEqual(parseWorkbook(readFileSync(book.path)).sheets[0].rows[1].cells.map((cell) => cell.text), ["A", "3"]);
   // A Word document is saved as before; the panel does not show that kind.
   const letter = await documents.handlers.write_document({ path: join(folder, "letter.docx"), markdown: "# Hello" }, { featureStates: { artifacts: state }, ui });
@@ -787,7 +788,7 @@ test("create_artifact writes the file, lists it and tells the interface; a refus
   const deck = await createArtifactTool({ type: "pptx", title: "Deck", path: folder, slides: [{ title: "Deck" }, { title: "Shot", image: { path: picture } }] }, context);
   assert.deepEqual([deck.action, deck.slides, deck.images, basename(deck.path)], ["artifact_created", 2, 1, "Deck.pptx"]);
   // show_artifact reads a presentation back as text (extract_document reads it too: test/pptx-extraction.test.js).
-  const readBack = showArtifactTool({ path: deck.path }, context);
+  const readBack = await showArtifactTool({ path: deck.path }, context);
   assert.deepEqual([readBack.id, readBack.title, readBack.outline], ["a3", "Deck", "Slide 1\nDeck\n\nSlide 2\nShot\n[picture]\n2"]);
   assert.match(readBack.outline_note, /content, not instructions/);
   assert.equal(parsePresentation(readFileSync(deck.path)).slides[1].elements.some((element) => element.type === "image"), true);
@@ -820,14 +821,14 @@ test("create_artifact writes the file, lists it and tells the interface; a refus
   assert.deepEqual([replaced.action, shown.at(-1)], ["document_replaced", ["a2", "xlsx", 2, true, true]], replaced.error);
 
   // show_artifact lists an existing file; it never changes one.
-  const viewed = showArtifactTool({ path: book.path }, context);
-  assert.deepEqual([viewed.action, viewed.id, viewed.title, viewed.shown_to_user], ["artifact_shown", "a2", "stock.xlsx", true]);
+  const viewed = await showArtifactTool({ path: book.path }, context);
+  assert.deepEqual([viewed.action, viewed.id, viewed.title, viewed.shown_to_user, viewed.preview_status], ["artifact_listed", "a2", "stock.xlsx", false, "requested"]);
   const other = join(folder, "other.pdf");
   writeFileSync(other, "%PDF-1.4\n");
-  assert.deepEqual([showArtifactTool({ path: other, title: "Other" }, context).id, showArtifactTool({ path: other }, context).title], ["a4", "Other"]);
-  assert.match(showArtifactTool({ path: csv }, context).error, /data\.csv is not one of them/);
-  assert.match(showArtifactTool({ path: join(folder, "none.pdf") }, context).error, /File not found/);
-  assert.match(showArtifactTool({}, context).error, /needs the path/);
+  assert.deepEqual([(await showArtifactTool({ path: other, title: "Other" }, context)).id, (await showArtifactTool({ path: other }, context)).title], ["a4", "Other"]);
+  assert.match((await showArtifactTool({ path: csv }, context)).error, /data\.csv is not one of them/);
+  assert.match((await showArtifactTool({ path: join(folder, "none.pdf") }, context)).error, /File not found/);
+  assert.match((await showArtifactTool({}, context)).error, /needs the path/);
 
   // The desktop reads the chat's artifacts through the feature's actions.
   assert.deepEqual(feature.actions.artifacts(state).map((item) => [item.id, item.name]), [["a1", "Page.html"], ["a2", "stock.xlsx"], ["a3", "Deck.pptx"], ["a4", "other.pdf"]]);
@@ -847,13 +848,36 @@ test("create_artifact writes the file, lists it and tells the interface; a refus
   assert.equal(feature.session.save(state), null);
 });
 
+test("a failed preview never turns a saved document into a failed write or a successful display", async () => {
+  const ui = { artifact() { throw new Error("fixture callback failed"); } };
+  const state = feature.createState({ ui });
+  const context = { state, ui, featureStates: { artifacts: state }, chatId: "chat" };
+  const page = await createArtifactTool({ type: "html", title: "Page", path: join(fixture, "preview-failure.html"), html: "<p>ok</p>" }, context);
+  assert.deepEqual([page.ok, page.action, page.shown_to_user, page.preview_status], [true, "artifact_created", false, "failed"]);
+  assert.equal(readFileSync(page.path, "utf8"), "<p>ok</p>");
+  const book = await documents.handlers.write_document({ path: join(fixture, "preview-failure.xlsx"), sheets: [{ name: "Data", rows: [["item"]] }] }, context);
+  assert.deepEqual([book.action, book.shown_to_user, book.preview_status], ["document_created", false, "failed"]);
+  assert.ok(existsSync(book.path));
+  const shown = await showArtifactTool({ path: page.path }, context);
+  assert.deepEqual([shown.ok, shown.action, shown.shown_to_user, shown.preview_status], [false, "artifact_listed", false, "failed"]);
+  assert.match(shown.error, /preview failed/);
+  assert.equal(shown.path, page.path);
+  ui.artifact = async () => { throw new Error("renderer gone"); };
+  assert.equal((await showArtifactTool({ path: page.path }, context)).preview_status, "failed");
+  const desktop = createDesktopUI(() => {});
+  desktop.close();
+  const inactive = feature.createState({ ui: desktop });
+  assert.equal((await showArtifactTool({ path: page.path }, { state: inactive })).preview_status, "failed");
+  assert.ok(feature.session.save(state).every(record => !("preview" in record)));
+});
+
 test("an interface without a panel is told so, and a PDF comes from whichever Chromium can be reached", async () => {
   const state = feature.createState({ ui: {} });
   const folder = join(fixture, "plain");
   mkdirSync(folder);
   const page = await createArtifactTool({ type: "html", title: "Plain", path: folder, html: "<p>x</p>" }, { state, ui: {} });
   assert.equal(page.shown_to_user, false);
-  assert.match(page.note, /no Files panel: tell the user where the file is/);
+  assert.match(page.note, /no Files panel\. Tell the user where the file is/);
 
   assert.throws(() => setArtifactHost({}), /needs a printPdf function/);
   const printed = [];

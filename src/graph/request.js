@@ -304,6 +304,13 @@ export function missingPermissionFor(args = {}, { effect, permissions, cloud, ac
   return missingPermissionResult(required, resolvedCloud.name);
 }
 
+// A 408 or a 5xx says the server gave up or failed, not that it did nothing:
+// a write may have been applied. Any other refusal changed nothing. A single
+// request and each request of a batch are judged by this one rule.
+export function mayHaveBeenApplied(status) {
+  return status === 408 || status >= 500;
+}
+
 function failedResult(response, { json, text }, { effect, permissions, required }) {
   const { status } = response;
   const { code, message } = graphError(json, text);
@@ -312,8 +319,8 @@ function failedResult(response, { json, text }, { effect, permissions, required 
   const wait = retryAfterSeconds(response);
   if (wait) result.retry_after_seconds = wait;
   if (effect === "read") return result;
-  // A rejected request changed nothing; a server failure may have.
-  if (status >= 500) return { ...result, outcome_unknown: true, note: "The request may have been applied. Check the target before retrying." };
+  // A rejected request changed nothing; a timeout or server failure may have.
+  if (mayHaveBeenApplied(status)) return { ...result, outcome_unknown: true, note: "The request may have been applied. Check the target before retrying." };
   return { ...result, not_executed: true };
 }
 
@@ -356,7 +363,7 @@ function batchOutcome(requests, responses) {
     if (valid && status < 300) { batch.succeeded++; continue; }
     if (!valid) batch.unconfirmed++;
     else batch.failed++;
-    if (!valid || status >= 500 || status === 408) {
+    if (!valid || mayHaveBeenApplied(status)) {
       const inner = { method: request.method, path: request.url, body: request.body };
       if (classifyGraphRequest(inner, { nested: true }).effect !== "read") uncertainWrite = true;
     }

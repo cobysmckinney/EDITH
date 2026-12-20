@@ -1,0 +1,20 @@
+/* The task editor's schedule preview (SchedulePreview.jsx). The task dialog
+   is an inline-size container (.task-dialog), so the facts stack in a narrow
+   dialog. */
+.schedule-preview { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); font-size: var(--t-ui); }
+.schedule-preview summary { cursor: pointer; color: var(--muted); font-weight: 500; }
+.schedule-preview details[open] summary { margin-bottom: 10px; }
+.schedule-preview h3 { margin: 0; font-size: var(--t-ui); font-weight: 600; color: var(--muted); }
+.schedule-preview-state { margin: 0; color: var(--attention); }
+.schedule-preview-times { display: grid; gap: 6px; margin: 0; padding-left: 1.4em; color: var(--ink); }
+.schedule-preview-times time { font-variant-numeric: tabular-nums; }
+.schedule-preview-clock { display: block; color: var(--faint); font-size: var(--t-small); overflow-wrap: anywhere; }
+.schedule-preview-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.schedule-preview-facts > div { display: contents; }
+.schedule-preview-facts dt { color: var(--faint); }
+.schedule-preview-facts dd { margin: 0; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.schedule-preview-facts .is-warning dd { color: var(--attention); }
+@container (max-width: 440px) {
+  .schedule-preview-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .schedule-preview-facts dd + dt, .schedule-preview-facts > div + div dt { margin-top: 8px; }
+}

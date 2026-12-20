@@ -4,7 +4,7 @@
 // shortened, in steps that keep the request prefix stable.
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 import { approvingUi } from "./helpers/agent-ui.js";
@@ -189,6 +189,44 @@ test("a memory saved mid-conversation leaves the request prefix unchanged and is
   agent.quit();
 });
 
+test("an edited, deleted or hand-changed memory stops being sent in the request prefix on the next request", async () => {
+  const { saveMemory, deleteMemory } = await import("../src/memory.js");
+  const { botKnowledge } = await import("../src/bot-knowledge.js");
+  saveMemory({ name: "coffee-order", description: "Orders a flat white", type: "preference", content: "Flat white." });
+  saveMemory({ name: "gym-day", description: "Goes to the gym on Mondays", type: "fact", content: "Mondays." });
+  saveMemory({ name: "desk-plant", description: "Keeps a fern on the desk", type: "fact", content: "A fern." });
+  const sent = [];
+  const replies = [
+    () => calls("memory_save", { name: "coffee-order", description: "Orders an oat latte", type: "preference", content: "Oat latte." }),
+    () => calls("memory_delete", { name: "gym-day" }),
+    () => calls("memory_save", { name: "new-hobby", description: "Learning the cello", type: "fact", content: "Cello." }),
+  ];
+  const api = async (messages) => {
+    sent.push(messages);
+    return (replies.shift() ?? (() => final("ok")))();
+  };
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("Update my memories");
+  const text = (message) => (Array.isArray(message.content) ? message.content.map((part) => part.text ?? "").join("") : message.content);
+  const prefix = (messages) => text(messages[0]).split("[User message")[0];
+  assert.match(prefix(sent[0]), /coffee-order \(preference\): Orders a flat white/);
+  assert.match(prefix(sent[0]), /gym-day/);
+  assert.doesNotMatch(prefix(sent[1]), /flat white/, "the edited entry is not sent again");
+  assert.match(prefix(sent[1]), /coffee-order \(preference\): Orders an oat latte/);
+  assert.doesNotMatch(prefix(sent[2]), /gym-day/, "nor the deleted one");
+  assert.equal(prefix(sent[3]), prefix(sent[2]), "an added memory leaves the prefix as it was");
+  assert.match(text(sent[3].at(-1)), /MEMORY CHANGES SINCE[\s\S]*new-hobby \(fact\): Learning the cello \[new\]/);
+  // Changed by hand between turns, with its `updated` header left alone.
+  const path = join(botKnowledge().memory, "desk-plant.md");
+  writeFileSync(path, readFileSync(path, "utf8").replace("Keeps a fern on the desk", "Keeps a cactus on the windowsill"));
+  await agent.submit("Thanks");
+  assert.doesNotMatch(prefix(sent.at(-1)), /fern/);
+  assert.match(prefix(sent.at(-1)), /desk-plant \(fact\): Keeps a cactus on the windowsill/);
+  agent.quit();
+  for (const name of ["coffee-order", "desk-plant", "new-hobby"]) deleteMemory(name);
+});
+
 test("semantic recall reaches the agent and its search tool without exposing vectors", async () => {
   const { saveMemory, deleteMemory } = await import("../src/memory.js");
   saveMemory({ name: "weekly", description: "Trash pickup", content: "Waste removal happens every Wednesday." });
@@ -235,11 +273,81 @@ test("a linked excerpt disappears in the next tool round after forgetting either
     assert.match(JSON.stringify(sent[0].at(-1)), /violet toner/);
     assert.doesNotMatch(JSON.stringify(sent[0][0]), /violet toner/);
     assert.doesNotMatch(JSON.stringify(sent[1].at(-1)), /violet toner|Harbor uses PRN01/);
-    assert.match(JSON.stringify(sent[1].at(-1)), /office: deleted/);
+    // The memory list is taken again without it, not marked deleted after it.
+    assert.match(JSON.stringify(sent[0][0]), /- office \(fact\)/);
+    assert.doesNotMatch(JSON.stringify(sent[1][0]), /- office \(fact\)/);
+    assert.doesNotMatch(JSON.stringify(sent[1].at(-1)), /MEMORY CHANGES/);
   } finally {
     await agent.quit();
     deleteMemory("stock");
   }
+});
+
+test("a memory forgotten during a model summary disappears from the very next request", async () => {
+  const { saveMemory, deleteMemory } = await import("../src/memory.js");
+  const { saveSession } = await import("../src/sessions.js");
+  writeFileSync(CONFIG_PATH, `${baseConfig}MAX_CONTEXT_CHARS=100000\n`);
+  const messages = Array.from({ length: 8 }, (_, i) => [
+    { role: "user", content: `Earlier task ${i}` }, { role: "assistant", content: "x".repeat(20_000) },
+  ]).flat();
+  const { id } = saveSession({ messages, toolMode: "native", model: "fixture" });
+  saveMemory({ name: "harbor-ink", description: "Harbor toner", content: "Harbor toner is violet." });
+  saveMemory({ name: "archive-code", project: "closed-archive", description: "Archive room", content: "Third floor." });
+  const sent = [];
+  const api = async request => {
+    sent.push(request);
+    if (sent.length === 1) {
+      deleteMemory("harbor-ink");
+      deleteMemory("archive-code");
+      saveMemory({ name: "current-ink", description: "Harbor toner", content: "Harbor toner is turquoise." });
+    }
+    return final("Done.");
+  };
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  try {
+    await agent.submit(`/resume ${id}`);
+    await agent.submit("Which toner is used at Harbor?");
+    assert.equal(sent.length, 2);
+    assert.match(JSON.stringify(sent[0]), /You are compacting the earlier part of a conversation/);
+    assert.doesNotMatch(JSON.stringify(sent[1]), /harbor-ink|closed-archive|violet/);
+    assert.match(JSON.stringify(sent[1][0]), /current-ink/);
+    assert.match(JSON.stringify(sent[1].at(-1)), /turquoise/);
+  } finally {
+    await agent.quit();
+    deleteMemory("current-ink");
+  }
+});
+
+test("growth in the refreshed request is fitted without asking for another model summary", async () => {
+  const { installRequestBuilder } = await import("../src/agent/request-builder.js");
+  const { buildTurnRequest } = installRequestBuilder({
+    ui: mockUi(), telemetry: { compacted() {} }, noteCompaction() {}, recordContextRequest() {},
+  });
+  const history = [
+    { role: "user", content: "First task" }, { role: "assistant", content: "a".repeat(15_000) },
+    { role: "user", content: "Second task" }, { role: "assistant", content: "b".repeat(15_000) },
+    { role: "user", content: "Current task" },
+  ];
+  let summaries = 0;
+  const turn = {
+    depth: 0, memoryGeneration: Symbol(), mode: "native", history, pendingImages: [],
+    tunables: { maxContextChars: 25_000, keepRecentMessages: 1 },
+    toolset: { definitions: [], requestTools: () => ({ provider: [] }) },
+    requestContext() {
+      const prefix = { role: "system", content: summaries ? "Updated " + "x".repeat(12_000) : "Original" };
+      return { build: items => [prefix, ...items] };
+    },
+    async compact() {
+      summaries++;
+      history.splice(0, 2);
+    },
+  };
+  const request = await buildTurnRequest(turn);
+  assert.equal(summaries, 1);
+  assert.match(request.messages[0].content, /^Updated/);
+  assert.equal(request.messages.at(-1).content, "Current task");
+  assert.ok(request.textChars <= turn.tunables.maxContextChars);
 });
 
 test("the context report breaks the request down without content and /context shows it", async () => {

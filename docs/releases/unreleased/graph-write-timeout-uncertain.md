@@ -1,0 +1,1 @@
+When Microsoft 365 answers a change with a timeout (408) or a server error, Orion now treats the change as possibly applied and tells you to check before retrying, whether it was sent alone or inside a batch. Reads that fail the same way can simply be tried again.

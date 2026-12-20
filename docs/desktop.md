@@ -49,6 +49,10 @@ Open the bot that handled the request and ask about the topic. For example, “F
 
 A bot waiting for an answer shows it in the sidebar. If a bot has other work open, use **⋯** on its row to switch to it. Open **Scheduled tasks** on that bot to check task reports.
 
+**Needs review** in the sidebar brings together scheduled runs that failed, skipped work or left a result uncertain. Filter by bot and select **View report** to inspect the saved result and any available action records. **Review in chat** drafts a question for the bot that owns the task. Orion uses a blank chat for a review. A specialist uses its own chat and leaves a draft or active task alone. Check the draft before sending it. **Mark reviewed** clears just that report from the list, with an option to undo. It leaves the task and its schedule alone. The list covers the last 50 retained reports per task. If a report arrives during a break in an unfinished task, choose **Resume previous task** above the message box to continue it. A plain reply starts new work.
+
+Choose **Action history** under the latest reply or in the chat’s **⋯** menu for the latest task’s recorded changes and any recent file edits or moves you can undo. Submitted means the tool reported the action. Verified means Orion also checked its effect. When the result is uncertain, inspect the target before trying again. See [Undo something](guide/undo-something.md).
+
 Orion saves progress automatically. For conversations with Orion, use **Pin** in the chat’s **⋯** menu to protect messages from cleanup. **Rename conversation** changes the title, and **Delete** removes the saved conversation after confirmation. Files you saved in your folders stay there. See [Automatic recovery](context-and-recovery.md#automatic-recovery).
 
 Help (at the foot of the sidebar, or `/help` and `/docs`) opens on a home page: a search box, six "How do I…" cards (ask for research, use a website, check my inbox each morning, teach it a procedure, undo something, what it can and cannot see), the other short guides, then Reference (commands, keyboard shortcuts and this manual by topic) and, folded at the end, the pages for administrators and developers. Type to narrow the topics and headings; **Help home** brings the home page back. The guides are the files in [docs/guide](guide/README.md).
@@ -134,6 +138,8 @@ To leave a page less to attack, Orion's browser tabs and artifact pages go witho
 | JavaScript without the JIT (`--js-flags=--jitless`) | Applies to every renderer, Orion's own window included; Electron cannot set it per page. Median of three runs: recursive fib(27) 4 → 29 ms, a 20-million-step loop 90 → 665 ms, regular expressions 115 → 630 ms, sorting 300,000 numbers 171 → 310 ms. JSON parsing and building 20,000 DOM nodes were unchanged. `WebAssembly` is undefined, which many sites need. | No |
 
 ## Files
+
+Saving a file and opening its preview are separate steps. If a preview takes a while or fails, Orion gives you the file path. Use **Reload from the file** to try the preview again without repeating the save. Switching files or closing the panel cancels a preview that is still loading.
 
 Orion makes documents for you as real files (artifacts) and shows them beside the messages in the Files panel: an HTML page, a PDF, a PowerPoint presentation, or an Excel workbook. Ask for a report, a one-pager or a slide deck; the reply that made one shows a card for it, and the document opens in the panel's Files, beside the messages when there is room (the Files button in the bot header, which appears once the bot has documents and counts them, or the panel's switch). A row at the top of Files lists the documents for the current session. A workbook Orion saves with `write_document` opens there too.
 

@@ -24,7 +24,7 @@
 // at the bounds the renderer reports. Every other tab sits in a hidden
 // holder window: a view outside any window (or in a minimized one) stops
 // rendering and answering input, a view in a hidden window does not.
-import { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, session, shell } from "electron";
+import { app, BrowserWindow, WebContentsView, dialog, session, shell } from "electron";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { canGoBack, createPageDriver, PageRefusal } from "./browser-driver.js";
@@ -42,10 +42,11 @@ import { browserShortcut, shortcutFor } from "./shortcuts.js";
 import { validPanelBounds } from "./zoom.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
 import { uploadApprovalText } from "../browser/upload-approval.js";
-import { pageMenuTemplate } from "../browser/page-menu.js";
+import { hostOf, reloadTab, showHistoryMenu, showTabMenu, showPageMenu } from "./browser-navigation.js";
 import { createBookmarkStore, bookmarkMatches, MAX_LISTED_BOOKMARKS } from "../browser/bookmarks.js";
 import { activityOf, targetName } from "../browser/activity.js";
 import { createBrowserProfiles } from "./browser-profiles.js";
+import { BLANK, createTabLifecycle, detachView } from "./browser-tab-lifecycle.js";
 import { createVisitStore, visitUrl, MAX_LISTED_VISITS } from "../browser/visits.js";
 import { writeOutputFile } from "../output-files.js";
 import { notExecuted, outcomeUnknown } from "../tool-results.js";
@@ -59,10 +60,6 @@ export const MAX_CHAT_TABS = 8;
 // out of view are unloaded, least recently used first (#810).
 export const MAX_LOADED_TABS = 24;
 const MAX_DOWNLOADS = 20;
-// Pages a Back or Forward history menu lists, nearest first.
-const MAX_HISTORY_ITEMS = 15;
-// The longest label a native menu row has (a page's title or address).
-const MAX_MENU_LABEL = 70;
 // Closed tabs the user can open again (Ctrl+Shift+T), newest last.
 const MAX_CLOSED_TABS = 10;
 // The longest text find in page looks for.
@@ -78,15 +75,7 @@ const AGENT_POINTER_MS = 1_000;
 const AGENT_GESTURE_MS = 5_000;
 // The longest the first load of a window a page opened waits to be connected.
 const FIRST_LOAD_HOLD_MS = 3_000;
-const hostOf = (url) => { try { return new URL(url).host; } catch { return ""; } };
 const safeCall = (work) => { try { return work(); } catch { return ""; } };
-// A page's title or address as one row of a native menu: short, and with
-// "&" doubled (a single one would underline the next letter on Windows).
-const menuLabel = (text) => {
-  const line = String(text ?? "").replace(/\s+/g, " ").trim();
-  return (line.length > MAX_MENU_LABEL ? `${line.slice(0, MAX_MENU_LABEL - 1)}…` : line).replace(/&/g, "&&");
-};
-const BLANK = "about:blank";
 // The longest show with wait holds a tab for the user (#234).
 const HANDOFF_LIMIT_MS = 10 * 60 * 1000;
 const HANDOFF_DEFAULT_REASON = "Take over this tab, then hand it back.";
@@ -711,7 +700,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     });
     contents.on("found-in-page", (_event, result) => foundInPage(tab, result));
     // The user's right-click in the page they are looking at.
-    contents.on("context-menu", (_event, params) => showPageMenu(tab, params));
+    contents.on("context-menu", (_event, params) => {
+      if (disposed || agentCaused(tab) || tab.agentRunning || !displayed(tab)) return;
+      showPageMenu(tab, params, mainWindow, value => user.open(value));
+    });
     contents.on("did-navigate", (_event, url, status) => {
       tab.loads++; tab.lastStatus = status; tab.crashed = false;
       if (url !== BLANK) {
@@ -755,30 +747,15 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
   const newTabView = scope => new WebContentsView({ webPreferences: { session: profiles.session(scope), ...TAB_PREFERENCES } });
 
-  // A pending address belongs only to the page that was opening when it
-  // was requested. A tab woken after unloading has a different page.
-  async function loadWhenReady(tab, url, { restore = false } = {}) {
-    const view = tab.view;
-    const pending = { url };
-    tab.pendingAddress = pending;
-    try {
-      await tab.ready;
-      if (tab.pendingAddress !== pending || !livePage(tab, view)) return;
-      if (restore) await tab.restorePage(url);
-      else await view.webContents.loadURL(url);
-    } catch { /* a navigation can be cancelled; did-fail-load reports errors */ }
-    finally { if (tab.pendingAddress === pending) tab.pendingAddress = null; }
-  }
+  const { makeRoom, wake, loadWhenReady } = createTabLifecycle({
+    tabs, downloads, maxLoadedTabs, viewScope, chatWorking, livePage, placeAll, publishSoon,
+    reconnect: tab => connect(tab, newTabView(tab.scope)),
+  });
 
   // The tabs of a chat or run that Orion opened: what its limit counts.
   const agentOpened = (scope) => tabsIn(scope).filter((tab) => tab.owner === "agent").length;
   const atTabLimit = (scope) => `Orion has ${maxChatTabs} tabs open ${scope.startsWith("run:") ? "in this run" : "for this bot"}, the most allowed.`;
   const LOADED_LIMIT = `All ${maxLoadedTabs} browser pages are in use. Close a tab first.`;
-
-  // --- Unloading idle chats' tabs (#810) -------------------------------------
-
-  const loadedCount = () => [...tabs.values()].filter((tab) => !tab.unloaded && !tab.view.webContents.isDestroyed()).length;
-  const downloading = (tab) => downloads.some((entry) => entry.state === "progressing" && (entry.tab === tab.id || entry.via === tab.id));
 
   function stopDownloads(scope) {
     for (let index = downloads.length - 1; index >= 0; index--) {
@@ -788,72 +765,6 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (entry.state !== "progressing") continue;
       try { downloadItems.get(entry.id)?.cancel(); } catch { /* the item ended meanwhile */ }
     }
-  }
-  // A tab that may be unloaded: of a chat out of view that is not working,
-  // and with nothing waiting in it. A run's tabs and the chat in view's never are.
-  function unloadable(tab) {
-    if (tab.unloaded || tab.run || tab.view.webContents.isDestroyed() || tab.scope === viewScope()) return false;
-    if (tab.scope.startsWith("chat:") && chatWorking(tab.scope.slice(5))) return false;
-    return !tab.agentRunning && !tab.connecting && !tab.reloading && !tab.handoff && !tab.takenOver && !tab.certificateRequests.length && !tab.driver.pendingDialog() && !downloading(tab);
-  }
-
-  // Makes room for one more loaded page: unloads the least recently used
-  // tabs that may be unloaded. False when none may be and there is no room.
-  function makeRoom() {
-    let loaded = loadedCount();
-    while (loaded >= maxLoadedTabs) {
-      const oldest = [...tabs.values()].filter(unloadable).sort((a, b) => a.usedAt - b.usedAt)[0];
-      if (!oldest) return false;
-      unload(oldest);
-      loaded--;
-    }
-    return true;
-  }
-
-  // Closes a tab's page but keeps the tab: its address and title stay, and
-  // it loads again when used or its chat comes into view. What the page held
-  // (typed text, its place in the page) is gone, which is why only idle
-  // chats' tabs with nothing waiting in them are unloaded.
-  function unload(tab) {
-    const contents = tab.view.webContents;
-    const url = tab.pendingAddress?.url || tab.loadError?.url || contents.getURL();
-    tab.pendingAddress = null;
-    tab.unloaded = { url: isWebUrl(url) ? url : BLANK, title: String(contents.getTitle() || "").slice(0, 200) };
-    tab.loadError = null; tab.crashed = false; tab.opening = false;
-    tab.driver.dispose();
-    detachView(tab);
-    try { contents.close({ waitForBeforeUnload: false }); } catch { /* already gone */ }
-    recordDiagnostic("browser_tab_unloaded", { count: loadedCount() });
-  }
-
-  // Loads an unloaded tab again, at its address. What is asked of the tab
-  // waits for the load (its queue). Past the loaded limit it still loads: a
-  // tab in use or in view must work, and the next tab opened makes room.
-  function wake(tab) {
-    tab.usedAt = Date.now();
-    if (!tab.unloaded) return tab;
-    const { url, title } = tab.unloaded;
-    makeRoom();
-    tab.unloaded = null;
-    connect(tab, newTabView(tab.scope));
-    const contents = tab.view.webContents;
-    contents.loadURL(BLANK).catch(() => {});
-    if (url !== BLANK) {
-      tab.opening = true;
-      // The page can disappear without its load settling. Closing the tab
-      // releases the queue too. Losing just the window ends only a show:
-      // background work still needs the page to finish loading (#995).
-      const reloading = { url, title, loaded: Promise.withResolvers(), show: Promise.withResolvers() };
-      tab.reloading = reloading;
-      tab.queue = reloading.loaded.promise.then(() => {
-        reloading.show.resolve();
-        if (tab.reloading === reloading) tab.reloading = null;
-      });
-      loadWhenReady(tab, url, { restore: true }).then(reloading.loaded.resolve);
-    }
-    placeAll();
-    publishSoon();
-    return tab;
   }
 
   // The chat the window shows: its tabs are the panel's, and load again if
@@ -935,14 +846,6 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     finally { choosingFiles = false; }
   }
 
-  // Takes a tab's view out of the window that holds it.
-  function detachView(tab) {
-    const host = tab.host;
-    tab.host = null;
-    if (!host || host.isDestroyed()) return;
-    try { host.contentView.removeChildView(tab.view); } catch { /* the window is going */ }
-  }
-
   // A tab is gone: closed here, or by its own page (a sign-in popup).
   function forget(tab) {
     if (!tabs.delete(tab.id)) return;
@@ -1015,53 +918,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return Math.round(factor * 100);
   }
 
-  // Reloads the page (fresh: without the browser's cache), or tries again
-  // the address that failed to load.
-  function reloadTab(tab, { fresh = false } = {}) {
-    const contents = tab.view.webContents;
-    if (tab.loadError?.url) contents.loadURL(tab.loadError.url).catch(() => {});
-    else if (fresh) contents.reloadIgnoringCache();
-    else contents.reload();
-  }
-
-  // The native menu of a tab's pages before (back) or after (forward) the
-  // one shown, nearest first; choosing one goes there. A menu is drawn by
-  // the system, over the page, so nothing of the app's covers it.
-  function historyMenu(tab, direction) {
-    const contents = tab.view.webContents;
-    const history = contents.navigationHistory;
-    const entries = history.getAllEntries();
-    const active = history.getActiveIndex();
-    const step = direction === "back" ? -1 : 1;
-    const template = [];
-    for (let index = active + step; index >= 0 && index < entries.length && template.length < MAX_HISTORY_ITEMS; index += step) {
-      const { url, title } = entries[index];
-      if (!isWebUrl(url) || url === BLANK) continue;
-      template.push({ label: menuLabel(title || url), click: () => {
-        // Only the page the row named: the history may have changed meanwhile.
-        if (!contents.isDestroyed() && history.getAllEntries()[index]?.url === url) history.goToIndex(index);
-      } });
-    }
-    if (template.length && mainUsable()) Menu.buildFromTemplate(template).popup({ window: mainWindow });
-    return template.length;
-  }
-
-  // The native list of every tab of the chat in view, for the tabs the strip
-  // has no room for ("+3"); choosing one shows it. The shown tab is checked.
   function tabMenu(chatId) {
     const scope = viewScope(chatId);
-    const active = activeIn(scope);
-    const template = tabsIn(scope).map((tab) => {
-      const { title, url } = tabView(tab);
-      const name = title || (url && url !== BLANK ? hostOf(url) : "") || "New tab";
-      const host = hostOf(url);
-      const label = `${name}${host && host !== name ? ` — ${host}` : ""}${tab.owner === "agent" ? " · Orion" : ""}${tab.unloaded ? " (reloads when opened)" : ""}`;
-      return { label: menuLabel(label), type: "checkbox", checked: tab.id === active, click: () => {
-        if (tabs.get(tab.id) === tab && present(tab) && tab.scope === viewScope()) activate(tab.id);
-      } };
+    return showTabMenu(mainUsable() ? mainWindow : null, tabsIn(scope), activeIn(scope), tabView, tab => {
+      if (tabs.get(tab.id) === tab && present(tab) && tab.scope === viewScope()) activate(tab.id);
     });
-    if (template.length && mainUsable()) Menu.buildFromTemplate(template).popup({ window: mainWindow });
-    return template.length;
   }
 
   // --- Find in page and the page's menu (the user's) ------------------------
@@ -1070,26 +931,6 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   function foundInPage(tab, { activeMatchOrdinal = 0, matches = 0 } = {}) {
     if (disposed) return;
     send({ type: "browser-find", tab: tab.id, active: Number(activeMatchOrdinal) || 0, matches: Number(matches) || 0 });
-  }
-
-  // The menu for the user's right-click on a page on display. Not for a
-  // right-click Orion sent: that one is the page's.
-  function showPageMenu(tab, params) {
-    if (disposed || agentCaused(tab) || tab.agentRunning || !displayed(tab)) return;
-    const contents = tab.view.webContents;
-    const history = contents.navigationHistory;
-    const live = (work) => () => { if (!contents.isDestroyed()) work(); };
-    const template = pageMenuTemplate(params, { canGoBack: canGoBack(history), canGoForward: history.canGoForward() }, {
-      openInNewTab: (url) => { try { user.open(url); } catch { /* the tab limit: nothing opens */ } },
-      search: (text) => { try { user.open(text); } catch { /* the tab limit */ } },
-      copyText: (text) => clipboard.writeText(text),
-      copyImage: live(() => contents.copyImageAt(Math.round(params.x), Math.round(params.y))),
-      replaceMisspelling: (word) => { if (!contents.isDestroyed()) contents.replaceMisspelling(word); },
-      cut: live(() => contents.cut()), copy: live(() => contents.copy()), paste: live(() => contents.paste()), selectAll: live(() => contents.selectAll()),
-      back: live(() => { if (canGoBack(history)) history.goBack(); }), forward: live(() => { if (history.canGoForward()) history.goForward(); }),
-      reload: live(() => contents.reload()),
-    });
-    if (template.length) Menu.buildFromTemplate(template).popup({ window: mainWindow });
   }
 
   // --- The user's side (the Browser panel, over IPC) ------------------------
@@ -1141,7 +982,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // native menu. Resolves how many pages it lists (0: no menu opened).
     historyMenu(id, direction) {
       if (direction !== "back" && direction !== "forward") throw new Error("Invalid history direction.");
-      return historyMenu(userTab(id), direction);
+      return showHistoryMenu(userTab(id), direction, mainUsable() ? mainWindow : null);
     },
     // Every tab of the chat in view, as a native menu.
     tabMenu,

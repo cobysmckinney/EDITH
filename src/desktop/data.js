@@ -216,8 +216,11 @@ export function schedulerView(policy = machinePolicy()) {
       reason: SCHEDULE_BLOCKED, fileNotice: scheduleFileView() };
   }
   const status = schedulerStatus();
+  // role: who runs the tasks (schedulerStatus); the task editor's preview
+  // says whether that process has a browser (SchedulePreview).
   return { running: status.running, here: Boolean(status.self), enabled: readTunables().tunables.schedulerEnabled,
-    blocked: Boolean(status.blocked), reason: status.blocked ? status.reason ?? null : null, fileNotice: scheduleFileView() };
+    blocked: Boolean(status.blocked), reason: status.blocked ? status.reason ?? null : null, fileNotice: scheduleFileView(),
+    ...(status.role ? { role: status.role } : {}) };
 }
 
 export function scheduleView() {

@@ -18,7 +18,7 @@ function useModalKeys(dialog, onCancel) {
 }
 
 // User-initiated confirmations start on Cancel. Agent questions stay inline.
-function Confirmation({ id, title, children, onCancel, action, className = '' }) {
+export function Confirmation({ id, title, children, onCancel, action, className = '' }) {
   const dialog = useRef(null);
   const cancel = useRef(null);
   useEffect(() => { cancel.current?.focus(); }, []);

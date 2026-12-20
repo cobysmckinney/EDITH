@@ -7,11 +7,11 @@
 //   applyCompaction(history, ...)   puts a compaction in place and reports it
 //   summarizeForCompaction(turn, d) the model's summary of dropped turns
 // A subagent brings its own request context (src/agent/subagents.js).
-import { compactHistory, exceedsStorage, leanResults, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS } from "../context.js";
+import { compactHistory, exceedsStorage, fitRequestHistory, leanResults, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS } from "../context.js";
 import { describeContextBudget } from "../context-window.js";
 import { addRequestExtras, buildRequestMessages, mergeConsecutiveUserMessages } from "../protocol.js";
 import { readOnlyCheck } from "../tool-definitions.js";
-import { memorySnapshot, memoryChangesText, memoryView, prepareMemorySearch } from "../memory.js";
+import { memorySnapshot, memorySnapshotHolds, memoryChangesText, memoryView, prepareMemorySearch } from "../memory.js";
 import { featureContextCategories, featureTurnNotes, featureMemoryNotes, featureObservationKey } from "../features/index.js";
 import { botKnowledge } from "../bot-knowledge.js";
 import { stubStaleObservations } from "../stale-observations.js";
@@ -44,11 +44,15 @@ export function installRequestBuilder(ctx) {
   // The memory index for this conversation's request prefix, taken once and
   // kept until the prefix changes anyway: a new or resumed conversation (a
   // different history array) or a compaction (applyCompaction clears it).
-  // Memories saved meanwhile are listed at the end of the request instead.
+  // Memories added meanwhile are listed at the end of the request instead.
+  // An entry it lists that was edited, replaced, deleted or moved to another
+  // scope (here, in another window or by hand) would go on being sent as
+  // current, so the next request takes a new index.
   function conversationMemory() {
     const view = memoryView();
     const botId = botKnowledge().id;
-    if (ctx.memorySnapshot?.conversation !== ctx.conversation || ctx.memorySnapshot?.botId !== botId) {
+    if (ctx.memorySnapshot?.conversation !== ctx.conversation || ctx.memorySnapshot?.botId !== botId ||
+        !memorySnapshotHolds(ctx.memorySnapshot, view.memories)) {
       ctx.memorySnapshot = { conversation: ctx.conversation, botId, ...memorySnapshot(view.memories) };
     }
     return { ...view, index: ctx.memorySnapshot.text, changes: memoryChangesText(ctx.memorySnapshot, view.memories) };
@@ -157,7 +161,7 @@ export function installRequestBuilder(ctx) {
       await prepareMemorySearch(turn.userText, turn.signal);
       ctx.checkTurn(turn);
     }
-    const { build } = turn.requestContext();
+    let { build } = turn.requestContext();
     // Loaded tool groups can change between rounds, so this is per request.
     const providerTools = turn.toolset.requestTools().provider;
     const measuredTools = mode === "native" ? providerTools : null;
@@ -183,9 +187,25 @@ export function installRequestBuilder(ctx) {
     // A frame whose history is saved (turn.storage) also compacts before the
     // saved conversation reaches its own limits.
     if (request.chars > tunables.maxContextChars || (turn.storage && exceedsStorage(history, turn.storage))) {
-      const requiredText = pending.length ? items => withExtras(build(items), [note]) : build;
+      const requiredText = items => pending.length ? withExtras(build(items), [note]) : build(items);
       await turn.compact(requiredText, measuredTools);
+      // A summary may have waited on the model while the user forgot or
+      // changed a memory. Rebuild the index and excerpts before sending.
+      if (turn.depth === 0) build = turn.requestContext().build;
       request = outgoing();
+      // If the new context grew, fit it synchronously so there is no second
+      // wait on the model between reading the memories and building the request.
+      if (turn.depth === 0 && request.chars > tunables.maxContextChars) {
+        let fitted;
+        try {
+          fitted = fitRequestHistory(history, requiredText, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages,
+            turn.storage, readOnlyCheck(turn.toolset.definitions));
+        } catch (error) {
+          throw explainBudget(error, tunables.contextBudget);
+        }
+        if (fitted) applyCompaction(history, { ...fitted, mode: "deterministic" });
+        request = outgoing();
+      }
     }
     if (request.omitted && !warnedImages.has(turn.pendingImages)) {
       warnedImages.add(turn.pendingImages);

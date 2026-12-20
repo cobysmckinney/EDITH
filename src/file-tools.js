@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
 import { deleteApprovalChanged, moveSourceRevision } from "./file-change-preview.js";
 import { retryBusyFile, retryBusyFileSync } from "./file-destination.js";
+import { beforeFileChange, rememberFileChange } from "./file-undo.js";
 import { join, basename, dirname, relative } from "node:path";
 import {
   MAX_SEARCH_RESULTS, MAX_GLOB_RESULTS, DEFAULT_SEARCH_TIMEOUT_MS,
@@ -533,7 +534,8 @@ export function deletePathTool(args = {}) {
   }
 }
 
-export function movePathTool(args = {}, { signal } = {}) {
+export function movePathTool(args = {}, context = {}) {
+  const { signal } = context;
   const source = resolveAbsPath(args.source || "");
   const destination = resolveAbsPath(args.destination || "");
 
@@ -550,13 +552,15 @@ export function movePathTool(args = {}, { signal } = {}) {
     if (lstatSync(destination, { throwIfNoEntry: false }) && !isCaseOnlyRename(source, destination)) {
       return { source, destination, error: `Destination already exists: ${destination}. Orion never overwrites on move.` };
     }
+    const change = signal && beforeFileChange(context, source);
     try {
       renameSync(source, destination);
     } catch (err) {
       if (err.code !== "EXDEV") throw err;
       return copyThenRemove(source, destination, signal);
     }
-    return { source, destination, action: "moved" };
+    const result = { source, destination, action: "moved" };
+    return change ? rememberFileChange(change, result) : result;
   } catch (err) {
     return { source, destination, error: err.message };
   }

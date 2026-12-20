@@ -227,7 +227,7 @@ test("the sidebar offers only bots, with live status, task results and access to
   assert.match(row, /Run now/);
   // Frequent destinations stay visible. The Tools menu is checked open in the desktop smoke test.
   const places = [...html.matchAll(/<button type="button" id="([\w-]+)" class="place-row"[^>]*><svg[^]*?<\/svg><span>([^<]+)<\/span><\/button>/g)];
-  assert.deepEqual(places.map(([, id, label]) => [id, label]), [["nav-usage", "Usage"], ["nav-help", "Help"], ["settings", "Settings"]]);
+  assert.deepEqual(places.map(([, id, label]) => [id, label]), [["nav-review", "Needs review"], ["nav-usage", "Usage"], ["nav-help", "Help"], ["settings", "Settings"]]);
   assert.doesNotMatch(html, /nav-more|nav-menu|role="menu"|nav-icon|nav-browser/);
   // The place shown is marked; a chat row is not then.
   const onUsage = markup(Sidebar, { ...props, list, page: "usage" });

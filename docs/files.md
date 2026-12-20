@@ -22,6 +22,7 @@ For support, close Orion and run `orion data-folder --revert` to move the folder
 | `approvals.json` | Optional [approval rules](approvals.md#approval-rules). |
 | `desktop-preferences.json` | Desktop preferences including bot shapes, colors and animation. Open the updated app once before exporting to bring over choices saved by older versions. |
 | `sessions/` | Saved conversations and recovery checkpoints, private plain text; see [Context and recovery](context-and-recovery.md). |
+| `file-undo/` | [File change history](guide/undo-something.md#undo-a-file-change) and private, unencrypted restore copies, kept locally for up to seven days. Scheduled runs by specialists skip file undo. Copies stay out of exports and diagnostics. |
 | `index/` | A cached session listing and search index. Each bot can recall its own conversations and scheduled work. |
 | `memory/` | Orion’s memories, one Markdown file each. |
 | `skills/` | Orion’s personal and learned skills. The `.history` folder keeps earlier versions and `.archive` holds retired skills. |

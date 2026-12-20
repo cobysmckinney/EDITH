@@ -1,0 +1,1 @@
+Open **Action history** in a chat’s **⋯** menu to review the latest task and undo eligible file edits or moves. Orion checks that the file is unchanged. Local restore copies expire after seven days and can be cleared sooner.

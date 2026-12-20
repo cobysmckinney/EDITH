@@ -73,8 +73,8 @@ test("every step has text, and every release step names a valid version", () => 
   }
 });
 
-test("Usage stands alone and libraries have only bot entry points", () => {
-  assert.deepEqual(PLACES.map(page => page.id), ["usage"]);
+test("Needs review and Usage are global and libraries have only bot entry points", () => {
+  assert.deepEqual(PLACES.map(page => page.id), ["review", "usage"]);
   assert.deepEqual(FOOT_PLACES.map(page => page.id), ["help", "settings"]);
   assert.deepEqual(BOT_PLACES.map(page => page.id), ["bots", "skills", "memory"]);
   for (const id of PLACE_IDS) assert.ok(isPlace(id));

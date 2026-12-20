@@ -13,6 +13,7 @@ import { undoSkillChange } from "../learning/skill-store.js";
 import { LEARNED_NAME } from "../learning/safety.js";
 import { createCustomToolFile } from "../custom-tool-template.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
+import { endsWithPost } from "./host-posts.js";
 import { runFeatureAction } from "../features/index.js";
 import { MAX_TASK_TEXT_CHARS, parseInput } from "../message-input.js";
 
@@ -20,6 +21,7 @@ import { MAX_TASK_TEXT_CHARS, parseInput } from "../message-input.js";
 const TASK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // What /continue sends when it is given no message.
 const CONTINUE_TEXT = "Continue.";
+const CONTINUE_BEFORE_POST = "Resume the previous task from before the posted reports. Check uncertain results first and do not repeat completed actions.";
 
 export function installCommands(ctx) {
   const { ui, display } = ctx;
@@ -175,13 +177,14 @@ export function installCommands(ctx) {
   }
 
   // /continue [<task-id>] [message]: continues the active task, finished or
-  // not. Without a message it says "Continue.".
+  // not. A trailing report needs an explicit reference to the earlier task.
   function continueCommand(argument, { raw, offered }) {
     const { message, error } = activeTaskMessage(argument);
     if (!ctx.activeTaskEvidence || error) return display("Task", `${error ? `${error} ` : "There is no task to continue. "}Nothing executed.`);
     if (message.length > MAX_TASK_TEXT_CHARS) return display("Task", "Follow-up message exceeds the 50000-character limit; nothing executed.");
     if (ctx.refuseWhenBusy(raw, true)) return;
-    return startTurn(message || CONTINUE_TEXT, offered, { linkedTaskId: ctx.activeTaskEvidence.taskId, userMessage: false });
+    const text = message || (endsWithPost(ctx.conversation) ? CONTINUE_BEFORE_POST : CONTINUE_TEXT);
+    return startTurn(text, offered, { linkedTaskId: ctx.activeTaskEvidence.taskId, userMessage: false });
   }
 
   // /docs lists the manual's topics, /docs <topic> shows one. The desktop

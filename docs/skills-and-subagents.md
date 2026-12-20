@@ -4,6 +4,8 @@
 
 A skill is a set of Markdown instructions a bot can follow for a recurring task. Every bot has six built-in skills for ticket triage, web research, inbox triage, data entry, weekly reviews and troubleshooting.
 
+The web research skill has a structured mode for cited, reusable reports. Each claim gets an id, a status, its source link, the source's published or updated date, the date it was fetched and a freshness mark. The report also lists conflicts and open questions. It is saved with `create_artifact` as an HTML page at a path you choose. A refresh reads the earlier report with `read_file`, fetches every source again and saves over the same path with `overwrite: true`, adding what changed since the last verified run. A scheduled refresh uses `schedule_task`. Orion does not store the ledger anywhere else, so a missing or unreadable earlier report means there is nothing to compare with. The inbox triage skill points to the same mode for recurring inbox reports. See [Ask for research](guide/research.md).
+
 Right-click a bot in the sidebar to open **Skills** or **Memory**. Its chat and scheduled tasks share its personal skills, memories and suggestions. Ask the bot a question such as “What did we decide about the May digest?” to recall its past conversations and scheduled work.
 
 Your existing skills and memories stay with Orion in `~/.orion/skills` and `~/.orion/memory`. Each additional bot starts with empty folders under `~/.orion/bots/<id>/`. You can give two bots different instructions under the same skill name.
@@ -38,6 +40,8 @@ After a finished task with at least five tool calls, a correction from you, a sk
 Learned skills carry their origin, version and usage counts in front matter. Earlier versions stay in `.history` in that bot’s skills folder. Orion rejects skills containing secrets, approval bypasses or Orion settings and keeps built-in skills unchanged. Use `/skills undo <name>` to restore a previous version. The `/skills curate` command merges near-duplicate learned skills and moves those unused for 60 days to `.archive`. If the full text of a proposed merge is too long for one pass, the bot queues it for review under **Skills**.
 
 `LEARNING` and the `LEARNING_*` keys in [Configuration](configuration.md#learning) set how much the bots learn. They share a daily review limit. The `session_search` tool refreshes a local keyword index in `~/.orion/index` and searches the current bot’s sessions. Deleting or pruning a session removes it from the index.
+
+Recall masks recognized credentials in titles and excerpts before sending them to the model. Your local conversation keeps its original title. The search covers up to 2,000 records for the bot, giving the latest save of each conversation priority over older copies. If the index is still updating, repeating a search checks more records. A separate notice says when older saves fall outside the limit.
 
 ## Learning from documents: /learn
 

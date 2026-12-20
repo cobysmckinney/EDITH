@@ -26,7 +26,7 @@ const declared = (path) => IPC_METHODS.find((entry) => entry.path === path);
 // actions registered in one loop.
 function mainChannels() {
   const channels = new Set();
-  for (const file of ["src/desktop/main.js", "src/desktop/history.js"]) {
+  for (const file of ["src/desktop/main.js", "src/desktop/history.js", "src/desktop/automation-handlers.js"]) {
     const text = source(file);
     for (const match of text.matchAll(/\bhandle\('([^']+)'/g)) channels.add(match[1]);
     for (const match of text.matchAll(/for \(const (\w+) of \[([^\]]+)\]\) handle\(`([a-z]+):\$\{\1\}`/g)) {

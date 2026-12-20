@@ -1291,7 +1291,7 @@ async function run() {
   await checkBotProfiles();
   // Only app-wide destinations belong in the sidebar's navigation.
   const places = await js("[...document.querySelectorAll('#places > .place-row, .sidebar-foot .place-row')].map(row => row.id)");
-  if (places.join() !== 'nav-usage,nav-help,settings') failures.push(`Unexpected sidebar: ${places.join()}`);
+  if (places.join() !== 'nav-review,nav-usage,nav-help,settings') failures.push(`Unexpected sidebar: ${places.join()}`);
   for (const id of places) {
     await js(`document.getElementById(${JSON.stringify(id)}).click()`);
     const place = id.replace(/^nav-/, '');
