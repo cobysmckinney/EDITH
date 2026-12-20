@@ -1,5 +1,5 @@
 import { checkEnvisionToken, isEnvisionAddress, apiDialect, executeEnvision, envisionTimeout } from "./envision.js";
-import { googleHeaders, googleModelPath, googleRequest, googleChunks, googleReplyResponses, googleModelEntries } from "./google-api.js";
+import { googleHeaders, googleModelPath, googleRequest, googleChunks, googleReplyResponses, googleModelEntries, googleToolHistoryAsText } from "./google-api.js";
 import { palantirDialect, ENVISION_MODELS, GOOGLE_API_URL } from "./provider-presets.js";
 import { isRecord } from "./is-record.js";
 import { localReply, localModels } from "./model-runtimes/index.js";
@@ -109,9 +109,7 @@ function isStreamTransportError(error) {
   return error instanceof TypeError || typeof error?.code === "string";
 }
 
-// Only genuinely transient failures are retried: rate limits, lock timeouts,
-// and server-side errors. Anything else (400, 401, 404, 422) is a request the
-// provider will keep rejecting, so it is reported immediately.
+// Only transient failures warrant sending the same request again.
 export function isRetryableStatus(status) {
   return status === 408 || status === 409 || status === 425 || status === 429 ||
     (status >= 500 && status <= 599);
@@ -424,13 +422,18 @@ function apiError(error, mode, target = {}, { usageLimit = false } = {}) {
     return error;
   }
   const failure = usageLimit ? { ...classifyRequestFailure(error), kind: "usage_limit" } : classifyRequestFailure(error);
-  const hint = mode === "native" && [400, 422, 501].includes(error.status) && failure.kind !== "context_overflow"
-    ? " Check that the gateway forwards tools/tool_choice and tool-role messages. For gateways that hide provider tools, select /tools bridge."
-    : "";
+  let hint = "";
+  if (mode === "native" && [400, 422, 501].includes(error.status) && failure.kind !== "context_overflow") {
+    hint = foundry === "google"
+      ? " Try /tools bridge and continue, or choose another model."
+      : " Check that the gateway forwards tools/tool_choice and tool-role messages. For gateways that hide provider tools, select /tools bridge.";
+  }
   const named = { name: target.name, apiUrl: target.apiUrl || OPENAI_API_URL, model: target.model };
   // Foundry errors can echo the bearer token. Omit the raw response and
   // cause, including when the SDK would truncate a long credential.
-  const description = describeRequestFailure(failure, foundry ? {} : error, named);
+  const description = foundry === "google" && failure.kind === "bad_request"
+    ? `${providerLabel(named)} refused the request (HTTP ${error.status}).`
+    : describeRequestFailure(failure, foundry ? {} : error, named);
   const result = new Error(`${redactKey(description, target.apiKey)}${hint}`, foundry ? {} : { cause: error });
   result.status = error.status;
   result.failureKind = failure.kind;
@@ -635,11 +638,13 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
     if (!clients.has(target)) clients.set(target, createClient(target.apiUrl, target.apiKey, timeoutMs, dialect));
     return clients.get(target);
   };
+  let historyRetryTarget = null;
   // Opens the streamed reply: chat completions, or Gemini's
   // streamGenerateContent through the same client (SSE, errors, no retries).
   const request = (target, signal) => google
     ? clientFor(target).post(googleModelPath(target.model, "streamGenerateContent"), {
-      body: buildGoogleRequest(messages, mode, options), query: { alt: "sse" }, stream: true,
+      body: buildGoogleRequest(target === historyRetryTarget ? googleToolHistoryAsText(messages) : messages, mode, options),
+      query: { alt: "sse" }, stream: true,
       signal, headers: { Accept: "text/event-stream, application/json" },
     })
     : clientFor(target).chat.completions.create(
@@ -688,9 +693,8 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   // whichever starts first.
   async function openHedged(target, tried) {
     const first = open(target);
-    // A blocking query is silent until generation finishes. A slow start
-    // would otherwise duplicate normal Envision queries on a second token.
-    if (envision) return first.promise;
+    // Never duplicate a blocking query or a route-specific history retry.
+    if (envision || target === historyRetryTarget) return first.promise;
     const alternate = balanced && balancer ? targets.find((other) => other !== target && !tried.has(other) && balancer.isAvailable(other)) : null;
     if (!alternate) return first.promise;
     let timer;
@@ -755,8 +759,12 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       if (handle) recordFailure(error, failed);
       // A usage limit will not clear soon: never retried on the same provider.
       const limited = !emitted && error.usageLimit === true;
+      // Change the history representation once, on the rejecting route only.
+      const retryHistory = google && mode === "native" && !limited && !historyRetryTarget && error.status === 422 &&
+        palantirDialect(failed.apiUrl) === "google" && classifyRequestFailure(error).kind === "bad_request" &&
+        messages.some(message => message.role === "tool");
       const transientStatus = envision ? error.status === 429 || (error.status >= 500 && error.status <= 599) : isRetryableStatus(error.status);
-      const retryable = !limited && (transientStatus || isRetryableNetworkError(error));
+      const retryable = !limited && (retryHistory || transientStatus || isRetryableNetworkError(error));
       const choices = targets.filter((other) => !exhausted.has(other));
       const untried = choices.filter((other) => !tried.has(other));
       const movable = !envision && balanced && (limited || isProviderSpecificStatus(error.status)) && untried.length > 0;
@@ -764,12 +772,14 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
         throw limited ? Object.assign(apiError(error, mode, failed, { usageLimit: true }), { usageLimit: true }) : apiError(error, mode, failed);
       }
       // Only a move to a new provider is free of the retry budget.
-      const next = pickTarget(limited ? untried : choices, tried, balancer);
+      const next = retryHistory ? { target: failed, waitMs: 0 } : pickTarget(limited ? untried : choices, tried, balancer);
       if (!limited) attempt++;
-      const reason = retryReason(error, failed, next, balanced);
+      if (retryHistory) historyRetryTarget = failed;
+      const reason = retryHistory ? "HTTP 422. Retrying with prior tool calls and results as text"
+        : retryReason(error, failed, next, balanced);
       // A retry on the same provider follows its Retry-After or our backoff.
       // The balancer's longer rest governs other requests.
-      const delay = next.target === failed
+      const delay = !retryHistory && next.target === failed
         ? retryDelay(attempt - 1, parseRetryAfter(error.headers?.get?.("retry-after")))
         : next.waitMs;
       onRetry({ attempt: Math.max(attempt, 1), maxRetries, delay, reason });

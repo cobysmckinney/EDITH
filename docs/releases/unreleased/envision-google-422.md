@@ -1,0 +1,1 @@
+If Envision (Google) rejects a request after a tool call with HTTP 422, Orion can retry once with the previous calls and results as text. This keeps native tools available and leaves saved chat history unchanged.
