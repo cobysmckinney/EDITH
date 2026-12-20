@@ -183,10 +183,38 @@ test("editing a hand-written skill keeps the original file in history", () => {
 
 // --- The Skills page's data -------------------------------------------------------------------
 
+function editOutsideOrion() {
+  const { path, raw } = readSkillFile("send-invoice");
+  writeFileSync(path, raw.replace("2. Save it as PDF", "2. Save it outside Orion"));
+}
+
+test("the desktop editor leaves a same-version hand edit in place", () => {
+  learn();
+  const source = sourceFromDesktop("send-invoice");
+  editOutsideOrion();
+  assert.throws(() => editFromDesktop(source.name, corrected(source.text), source.version, source.revision), /changed since/);
+  assert.match(readSkillFile(source.name).body, /outside Orion/);
+});
+
+test("recording a use does not stale the editor, but an old skill row cannot undo or archive a newer edit", async () => {
+  const { recordSkillUse } = await import("../src/learning/skill-store.js");
+  const { undoFromDesktop, archiveFromDesktop } = await import("../src/desktop/learning-data.js");
+  learn();
+  const { name, version, text, revision } = sourceFromDesktop("send-invoice");
+  recordSkillUse(name, true);
+  const saved = editFromDesktop(name, corrected(text), version, revision);
+  assert.equal(readSkillFile(name).meta.uses, 1);
+  assert.throws(() => undoFromDesktop(name, version), /changed since then/);
+  assert.throws(() => archiveFromDesktop(name, version), /changed since then/);
+  assert.equal(readSkillFile(name).meta.version, saved.version);
+  assert.equal(archiveFromDesktop(name, saved.version).action, "archived");
+});
+
 test("the desktop validates edits in the main process", () => {
   learn();
   const source = sourceFromDesktop("send-invoice");
-  assert.deepEqual(Object.keys(source), ["name", "version", "text"]);
+  assert.deepEqual(Object.keys(source), ["name", "version", "text", "revision"]);
+  assert.match(source.revision, /^[0-9a-f]{64}$/);
   assert.deepEqual(editFromDesktop("send-invoice", corrected(source.text), 1), { action: "updated", name: "send-invoice", version: 2, previousVersion: 1 });
   for (const name of ["../send-invoice", "send-invoice.md", "", 5, null]) {
     assert.throws(() => sourceFromDesktop(name), /Invalid skill name/);
@@ -220,6 +248,27 @@ test("a suggested update shows added and removed lines against the current skill
   assert.match(createView.preview, /^# Book Travel\n/);
   assert.equal(archiveView.editable, undefined);
   assert.equal(archiveView.diff, undefined);
+});
+
+test("approval and edited approval match the skill shown in the review, including hand edits", () => {
+  learn();
+  applyProposal({ action: "update_skill", skill: skill({ steps: corrected(skill().steps) }) }, { mode: "suggest", skills: readUserSkills() });
+  const [shown] = learningView().suggestions;
+  const file = readSkillFile("send-invoice");
+  const edited = file.raw.replace("Mail it to accounting", "Mail it only to the controller");
+  assert.notEqual(edited, file.raw);
+  writeFileSync(file.path, edited);
+  for (const text of [null, shown.preview + "\nConfirm receipt.\n"]) {
+    assert.throws(() => suggestionFromDesktop(shown.id, "approve", text, shown.revision), /changed since/);
+    assert.equal(readFileSync(file.path, "utf8"), edited);
+    assert.equal(listSuggestions().length, 1);
+  }
+  // Reopening the review shows the new diff. Approving that diff is safe.
+  const [fresh] = learningView().suggestions;
+  assert.match(fresh.diff, /only to the controller/);
+  assert.notEqual(shown.revision, fresh.revision);
+  assert.deepEqual(suggestionFromDesktop(fresh.id, "approve", null, fresh.revision).suggestions, []);
+  assert.equal(readSkillFile(file.name).meta.version, 2);
 });
 
 test("edit, then approve: the edited text is checked first and saved instead of the suggestion's", () => {
@@ -311,6 +360,23 @@ test("update_skill reads a skill, then saves the corrected text as a new version
   assert.equal(readSkillFile("send-invoice").meta.version, 2);
 });
 
+test("a fresh read lets a turn retry a correction without accepting a different turn's read", () => {
+  learn();
+  const first = { signal: new AbortController().signal };
+  const second = { signal: new AbortController().signal };
+  const name = "send-invoice";
+  const original = updateSkill({ name }, first);
+  editOutsideOrion();
+  const updated = updateSkill({ name }, second);
+  assert.match(updated.content, /outside Orion/);
+  const stale = updateSkill({ name, version: original.version, content: corrected(original.content) }, first);
+  assert.match(stale.error, /changed since/);
+  const fresh = updateSkill({ name }, first);
+  const saved = updateSkill({ name, version: fresh.version, content: corrected(fresh.content) }, first);
+  assert.equal(saved.version, 2);
+  assert.match(readSkillFile(name).body, /outside Orion[\s\S]*copy the manager/);
+});
+
 test("update_skill is on demand, read-only when it only reads, and kept from subagents and unattended runs", async () => {
   learn();
   const visible = toolsets.visibleToolDefinitions(TOOL_DEFINITIONS, []).map((tool) => tool.function.name);
@@ -367,7 +433,7 @@ const final = (text = "Done.") => finishReply({ role: "assistant", content: text
 const toolResults = (messages) => messages.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
 
 // The model reads the skill, then sends the corrected text with the version it read.
-async function correctInChat({ decision, dependencies = {}, ask = true }) {
+async function correctInChat({ decision, dependencies = {}, ask = true, beforeUpdate, duringApproval }) {
   writeFileSync(CONFIG_PATH, baseConfig);
   await askBefore();
   const requests = [];
@@ -375,13 +441,18 @@ async function correctInChat({ decision, dependencies = {}, ask = true }) {
     requests.push(messages);
     const results = toolResults(messages);
     if (results.length === 0) return toolCall("update_skill", { name: "send-invoice" });
+    if (results.length === 1) beforeUpdate?.();
     if (ask && results.length === 1) await askBefore("update_skill");
     if (results.length === 1) return toolCall("update_skill", { name: "send-invoice", content: corrected(results[0].content), version: results[0].version });
     return final();
   };
   const ui = mockUi();
   const approvals = [];
-  ui.confirmTool = async (tool, context) => { approvals.push({ text: formatToolApproval(tool), allowAlways: context.allowAlways }); return decision; };
+  ui.confirmTool = async (tool, context) => {
+    approvals.push({ text: formatToolApproval(tool), allowAlways: context.allowAlways });
+    duringApproval?.();
+    return decision;
+  };
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [], ...dependencies });
   await agent.start();
   await agent.submit("Change step 3 of my send-invoice skill: also copy the manager.");
@@ -397,6 +468,27 @@ test("in a chat the correction asks once, with the changed lines, and saves a ve
   assert.match(approvals[0].text, /^\+ 3\. Mail it to accounting and copy the manager$/m);
   assert.equal(results[1].action, "skill_updated");
   assert.equal(readSkillFile("send-invoice").meta.version, 2);
+});
+
+for (const ask of [false, true]) {
+  test(`a hand edit after the bot reads a skill stops a stale correction ${ask ? "before approval" : "without an approval rule"}`, async () => {
+    learn();
+    const { approvals, results } = await correctInChat({ ask, decision: true, beforeUpdate: editOutsideOrion });
+    assert.equal(approvals.length, 0);
+    assert.match(results[1].error, /changed since/);
+    assert.equal(results[1].not_executed, true);
+    assert.match(readSkillFile("send-invoice").body, /outside Orion/);
+    assert.equal(readSkillFile("send-invoice").meta.version, 1);
+  });
+}
+
+test("a hand edit during approval stops the correction shown in chat", async () => {
+  learn();
+  const { approvals, results } = await correctInChat({ decision: true, duringApproval: editOutsideOrion });
+  assert.equal(approvals.length, 1);
+  assert.match(results[1].error, /changed since/);
+  assert.match(readSkillFile("send-invoice").body, /outside Orion/);
+  assert.equal(readSkillFile("send-invoice").meta.version, 1);
 });
 
 test("a declined correction changes nothing, and without a rule it is saved without asking", async () => {

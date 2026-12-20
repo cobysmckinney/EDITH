@@ -507,6 +507,52 @@ test("a request past its deadline between rounds wraps up with a normal final re
   assert(!ui.events.some((event) => event[0] === "message" && /ERROR/.test(event[1])));
 });
 
+test("a malformed bridge request in the deadline wrap-up cannot start another round", async () => {
+  process.env.TOOL_MODE = "bridge";
+  config("REQUEST_DEADLINE_MS=60000\n");
+  let requests = 0;
+  const tools = [custom("probe", () => ({ ok: true }), "read-only")];
+  const { agent, ui } = await agentWith(async () => {
+    if (++requests === 1) {
+      mock.timers.tick(61_000);
+      return final("orion: probe({})");
+    }
+    return final("orion: missing_tool({})");
+  }, { tools });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try { await agent.submit("Probe"); } finally { mock.timers.reset(); }
+  assert.equal(requests, 2);
+  assert.ok(ui.events.some(([event, kind, text]) => event === "message" && kind === "ERROR" && /used its .*time budget/.test(text)));
+  agent.quit();
+});
+
+for (const mode of ["native", "bridge"]) {
+  test(`a follow-up during the timed wrap-up stays in the chat without another ${mode} request`, async () => {
+    process.env.TOOL_MODE = mode;
+    config("REQUEST_DEADLINE_MS=60000\n");
+    const sent = [];
+    const tools = [custom("probe", () => ({ ok: true }), "read-only")];
+    const { agent, ui } = await agentWith(async messages => {
+      sent.push(JSON.stringify(messages));
+      if (sent.length === 1) {
+        mock.timers.tick(61_000);
+        return mode === "native" ? call("probe") : final("orion: probe({})");
+      }
+      if (sent.length === 2) await agent.submit("/update Check the additional folder");
+      return final("Here is what I found.");
+    }, { tools });
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try { await agent.submit("Probe"); } finally { mock.timers.reset(); }
+    assert.equal(sent.length, 2);
+    assert.equal(agent.conversation.at(-1).content, "Check the additional folder");
+    assert.deepEqual(endRuns(ui), ["Needs attention"]);
+    assert.ok(ui.events.some(([event, kind, text]) => event === "message" && kind === "ERROR" && /time budget.+continue/.test(text)));
+    await agent.submit("Continue");
+    assert.match(sent.at(-1), /Check the additional folder/);
+    agent.quit();
+  });
+}
+
 test("a request the round limit wrapped up is Partial and continues with a plain message; one that finishes in time is not", async () => {
   config("MAX_TOOL_ROUNDS=2\n");
   const ui = mockUi();

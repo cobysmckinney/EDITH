@@ -186,9 +186,9 @@ export function chooseTarget(releases, { channel, to = null, force = false }) {
   return { release, steps, newest: releases[newest] };
 }
 
-// Why a beta rollback to target would not work, or null. Beta copies run the
-// later released of beta and stable (latestForChannel and withoutOvertakenBeta,
-// src/update/updater.js). When the live stable release is not older than the
+// Why a beta rollback to target would not work, or null. Older beta copies
+// chose by publish time even across channels (newer copies use updateTarget
+// in src/update/updater.js). When the live stable release is not older than the
 // target's own release, a copy that still has the target on disk and runs a
 // release from before #925 keeps that copy's older release.json (its
 // stageVersion reuses a complete folder as it is), drops it for stable, and

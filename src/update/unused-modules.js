@@ -1,4 +1,4 @@
-import { readdirSync, unlinkSync } from "node:fs";
+import { readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { removeTreeSync } from "../core/remove-tree.js";
 import { join } from "node:path";
 import { isPlainDirectory } from "./versions.js";
@@ -55,4 +55,31 @@ export function removeUnusedFiles(nodeModules) {
     else if (entry.isFile() && UNUSED_FILE.test(entry.name)) { unlinkSync(path); removed++; }
   }
   return removed;
+}
+
+// The text worker uses the legacy Node entry and its adjacent worker. It
+// never loads the viewer, sandbox, drawing code, fonts or web resources.
+// Limit this to newly installed dependencies of the reviewed PDF.js version.
+// A different version keeps all its files until its paths are reviewed.
+export function trimPdfDistribution(nodeModules) {
+  const folder = join(nodeModules, "pdfjs-dist");
+  if (!isPlainDirectory(nodeModules) || !isPlainDirectory(folder)) return;
+  const names = readdirSync(folder, { withFileTypes: true });
+  if (!names.some((file) => file.name === "package.json" && file.isFile())) return;
+  const pkg = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
+  if (pkg.name !== "pdfjs-dist" || pkg.version !== "6.5.438") return;
+  const legacy = join(folder, "legacy"), build = join(legacy, "build");
+  if (!isPlainDirectory(legacy) || !isPlainDirectory(build)) return;
+  const required = ["pdf.mjs", "pdf.worker.mjs"];
+  const files = readdirSync(build, { withFileTypes: true });
+  if (!required.every((name) => files.some((file) => file.isFile() && file.name === name))) {
+    throw new Error("The PDF.js text reader or its worker is missing.");
+  }
+  for (const file of files) {
+    if (file.isFile() && !required.includes(file.name)) unlinkSync(join(build, file.name));
+  }
+  for (const name of ["build", "cmaps", "iccs", "image_decoders", "standard_fonts", "types", "wasm", "web", "webpack.mjs"]) {
+    removeTreeSync(join(folder, name), { maxRetries: 3 });
+  }
+  for (const name of ["image_decoders", "web", "webpack.mjs"]) removeTreeSync(join(legacy, name), { maxRetries: 3 });
 }

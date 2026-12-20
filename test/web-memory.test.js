@@ -129,6 +129,17 @@ test("web_fetch with a query returns the page's matching passages and where each
   });
 });
 
+test("page passages retain source offsets for Windows line endings and adjacent Markdown headings", () => {
+  const text = "# Hours\r\n\r\nOpen daily.\r\n \r\n## Pickup\r\nBring a receipt.\r\n\r\nAt the front desk.";
+  const passages = pagePassages(text);
+  assert.deepEqual(passages.map(({ heading, text }) => [heading, text]), [
+    ["Hours", "# Hours\r\n\r\nOpen daily."],
+    ["Pickup", "## Pickup\r\nBring a receipt."],
+    ["Pickup", "At the front desk."],
+  ]);
+  for (const passage of passages) assert.equal(text.slice(passage.start, passage.end), passage.text);
+});
+
 test("a long paragraph is split in time linear in its length, at line ends when there are any (#994)", () => {
   // 5 MB on one line (minified JSON, text): each cut used to scan back to
   // the paragraph's start, about 3 s here, with the window frozen.
@@ -191,6 +202,35 @@ test("web_fetch saves PDF, Office and CSV documents for extract_document", async
   assert.equal(sanitizeFilename("CON", ".pdf"), "CON.pdf");
   assert.equal(sanitizeFilename("....", ".pdf"), "download.pdf");
   assert.equal(documentExtension("text/html", "https://example.test/a.pdf"), "");
+});
+
+test("a repeat download leaves an edited copy alone and returns the requested bytes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "orion-download-"));
+  try {
+    const options = { url: "https://example.test/data.csv", extension: ".csv", dir };
+    const bytes = Buffer.from("first");
+    const old = saveDocument(bytes, options);
+    writeFileSync(old, "edits");
+    const current = saveDocument(bytes, options);
+    assert.equal(readFileSync(current, "utf8"), "first");
+    assert.equal(readFileSync(old, "utf8"), "edits");
+    assert.equal(saveDocument(bytes, options), current);
+  } finally { removeTreeSync(dir, { maxRetries: 5 }); }
+});
+
+test("the retained download counts toward the limit even after a clock change", () => {
+  const dir = mkdtempSync(join(tmpdir(), "orion-download-"));
+  try {
+    const future = new Date(Date.now() + 60_000);
+    for (let i = 0; i < 40; i++) {
+      const path = join(dir, String(i));
+      writeFileSync(path, "prior");
+      fs.utimesSync(path, future, future);
+    }
+    const saved = saveDocument(Buffer.from("new"), { url: "https://example.test/new.csv", extension: ".csv", dir });
+    assert.equal(readFileSync(saved, "utf8"), "new");
+    assert.equal(readdirSync(dir).length, 40);
+  } finally { removeTreeSync(dir, { maxRetries: 5 }); }
 });
 
 test("the downloads folder keeps only the newest files", () => {

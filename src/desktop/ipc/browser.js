@@ -97,10 +97,10 @@ export default [
   // Answers a page's alert, confirm or prompt: OK (true) or Cancel, with a prompt's text. Resolves
   // false when that dialog is no longer waiting.
   browser('answerDialog', 'browser:dialog', {
-    params: [tab(), arg('accept', v.boolean()), arg('text', v.nullOr(v.string({ max: 2000 })), { default: null })],
+    params: [tab(), arg('dialogId', v.integer({ min: 1 })), arg('accept', v.boolean()), arg('text', v.nullOr(v.string({ max: 2000 })), { default: null })],
     invalid: 'Invalid dialog answer.',
     returns: 'boolean',
-    notes: 'Answers the tab\'s waiting page dialog: OK (`true`) or Cancel, with a prompt\'s text (at most 2,000 characters). `false` when none is waiting.',
+    notes: 'Answers the displayed page dialog with OK (`true`) or Cancel and up to 2,000 characters of prompt text. Returns `false` if `dialogId` no longer matches the waiting dialog.',
   }),
   // Answers a site's request for a client certificate (a smart card, or one installed on this
   // computer): the place of the chosen one among the request's choices, or null to continue without

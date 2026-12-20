@@ -5,6 +5,7 @@ import { workspaceDirectory } from "./workspace.js";
 import { shellFolder } from "./paths.js";
 import { createOutputSpool } from "./output-files.js";
 import { stopChildTree } from "./process-tree.js";
+import { watchChild } from "./child-completion.js";
 import { shellEnvironment } from "./shell-environment.js";
 import { psQuote } from "./powershell-quote.js";
 import { withoutPowerShell7ModulePaths } from "./windows-system.js";
@@ -44,10 +45,6 @@ const SUPPRESS_OUTPUT = "ignore";
 // 60,000-character tool result budget, including JSON escaping overhead.
 export const SHELL_HEAD_CHARS = 12_000;
 export const SHELL_TAIL_CHARS = 12_000;
-// After the shell exits, background descendants may keep the pipes open.
-// Wait briefly for trailing output, then stop reading.
-export const SHELL_EXIT_GRACE_MS = 1_000;
-
 export function shellForPlatform(platform = process.platform) {
   return platform === "win32"
     ? { executable: POWERSHELL_EXECUTABLE, label: shellLabel(platform) }
@@ -345,18 +342,6 @@ export function liveShellOutput(onOutput) {
   };
 }
 
-// POSIX children run in their own process group, so cancellation can
-// terminate commands launched by bash as well as bash itself.
-function killShellTree(child, onForce, spawnProcess, platform) {
-  if (child.pid === undefined) return null;
-  const killRoot = () => { try { child.kill("SIGKILL"); } catch {} };
-  stopChildTree(child, { spawnProcess, platform });
-  // Bounded wait, not a claim that descendants were proven dead.
-  const forceTimer = setTimeout(() => { killRoot(); onForce(); }, 5_000);
-  forceTimer.unref?.();
-  return forceTimer;
-}
-
 // Cancellation is cooperative: the caller passes the request's AbortSignal, and
 // an abort requests termination of the process tree rather than waiting for
 // the command timeout. Windows must verify descendant termination separately.
@@ -394,13 +379,6 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
     const startedAt = Date.now();
     const output = createShellCapture();
     const live = liveShellOutput(context?.onOutput);
-    let settled = false;
-    let timedOut = false;
-    let cancelled = false;
-    let timer = null;
-    let forceTimer = null;
-    let graceTimer = null;
-
     // spawn throws when the system refuses the call outright (an argument
     // list it cannot pass, for example); that is a result, not a rejection.
     let child;
@@ -423,28 +401,18 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
       });
     }
 
-    function onAbort() {
-      if (settled || cancelled) return;
-      cancelled = true;
-      clearTimeout(timer);
-      clearTimeout(forceTimer);
-      forceTimer = killShellTree(child, () => finish(null, "SIGKILL"), spawnProcess, platform);
-    }
+    const flushStdout = collectStream(child.stdout, (text) => { output.append("stdout", text); live("stdout", text); });
+    const flushStderr = collectStream(child.stderr, (text) => { output.append("stderr", text); live("stderr", text); });
+    watchChild(child, { timeoutMs, signal, terminate: child => stopChildTree(child, { spawnProcess, platform }), onFinish: finish });
 
-    if (signal) {
-      signal.addEventListener("abort", onAbort, { once: true });
-    }
-
-    function finish(exitCode, signalName) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      clearTimeout(forceTimer);
-      clearTimeout(graceTimer);
-      signal?.removeEventListener("abort", onAbort);
+    function finish({ code: exitCode, signalName, stopped, error }) {
+      if (error) {
+        output.discard();
+        resolve({ command, shell: shell.label, cwd, error: `Could not start ${shell.executable}: ${error.message}` });
+        return;
+      }
       flushStdout();
       flushStderr();
-
       const result = {
         command,
         shell: shell.label,
@@ -457,10 +425,10 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
 
       if (signalName) result.terminated_by_signal = signalName;
       output.applyTo(result, { header: fullOutputHeader(result) });
-      if (cancelled) {
+      if (stopped === "cancelled") {
         result.cancelled = true;
         result.error = "Command was cancelled; process-tree termination was requested. Verify child processes if needed. Any partial output above is incomplete.";
-      } else if (timedOut) {
+      } else if (stopped === "timed_out") {
         result.timed_out = true;
         result.error = `Command exceeded the ${timeoutMs}ms timeout; process-tree termination was requested. Increase timeout_ms or run a faster command.`;
       } else if (exitCode === null) {
@@ -470,43 +438,5 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
       resolve(result);
     }
 
-    timer = setTimeout(() => {
-      timedOut = true;
-      forceTimer = killShellTree(child, () => finish(null, "SIGKILL"), spawnProcess, platform);
-    }, timeoutMs);
-
-    const flushStdout = collectStream(child.stdout, (text) => { output.append("stdout", text); live("stdout", text); });
-    const flushStderr = collectStream(child.stderr, (text) => { output.append("stderr", text); live("stderr", text); });
-
-    child.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      output.discard();
-      clearTimeout(timer);
-      clearTimeout(forceTimer);
-      clearTimeout(graceTimer);
-      signal?.removeEventListener("abort", onAbort);
-      resolve({
-        command,
-        shell: shell.label,
-        cwd,
-        error: `Could not start ${shell.executable}: ${err.message}`,
-      });
-    });
-
-    // "close" waits for every pipe holder, including background grandchildren
-    // (Start-Process -NoNewWindow, "cmd &"). Resolve shortly after "exit" with
-    // the real exit code instead of waiting for them until the timeout.
-    child.on("exit", (code, signal) => {
-      if (settled) return;
-      graceTimer = setTimeout(() => {
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        finish(code, signal);
-      }, SHELL_EXIT_GRACE_MS);
-      graceTimer.unref?.();
-    });
-    child.on("close", (code, signal) => finish(code, signal));
-    if (signal?.aborted) onAbort();
   });
 }

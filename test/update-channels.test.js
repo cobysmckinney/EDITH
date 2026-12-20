@@ -5,7 +5,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { currentRelease } from "../src/update/release.js";
@@ -143,6 +144,48 @@ test("choosing beta never starts a beta release that stable has overtaken", (t) 
   writeFileSync(join(root, "versions", "active.json"), JSON.stringify({ channel: "stable", stable: "eeeeeeeeeeee", beta: "ffffffffffff" }));
   selectChannel(root, "beta");
   assert.equal(readActive(root).beta, "ffffffffffff");
+});
+
+test("an unchanged selection leaves an older activation file alone and keeps newer fallback fields", (t) => {
+  const root = installedCopy(t);
+  const path = join(root, "versions", "active.json");
+  mkdirSync(join(root, "versions"));
+  const older = JSON.stringify({ channel: "stable", stable: "aaaaaaaaaaaa", beta: null });
+  writeFileSync(path, older);
+  selectChannel(root, "stable");
+  assert.equal(readFileSync(path, "utf8"), older, "an old file without previous keeps its restart reminder");
+  const previous = { beta: null, stable: "bbbbbbbbbbbb", later: "cccccccccccc" };
+  const newer = JSON.stringify({ ...JSON.parse(older), previous });
+  writeFileSync(path, newer);
+  selectChannel(root, "stable");
+  assert.equal(readFileSync(path, "utf8"), newer);
+  selectChannel(root, "beta");
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).previous, previous);
+  assert.deepEqual(readActive(root).previous, { stable: previous.stable, beta: null });
+});
+
+test("activation retries a briefly busy selection file and cleans up a permanent failure", (t) => {
+  const root = installedCopy(t);
+  const next = stagedRelease(root, { commit: "aaaaaaaaaaaa", version: "5.1.0", releasedAt: "2026-11-20T00:00:00Z" });
+  selectChannel(root, "stable");
+  const original = fs.renameSync;
+  let failures = ["EPERM", "EBUSY"];
+  const rename = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === join(root, "versions", "active.json") && failures.length) {
+      throw Object.assign(new Error("rename refused"), { code: failures.shift() });
+    }
+    return original(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    activateVersion(root, "stable", { ...next, channel: "stable" }, { resultPath: join(root, "last-update.json") });
+    assert.equal(readActive(root).stable, next.commit);
+    assert.deepEqual(failures, []);
+    failures = ["ENOSPC"];
+    assert.throws(() => selectChannel(root, "beta"), { code: "ENOSPC" });
+    assert.equal(readActive(root).channel, "stable");
+    assert.deepEqual(readdirSync(join(root, "versions")).filter(name => name.endsWith(".tmp")), []);
+  } finally { rename.mock.restore(); syncBuiltinESMExports(); }
 });
 
 // A stable release is a tested beta commit with a stable version (#925). A

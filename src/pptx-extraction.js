@@ -38,6 +38,11 @@ const isExtensionList = ([uri, name]) => name === 'extLst' && (uri === P || uri 
 const isChoice = ([uri, name]) => uri === MC && name === 'Choice';
 const notRead = element => isExtensionList(element) || isChoice(element);
 const attr = (tag, name) => tag.attributes[name]?.value;
+const SHAPE_PARENTS = new Set(['spTree', 'grpSp']);
+// Placeholders PowerPoint puts on every notes page and fills itself (the
+// slide number is a field holding the number): printed on the page, but
+// not what the presenter wrote.
+const NOTES_PAGE_DECORATIONS = new Set(['sldNum', 'dt', 'hdr', 'ftr']);
 function walk(xml, check, open, text, close) {
   const stack = [];
   parseXml(xml, {
@@ -58,7 +63,9 @@ const DEFAULT_TYPES = { png: 'image/png', jpeg: JPEG_TYPES, jpg: JPEG_TYPES, xml
 // The types this reader relies on must be the expected ones.
 const contentTypes = (xml, names, check) => readContentTypes(xml, names, check, 'PPTX', { strictDefaults: true, knownDefaults: DEFAULT_TYPES, absentOverrides: true });
 function extractPart(xml, kind, slide, slideId, items, warnings, check) {
-  let root = false, shape = 0, table = 0, row = 0, cell = 0, paragraph = 0, capture = false, value = '';
+  // decoration: the current shape is one of a notes page's own placeholders
+  // (NOTES_PAGE_DECORATIONS), not part of the notes.
+  let root = false, shape = 0, table = 0, row = 0, cell = 0, paragraph = 0, capture = false, value = '', decoration = false;
   const frames = [];
   const expected = kind === 'note' ? 'notes' : 'sld';
   walk(xml, check, (tag, stack) => {
@@ -68,8 +75,11 @@ function extractPart(xml, kind, slide, slideId, items, warnings, check) {
     if (tag.uri === MC && tag.local === 'AlternateContent' && stack.some(([uri, name]) => uri === P && name === 'spTree')) {
       warnings.add('Content that needs a newer PowerPoint feature (an equation, ink, a 3D model or similar) omitted; the fallback saved for older versions is extracted.', OMITTED);
     }
-    // A shape is a child of the shape tree, also when alternate content wraps it.
-    if (n === 'sp' && stack.findLast(([uri]) => uri !== MC)?.[1] === 'spTree') { shape++; paragraph = 0; }
+    // A shape is a child of the shape tree or of a group in it, also when
+    // alternate content wraps it. Each shape of a group is a shape of its own.
+    if (n === 'sp' && SHAPE_PARENTS.has(stack.findLast(([uri]) => uri !== MC)?.[1])) { shape++; paragraph = 0; }
+    if (kind === 'note' && n === 'ph' && NOTES_PAGE_DECORATIONS.has(attr(tag, 'type')) &&
+        stack.some(([uri, name]) => uri === P && name === 'sp')) decoration = true;
     if (n === 'graphicFrame') frames.push(false);
     if (n === 'a:tbl') { table++; row = 0; if (frames.length) frames[frames.length - 1] = true; }
     if (n === 'a:tr' && stack.some(([uri, name]) => uri === A && name === 'tbl')) { row++; cell = 0; }
@@ -92,7 +102,7 @@ function extractPart(xml, kind, slide, slideId, items, warnings, check) {
     if (stack.some(notRead)) return;
     if (tag.uri === A && tag.local === 'p') {
       value = value.replace(/\n+$/, '');
-      if (value && (stack.some(([uri, name]) => uri === P && name === 'sp') ||
+      if (value && !decoration && (stack.some(([uri, name]) => uri === P && name === 'sp') ||
         stack.some(([uri, name]) => uri === A && name === 'tc'))) {
         if (items.length >= MAX_ITEMS) throw new Error(`PPTX text item limit exceeded: more than ${grouped(MAX_ITEMS)} paragraphs and table cells with text.`);
         const isCell = stack.some(([uri, name]) => uri === A && name === 'tc');
@@ -102,6 +112,7 @@ function extractPart(xml, kind, slide, slideId, items, warnings, check) {
       value = '';
     }
     if (tag.uri === A && tag.local === 't') capture = false;
+    if (tag.uri === P && tag.local === 'sp') decoration = false;
     if (tag.uri === P && tag.local === 'graphicFrame' && !frames.pop()) warnings.add('Charts and unsupported graphics omitted.', OMITTED);
   });
   if (!root) fail();

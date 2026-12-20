@@ -92,7 +92,7 @@ function dataDirectorySummary(configDir) {
     attachments: countEntries(join(configDir, "attachments")),
     schedule_jobs: scheduleJobs,
     approval_rules: approvalRules,
-    debug_packs: countEntries(join(configDir, "debug"), /\.txt$/),
+    debug_packs: countEntries(join(configDir, "debug"), PACK_FILE),
     logs: eventLogSummary(),
   };
 }
@@ -211,6 +211,9 @@ export function buildDebugPack({ incident = null } = {}) {
   let manifest = {};
   try { manifest = readJson(join(root, "package.json")); }
   catch (error) { recordDiagnostic("manifest_probe_failure", { error }); }
+  // Reading the log flushes pending lines. Include a failure of that very
+  // write in this pack's health counters and in-memory fallback.
+  const recentLog = readRecentEvents(400);
   const memory = process.memoryUsage();
   return {
     schema: PACK_SCHEMA_WRITTEN, created_at: new Date().toISOString(), version: manifest.version ?? "unknown", run: RUN_ID,
@@ -238,7 +241,7 @@ export function buildDebugPack({ incident = null } = {}) {
     // This run's events are already in recent_log while the file log is
     // written; the in-memory buffer is sent only when it is not.
     ...(eventLogWriting() ? {} : { events: diagnosticEvents() }),
-    recent_log: readRecentEvents(400),
+    recent_log: recentLog,
     scope: "Metadata only. No credentials, conversations, tool arguments, page contents, screenshots, cookies, memories or browser profiles. Errors appear as a category, fingerprint and Orion-relative stack frames.",
   };
 }
@@ -449,7 +452,7 @@ function powerShellLine(powershell) {
 function eventLogLine(health) {
   const failures = Number(health.write_failures) || 0, dropped = Number(health.dropped_lines) || 0;
   return `${failures} write failure${failures === 1 ? "" : "s"} since start` +
-    `${dropped ? `, ${dropped} lines dropped while failing` : ""}${health.failing ? "; failing now, retried later" : ""}`;
+    `${dropped ? `, ${dropped} lines dropped` : ""}${health.capped ? ", daily log full" : ""}${health.failing ? "; failing now, retried later" : ""}`;
 }
 
 function stallsLine(stalls) {

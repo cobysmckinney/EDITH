@@ -217,3 +217,23 @@ test("a slide's relationship id is found by its namespace, whatever prefix the p
   assert.deepEqual(read("usual-prefix.pptx", presentation(`xmlns:r="${R}"`, "r:id")).items, other.items);
   assert.match(read("unrelated-namespace.pptx", presentation('xmlns:r="urn:example:not-relationships"', "r:id")).error, /Malformed or unsafe PPTX package/);
 });
+
+test("each shape of a group is its own shape, not more paragraphs of the shape before it", () => {
+  const group = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="9" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${shape('In group A')}${shape('In group B')}</p:grpSp>`;
+  const result = TOOL_REGISTRY.extract_document({ path: source('grouped.pptx', pptxZip([slide(shape('Title') + group + shape('After'))])) });
+  assert.deepEqual(result.items.map(({ shape: number, paragraph, text }) => [number, paragraph, text]),
+    [[1, 1, 'Title'], [2, 1, 'In group A'], [3, 1, 'In group B'], [4, 1, 'After']]);
+});
+
+test("a notes page's slide number, date, header and footer are not read as notes; the notes and the slide's own footer are", () => {
+  const placeholder = (type, paragraph) => `<p:sp><p:nvSpPr><p:cNvPr id="4" name="${type}"/><p:cNvSpPr/><p:nvPr><p:ph type="${type}" idx="5"/></p:nvPr></p:nvSpPr>` +
+    `<p:spPr/><p:txBody><a:bodyPr/><a:p>${paragraph}</a:p></p:txBody></p:sp>`;
+  const slideNumber = placeholder('sldNum', '<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:t>1</a:t></a:fld>');
+  const notes = placeholder('sldImg', '') + placeholder('body', '<a:r><a:t>Say hello</a:t></a:r>') + slideNumber +
+    placeholder('dt', '<a:fld id="{1}" type="datetime1"><a:t>12/19/2026</a:t></a:fld>') + placeholder('hdr', '<a:r><a:t>Handout</a:t></a:r>') +
+    placeholder('ftr', '<a:r><a:t>Confidential</a:t></a:r>') + table('Talking points');
+  const bytes = pptxZip([slide(shape('Title') + slideNumber)], { notes: { 1: notes } });
+  const result = TOOL_REGISTRY.extract_document({ path: source('notes-page.pptx', bytes) });
+  assert.deepEqual(result.items.map(({ kind, text }) => [kind, text]),
+    [['text', 'Title'], ['text', '1'], ['note', 'Say hello'], ['table_cell', 'Talking points']]);
+});

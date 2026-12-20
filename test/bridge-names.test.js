@@ -21,7 +21,8 @@ test("the check looks at the renderer, the demo, the smoke test and the docs, no
   const files = new Set(bridgeFiles());
   for (const file of ["src/desktop/renderer/App.jsx", "src/desktop/preload.cjs", "src/desktop/PROTOCOL.md", "site/demo/backend.js",
     "test/desktop-smoke.js", "AGENTS.md"]) assert.ok(files.has(file), file);
-  assert.ok(![...files].some((file) => file.startsWith("src/desktop/dist/") || file.startsWith("site/public/") || file.startsWith("node_modules/")));
+  assert.ok(![...files].some((file) => file.startsWith("src/desktop/dist/") || file.startsWith("site/public/") ||
+    file.startsWith("release/") || file.startsWith("node_modules/")));
   assert.ok(!files.has("src/legacy-names.js"));
 });
 

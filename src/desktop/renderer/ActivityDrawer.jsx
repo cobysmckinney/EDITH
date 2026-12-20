@@ -124,24 +124,23 @@ function DiagnosticsBar({ refresh, packRequest, onPackShown, onError }) {
   const { data, reload } = useLoader(api.diagnostics, refresh);
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(null);
+  // Contents replies can arrive out of order: only the pack asked for last
+  // is shown, and one closed while it loads stays closed.
+  const contents = useLoader(() => shown ? api.debugPack(shown, 'contents') : null, null, shown);
   const packs = data?.packs ?? [];
   const snapshot = () => api.debug().then(reload).then(() => setOpen(true)).catch(onError);
-  const show = name => api.debugPack(name, 'contents').then(text => setShown({ name, text: String(text) }), onError);
-  const view = name => {
-    if (shown?.name === name) { setShown(null); return; }
-    show(name);
-  };
+  const view = name => setShown(previous => previous === name ? null : name);
   useEffect(() => {
     if (!packRequest) return;
     setOpen(true);
-    show(packRequest.name);
+    setShown(packRequest.name);
     onPackShown();
   }, [packRequest]);
   return <section className="drawer-foot" aria-label="Diagnostics">
     {open && <div id="debug-packs" className="pack-list">
-      {packs.length ? packs.slice(0, 6).map(pack => <PackRow key={pack.name} pack={pack} viewing={shown?.name === pack.name}
+      {packs.length ? packs.slice(0, 6).map(pack => <PackRow key={pack.name} pack={pack} viewing={shown === pack.name}
         onView={() => view(pack.name)} onError={onError} />) : <p className="drawer-note">None yet. Orion saves one on its own whenever something goes wrong.</p>}
-      {shown && <pre className="pack-contents" aria-label="Debug pack contents">{shown.text}</pre>}
+      {shown && <pre className="pack-contents" aria-label="Debug pack contents">{contents.error || (contents.data ?? 'Loading…')}</pre>}
     </div>}
     <div className="drawer-foot-bar hstack">
       <Button variant="text" small aria-expanded={open} aria-controls="debug-packs" onClick={() => setOpen(value => !value)}>

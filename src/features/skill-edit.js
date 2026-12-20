@@ -11,27 +11,37 @@ import { commonTarget } from "../tool-presentation.js";
 const TOOL = "update_skill";
 const updates = (args) => typeof args?.content === "string";
 const MAX_APPROVAL_DIFF_CHARS = 12_000;
+// The host passes the same owned arguments to the approval and handler.
+const reviewed = new WeakMap();
+// The signal belongs to one turn and spans its tool rounds. Keep the revision
+// the bot actually read even when the user allows corrections without asking.
+// A hand edit can leave the version in the Markdown unchanged.
+const reads = new WeakMap();
+const skillKey = (name) => process.platform === "win32" ? String(name).toLowerCase() : name;
 
 const UNATTENDED = { error: `Not executed: ${TOOL} cannot change a skill in an unattended run; nothing was changed. Tell the user so they can ask in an interactive chat.`,
   not_executed: true };
 
-// Validates an update without saving it. Throws with a message for the model.
-function plan(args) {
+function editOptions(args, { signal }) {
   if (!Number.isInteger(args.version)) throw new Error(`Read the skill first (call ${TOOL} with name alone) and pass the version it returns.`);
-  return planSkillEdit({ name: args.name, text: args.content, version: args.version });
+  const read = reads.get(signal)?.get(skillKey(args.name));
+  const revision = read?.version === args.version ? read.revision : undefined;
+  return { name: args.name, text: args.content, version: args.version, revision };
 }
 
 // An update that would be refused is refused before anyone is asked.
-function preflight(args = {}) {
+function preflight(args = {}, context = {}) {
   if (!updates(args)) return null;
-  try { plan(args); return null; }
+  try { planSkillEdit(editOptions(args, context)); return null; }
   catch (error) { return { blocked: true, message: error.message, errors: [], diagnostic: "skill_edit_refused" }; }
 }
 
 // The approval shows what would change: removed lines "- ", added lines "+ ",
 // with a little of the unchanged text around them.
-function approvalDetail(args = {}) {
-  const { name, version, diff } = plan(args);
+function approvalDetail(args = {}, context = {}) {
+  reviewed.set(args, null);
+  const { name, version, diff, revision } = planSkillEdit(editOptions(args, context));
+  reviewed.set(args, revision);
   const changed = changedLines(diff);
   const shown = changed.length > MAX_APPROVAL_DIFF_CHARS ? `${changed.slice(0, MAX_APPROVAL_DIFF_CHARS)}\n… (more changed lines not shown)` : changed;
   return { approval_text: `Update your skill ${name} (version ${version}). You can undo it on the Skills page.\n\n${shown}` };
@@ -67,12 +77,17 @@ const definition = {
 function updateSkill(args = {}, context = {}) {
   try {
     if (!updates(args)) {
-      const { name, version, text } = skillSource(args.name);
+      const { name, version, text, revision } = skillSource(args.name);
+      if (context.signal) {
+        if (!reads.has(context.signal)) reads.set(context.signal, new Map());
+        reads.get(context.signal).set(skillKey(name), { version, revision });
+      }
       return { name, version, content: text };
     }
     if (context.headless?.() === true) return UNATTENDED;
-    const { name, version, text } = plan(args);
-    const saved = editSkill({ name, text, version });
+    const options = editOptions(args, context);
+    if (reviewed.has(args)) options.revision = reviewed.get(args);
+    const saved = editSkill(options);
     return { action: "skill_updated", name: saved.name, version: saved.version, previous_version: saved.previousVersion,
       note: "Saved as a new version. The user can undo it or compare versions on the Skills page." };
   } catch (error) { return { error: error.message }; }

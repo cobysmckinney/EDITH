@@ -27,7 +27,6 @@ const GENERATED_TOPICS = new Set(["commands"]);
 const GUIDE_DIR = "guide";
 const ADMIN_MARK = /<!--\s*help:\s*administrators\s*-->/;
 const NOT_IN_HELP = /<!--\s*help:\s*none\s*-->/;
-export const HELP_SECTIONS = Object.freeze(["guide", "reference", "admin"]);
 
 const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "topic";
 

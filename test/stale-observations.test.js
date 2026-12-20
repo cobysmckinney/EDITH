@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stubStaleObservations, staleObservationStub } from "../src/stale-observations.js";
-import { leanResults } from "../src/context.js";
+import { fitRequestHistory, leanResults, measureRequest } from "../src/context.js";
 import { browserObservation } from "../src/features/browser.js";
-import { latestImageOnly } from "../src/agent/request-builder.js";
+import { installRequestBuilder, latestImageOnly, OMITTED_IMAGE_NOTE } from "../src/agent/request-builder.js";
 import { imageMessageForFile } from "../src/agent-tools.js";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 
@@ -164,11 +164,16 @@ test("browserObservation names a successful look and nothing else", () => {
   assert.equal(browserObservation({ operation: "screenshot", tab: "t1" }, { ok: true, tab: "t1" }), null);
 });
 
-test("a request carries only the latest image; earlier ones say how to see them again", () => {
+function screenshots() {
   // A 1x1 PNG.
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
   const files = ["first.png", "second.png", "third.png"].map((name) => { const path = join(folder, name); writeFileSync(path, png); return path; });
   const pending = files.map((path, index) => imageMessageForFile(path, `Screenshot ${index + 1}.`));
+  return { pending, files };
+}
+
+test("a request carries only the latest image; earlier ones say how to see them again", () => {
+  const { pending, files } = screenshots();
   const sent = latestImageOnly(pending);
   assert.equal(sent.length, 3);
   assert.equal(sent[2], pending[2]);
@@ -177,4 +182,61 @@ test("a request carries only the latest image; earlier ones say how to see them 
   assert.equal(sent[0].content, `Screenshot 1. That image is not attached: a request carries only the latest one. To see it again, call view_image with ${JSON.stringify(files[0])}.`);
   assert.deepEqual(latestImageOnly([pending[0]]), [pending[0]]);
   assert.deepEqual(latestImageOnly([]), []);
+});
+
+function imageTurn(mode, turnTail, room) {
+  const { pending, files } = screenshots();
+  const tools = mode === "native" ? [{ type: "function", function: { name: "view_image" } }] : null;
+  const history = [
+    { role: "user", content: "An earlier question" }, { role: "assistant", content: "a".repeat(3_000) },
+    { role: "user", content: "Inspect these images" },
+    ...(tools ? [
+      { role: "assistant", tool_calls: [{ id: "i", type: "function", function: { name: "view_image", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "i", content: "Image attached" },
+    ] : []),
+  ];
+  const maxContextChars = measureRequest(history, tools).chars + room;
+  const warnings = [];
+  const turn = {
+    history, mode, pendingImages: pending, modelProfile: { turnTail }, tunables: { maxContextChars },
+    requestContext: () => ({ build: items => items }), toolset: { requestTools: () => ({ provider: tools }) },
+    sink: { activity: text => warnings.push(text) },
+    compact(build, measuredTools) {
+      assert.equal(measureRequest(build(history), measuredTools).images, 0, "images cannot displace history");
+      const fit = fitRequestHistory(history, build, measuredTools, maxContextChars, 2);
+      if (fit) history.splice(0, history.length, ...fit.history);
+    },
+  };
+  const { buildTurnRequest } = installRequestBuilder({ recordContextRequest() {} });
+  return { turn, tools, files, maxContextChars, warnings, send: () => buildTurnRequest(turn) };
+}
+
+test("image omission fits the actual request and the calibration counts it in each layout", async () => {
+  for (const [mode, tail] of [["native", "text"], ["bridge", "text"], ["native", "before-tools"]]) {
+    const { send, tools, maxContextChars, turn, warnings } = imageTurn(mode, tail, 5);
+    const { messages, textChars } = await send();
+    const measured = measureRequest(messages, tools);
+    assert.ok(measured.chars <= maxContextChars, `${mode} ${tail} over budget`);
+    assert.equal(measured.images, 0);
+    assert.equal(textChars, measured.chars);
+    const note = messages.findIndex(message => message.content?.includes(OMITTED_IMAGE_NOTE));
+    assert.ok(note >= 0);
+    if (tail === "before-tools") assert.deepEqual(messages.slice(note + 1).map(m => m.role), ["assistant", "tool"]);
+    assert.ok(!JSON.stringify(turn.history).includes(OMITTED_IMAGE_NOTE));
+    await send();
+    assert.equal(warnings.length, 1, "no duplicate warning when the request is rebuilt");
+  }
+});
+
+test("omitting the latest image keeps earlier paths when they fit, without compacting for images", async () => {
+  const { send, tools, files, turn } = imageTurn("native", "text", 2_500);
+  turn.compact = () => assert.fail("the text fits");
+  const { messages, textChars } = await send();
+  assert.equal(textChars, measureRequest(messages, tools).chars);
+  assert.ok(messages.some(message => message.content?.includes(JSON.stringify(files[0]))));
+  const roomy = imageTurn("bridge", "text", 9_000);
+  const sent = await roomy.send();
+  assert.equal(sent.textChars, null);
+  assert.equal(measureRequest(sent.messages).images, 1);
+  assert.deepEqual(roomy.warnings, []);
 });

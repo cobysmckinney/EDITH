@@ -317,17 +317,23 @@ function failedResult(response, { json, text }, { effect, permissions, required 
   return { ...result, not_executed: true };
 }
 
-async function readAnswer(response) {
+async function readAnswer(response, { download = false, getUrl } = {}) {
   if (response.status === 204 || response.status === 205) return {};
   const type = mediaType(response);
   const { bytes, truncated } = await readLimited(response, MAX_DOCUMENT_BYTES);
   if (truncated) return { tooLarge: true };
+  const disposition = response.headers.get("content-disposition") ?? "";
+  // Files can be empty, or text (a OneDrive CSV must not be clipped to a
+  // tool reply). Error responses from the download host are still messages.
+  const file = getUrl && response.status === 200 &&
+    (documentExtension(type, getUrl, disposition) || (type && !isJson(type) && !isText(type)));
+  if (response.ok && (download || file)) return { bytes, type, disposition };
   if (!bytes.length) return {};
   if (isJson(type)) {
     try { return { json: JSON.parse(bytes.toString("utf8")) }; } catch { return { text: bytes.toString("utf8") }; }
   }
   if (isText(type)) return { text: bytes.toString("utf8") };
-  return { bytes, type, disposition: response.headers.get("content-disposition") ?? "" };
+  return { bytes, type, disposition };
 }
 
 // The outer HTTP result reports delivery of the batch. Each request has
@@ -365,11 +371,17 @@ function batchOutcome(requests, responses) {
 function successResult(response, answer, { effect, url, saveOutput, saveDownload }) {
   const { status } = response;
   const note = effect === "read" ? { content_note: CONTENT_NOTE } : {};
-  if (answer.tooLarge) return { error: `The response is larger than ${MAX_DOCUMENT_BYTES.toLocaleString("en-US")} bytes and was not kept.`, status };
+  if (answer.tooLarge) {
+    const message = `The response is larger than ${MAX_DOCUMENT_BYTES.toLocaleString("en-US")} bytes and was not kept.`;
+    if (effect === "read") return { error: message, status };
+    return { status, truncated: true, note: `Microsoft Graph accepted the request. ${message} Check the target and do not repeat the change.` };
+  }
   if (answer.json !== undefined) return { status, ...fitToBudget(shapeJson(answer.json), answer.json, saveOutput), ...note };
   if (answer.text !== undefined) {
-    const clipped = answer.text.length > RESULT_BUDGET_CHARS;
-    return { status, text: answer.text.slice(0, RESULT_BUDGET_CHARS), ...(clipped ? { truncated: true, note: `Showing the first ${RESULT_BUDGET_CHARS} of ${answer.text.length} characters.` } : {}), ...note };
+    if (answer.text.length <= RESULT_BUDGET_CHARS) return { status, text: answer.text, ...note };
+    const saved = saveOutput({ kind: "graph", text: answer.text, extension: "txt" });
+    return { status, text: answer.text.slice(0, RESULT_BUDGET_CHARS), truncated: true, full_output_path: saved.path,
+      note: `Showing the first ${RESULT_BUDGET_CHARS} of ${answer.text.length} characters. The full text is saved at full_output_path.`, ...note };
   }
   if (answer.bytes) {
     const path = saveDownload(answer.bytes, { url, disposition: answer.disposition, extension: downloadExtension(answer.type, url, answer.disposition) });
@@ -480,19 +492,24 @@ export async function sendGraphRequest(args = {}, {
       if (lost) return lost;
       response = await send(grant.token);
     }
+    let answer = response.status === 400 ? await readAnswer(response) : null;
+    let timeZoneNote = {};
+    if (answer && refusedTimeZone(response, answer, request)) {
+      refusedTimeZones.add(request.offeredTimeZone);
+      timeZoneNote = { time_zone_note: `Microsoft 365 did not accept this computer's time zone (${request.offeredTimeZone}), so calendar times are in UTC. Convert them for the user.` };
+      // Retry the same bytes. Rebuilding from args would read a local file
+      // again after it could have changed.
+      request.headers.Prefer = preferences(request.headers.Prefer)
+        .filter(([name]) => name !== "outlook.timezone").map(([, value]) => value).join(", ");
+      response = await send(grant.token);
+      answer = null;
+    }
     if (request.method === "GET" && response.status >= 300 && response.status < 400 && response.headers.get("location")) {
       timeoutMs = DOWNLOAD_TIMEOUT_MS;
       response = await followDownload(response, { fetch, signal });
+      answer = await readAnswer(response, { download: true });
     }
-    let answer = await readAnswer(response);
-    let timeZoneNote = {};
-    if (refusedTimeZone(response, answer, request)) {
-      refusedTimeZones.add(request.offeredTimeZone);
-      timeZoneNote = { time_zone_note: `Microsoft 365 did not accept this computer's time zone (${request.offeredTimeZone}), so calendar times are in UTC. Convert them for the user.` };
-      request = buildGraphRequest(args, grant.cloud, { timeZone });
-      response = await send(grant.token);
-      answer = await readAnswer(response);
-    }
+    answer ??= await readAnswer(response, { getUrl: request.method === "GET" ? request.url : null });
     const outcome = batch && response.ok ? batchOutcome(batchRequests(args.body), answer.json?.responses) : {};
     onRequest({ method: request.method, status: response.status, duration_ms: Date.now() - started,
       ...(outcome.error ? { error: new Error("Incomplete Microsoft 365 batch") } : {}) });

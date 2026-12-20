@@ -19,6 +19,7 @@
 // The offline demo starts from local files in a fresh, sandboxed window.
 // The same fixtures drive the design gallery.
 import { nativeTheme } from 'electron';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { runDemo } from './helpers/demo-window.js';
@@ -802,10 +803,51 @@ async function checkPstack(id) {
     'adding a skill uses the reviewed version and owner');
 }
 
+async function selectBotTab(label) {
+  const button = `[...document.querySelectorAll('.bot-sections button')].find(item => item.textContent === ${JSON.stringify(label)})`;
+  await js(`${button}.click()`);
+  await until(`document.querySelector('.place')?.dataset.place === 'bots' && ${button}?.getAttribute('aria-pressed') === 'true'`,
+    `${label} stays selected in bot settings`);
+}
+
+async function checkLibraryTabs(id) {
+  const main = id === 'main';
+  const owner = JSON.stringify(main ? null : id);
+  const owners = 'window.a11yDemo.owners';
+  await botAction(id, 'Bot settings');
+  await until("!!document.querySelector('.bot-sections')", 'the bot settings tabs');
+  const profileName = "document.querySelector('.bot-editor .bot-fields input')";
+  if (!main) {
+    await js(`${profileName}.focus(); ${profileName}.select()`);
+    await window.webContents.insertText('Unsaved bot name');
+  }
+  for (const [label, method] of [['Skills', 'skills'], ['Memory', 'memories']]) {
+    await js(`delete ${owners}.learning; delete ${owners}.${method}`);
+    await selectBotTab(label);
+    const panel = `.bots-page section[aria-label="${label}"]`;
+    await until(`document.querySelector('${panel}')?.offsetWidth && ${owners}.${method} === ${owner} && ${owners}.learning === ${owner}`,
+      `${label} and suggestions belong to the selected bot`);
+    assert.equal(await js("document.querySelectorAll('.place main').length"), 1);
+    await check(`${main ? 'Orion' : 'specialist'} settings · ${label}`, { from: 'place-back', required: [panel + ' .page-header .primary-button'] });
+  }
+  if (main) return;
+  await click('.bots-page section[aria-label="Memory"] .page-header .primary-button');
+  const summary = 'document.querySelector(\'form[aria-label="Add a memory"] input\')';
+  await until(`${summary} === document.activeElement`, 'the memory summary receives focus');
+  await window.webContents.insertText('Unsaved memory');
+  await selectBotTab('Profile');
+  assert.equal(await js(`${profileName}.value`), 'Unsaved bot name');
+  await selectBotTab('Memory');
+  assert.equal(await js(`${summary}.value`), 'Unsaved memory');
+}
+
 async function checkBotLibraries(id, name) {
   const owners = 'window.a11yDemo.owners';
   await js('window.a11yDemo.watchLibraries()');
   try {
+    await checkLibraryTabs(id);
+    await checkLibraryTabs('main');
+    assert.equal(await js('!!document.querySelector(\'form[aria-label="Add a memory"]\')'), false, 'changing bots clears drafts');
     for (const [label, method] of [['Skills', 'skills'], ['Memory', 'memories']]) {
       await js(`delete ${owners}.learning`);
       await botAction(id, label);
@@ -882,9 +924,7 @@ async function checkBotProfiles() {
   try { await reflow('compact bot settings'); } finally { window.setContentSize(...profileSize); }
   await until("innerWidth > 760", 'restore the bot settings window');
   for (const section of ['Profile', 'Tasks', 'Notebook', 'Computer']) {
-    const button = `[...document.querySelectorAll('.bot-sections button')].find(item => item.textContent === '${section}')`;
-    await js(`${button}.click()`);
-    await until(`${button}.getAttribute('aria-pressed') === 'true'`, `${section} is selected`);
+    await selectBotTab(section);
     await check('bot ' + section, { from: 'place-back', required: section === 'Tasks' ? ['#new-task'] : [] });
     if (section === 'Profile') {
       await js("document.querySelector('.delete-profile').focus()");

@@ -251,7 +251,9 @@ function PageDialog({ tab, onError }) {
   const field = useRef(null);
   // Keyed on the dialog's id: the same question asked again is a new card, unarmed (#997).
   const armed = usePromptFocus(`${tab.id}:${dialog.id}`, card, dialog.type === 'prompt' ? field : primary);
-  const answer = accept => api.browser.answerDialog(tab.id, accept, dialog.type === 'prompt' && accept ? text : null).catch(onError);
+  const answer = accept => {
+    if (dialog.id) api.browser.answerDialog(tab.id, dialog.id, accept, dialog.type === 'prompt' && accept ? text : null).catch(onError);
+  };
   return <BrowserPrompt card={card} label="The page asks" armed={armed} onAccept={() => answer(true)}
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); answer(dialog.type === 'alert'); } }}>
     <p className="browser-dialog-origin caption">{hostOf(tab.url) || 'This page'} says</p>

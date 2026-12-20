@@ -155,6 +155,17 @@ test("elapsed-time formats show minutes, not the month, and count whole hours, m
   for (const [value, code, shown] of cases) assert.equal(formatNumber(value, code), shown, `${value} as ${code}`);
 });
 
+test("a time is shown rounded to the second it shows, as Excel shows it; minutes are still cut", () => {
+  const time = (hours, minutes, seconds) => (hours * 3600 + minutes * 60 + seconds) / 86_400;
+  const cases = [[time(10, 30, 59.6), "h:mm:ss", "10:31:00"], [time(10, 30, 59.6), "h:mm", "10:31"], [time(10, 30, 45), "h:mm", "10:30"],
+    [time(10, 30, 59.4), "h:mm:ss", "10:30:59"], [46352 + time(23, 59, 59.7), "m/d/yyyy h:mm", "11/27/2026 0:00"],
+    // A date without its time is not moved to the next day.
+    [46352 + time(23, 59, 59.7), "m/d/yyyy", "11/26/2026"],
+    [time(0, 0, 1.26), "mm:ss.0", "00:01.3"], [time(0, 0, 1.26), "mm:ss.00", "00:01.26"], [1 + time(11, 59, 59.6), "[h]:mm:ss", "36:00:00"],
+    [time(8, 14, 59.8), "h:mm AM/PM", "8:15 AM"]];
+  for (const [value, code, shown] of cases) assert.equal(formatNumber(value, code), shown, `${value} as ${code}`);
+});
+
 test("a zero in an Accounting format is its dash, without a digit after it (#657)", () => {
   const accounting = "_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\);_(\"$\"* \"-\"??_);_(@_)";
   const comma = "_(* #,##0.00_);_(* \\(#,##0.00\\);_(* \"-\"??_);_(@_)";

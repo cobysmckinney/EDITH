@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, memo } from 'react';
 import { LoadError } from './LoadError.jsx';
 import { inputsFor, useSubmission } from './EditorForm.jsx';
-import { Button, PageHeader, Field, Empty, ConfirmButton, CopyButton, ExpandableRow, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
+import { Button, LibraryPanel, PageHeader, Field, Empty, ConfirmButton, CopyButton, ExpandableRow, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   MEMORY_SOURCES, MEMORY_SORTS, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_CONTENT,
   memorySlug, provenanceTag, scopeTags, memoryFacts, sourcesOf, scopesOf,
@@ -210,7 +210,7 @@ export function MemoryFilters({ sources, source, onSource, scopes, scope, onScop
 }
 
 // focus: { name, nonce } opens the page on one memory. onOpenSession(id) resumes a saved conversation.
-export const MemoryPage = memo(function MemoryPage({ botId, refresh, focus, onError, onChanged, onOpenSession }) {
+export const MemoryPage = memo(function MemoryPage({ botId, refresh, focus, onError, onChanged, onOpenSession, embedded }) {
   const memories = useLoader(() => api.memories(botId), refresh, botId);
   const lessons = useLoader(() => api.learning.view(botId), refresh, botId);
   const { data, setData, reload } = memories;
@@ -393,7 +393,7 @@ export const MemoryPage = memo(function MemoryPage({ botId, refresh, focus, onEr
     onEdit={edit} onSave={save} onCancelEdit={() => setEditing(null)}
     onConfirm={confirmInferred} onDelete={remove} onOpenSession={onOpenSession} onJump={jumpToMemory} />;
 
-  return <main className="page" aria-label="Memory">
+  return <LibraryPanel label="Memory" embedded={embedded}>
     <PageHeader description="Review what Orion remembers. Project and app memories apply only in that context.">
       <Button variant="primary" icon="plus" iconSize={16} disabled={Boolean(editing && !editing.name)} onClick={() => edit({})}> Add memory</Button>
     </PageHeader>
@@ -445,5 +445,5 @@ export const MemoryPage = memo(function MemoryPage({ botId, refresh, focus, onEr
       <div className="rows">{replaced.map(rowFor)}</div>
     </details>}
     <p className="page-note">Memories are Markdown files you own. <button type="button" onClick={() => api.openFolder('memory', botId).catch(onError)}>Open the memory folder</button></p>
-  </main>;
+  </LibraryPanel>;
 });

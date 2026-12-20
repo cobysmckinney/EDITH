@@ -27,6 +27,7 @@ import { spawn } from 'node:child_process';
 import { LAUNCHED_AT_ENV } from './launch-timings.js';
 import { asNodeEnvironment, samePath } from '../launcher-executable.js';
 import { setEnv } from '../env-names.js';
+import { warmMachineFolders } from '../windows-system.js';
 
 // The launcher again, as Node, hidden and on its own.
 function startAsNode(args, { spawnChild = spawn, execPath = process.execPath, env = process.env } = {}) {
@@ -35,10 +36,22 @@ function startAsNode(args, { spawnChild = spawn, execPath = process.execPath, en
   child.unref?.();
 }
 
+const importDesktopMain = () => import('./main.js');
+
+// Starts warmup (best effort) without waiting for it: a failure of any kind
+// leaves the work to whoever needs its result.
+function startWarmup(warmup) {
+  try { Promise.resolve(warmup?.()).catch(() => {}); } catch { /* best effort */ }
+}
+
 // Starts the desktop app for argv ([electron.exe, <launcher>, 'desktop', ...]).
 // Resolves 'here' once its main module ran in this process, or 'handed-over'.
+// warmup: started just before the main module is imported, while its modules
+// load. By default the registry reads behind the machine policy
+// (warmMachineFolders), and only for the real main module, so a stand-in
+// (tests) starts nothing.
 export async function startDesktop(argv, { runtime, execPath = process.execPath, env = process.env, now = Date.now,
-  importMain = () => import('./main.js'), spawnChild = spawn } = {}) {
+  importMain = importDesktopMain, spawnChild = spawn, warmup = importMain === importDesktopMain ? warmMachineFolders : null } = {}) {
   const launchedAt = now();
   const ready = runtime === undefined ? (await import('./launch.js')).preparedDesktopRuntime({ env }) : runtime;
   // undefined: no pinned runtime on this platform; this one is the runtime.
@@ -46,6 +59,7 @@ export async function startDesktop(argv, { runtime, execPath = process.execPath,
     env[LAUNCHED_AT_ENV] = String(launchedAt);
     setEnv(env, 'NODE', execPath);
     delete env.ELECTRON_RUN_AS_NODE;
+    startWarmup(warmup);
     await importMain();
     return 'here';
   }

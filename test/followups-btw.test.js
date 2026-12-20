@@ -315,6 +315,54 @@ test("/btw in a UI without a side panel shows one BTW message; bad input never c
   agent.quit();
 });
 
+test("a late side answer counts toward its conversation, never the next request", async (t) => {
+  const pending = Promise.withResolvers();
+  const side = [];
+  const { agent } = await agentWith(async messages => isSide(messages) ? pending.promise : final("ok"),
+    mockUi({ sideAnswer: event => side.push(event) }));
+  t.after(() => agent.quit());
+  await agent.submit("Hello");
+  await agent.submit("/btw first?");
+  await agent.submit("Next task");
+  pending.resolve({ ...final("side"), usage: { prompt_tokens: 123, completion_tokens: 7 } });
+  await until(() => side.some(event => event.type === "done"), "late side answer");
+  const { turn, session } = agent.usageSnapshot();
+  assert.equal(session.input, 123);
+  assert.equal(turn.input, 0);
+});
+
+test("a late main reply cannot change a fresh conversation's usage", async (t) => {
+  const entered = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const { agent } = await agentWith(async () => { entered.resolve(); return pending.promise; });
+  t.after(() => agent.quit());
+  const run = agent.submit("First question");
+  await entered.promise;
+  await agent.submit("/new");
+  pending.resolve({ ...final("late"), usage: { prompt_tokens: 456, completion_tokens: 7 } });
+  await run;
+  assert.equal(agent.usageSnapshot().session.requests, 0);
+});
+
+test("a background review's tokens stay with the original model after a switch and /new", async () => {
+  const { createUsageTracker, usageReport } = await import("../src/usage.js");
+  const { installLearningHook } = await import("../src/agent/learning-hook.js");
+  const pending = Promise.withResolvers();
+  const usage = createUsageTracker();
+  let model = "review-model-first", updates = 0;
+  const { learningEvent } = installLearningHook({ usage, publishUsage: () => { updates++; },
+    currentModel: () => model, isHeadless: () => false, callApi: () => pending.promise });
+  const running = learningEvent().callModel("review", new AbortController().signal);
+  model = "review-model-next";
+  usage.reset();
+  pending.resolve({ usage: { prompt_tokens: 321, completion_tokens: 10 } });
+  await running;
+  assert.equal(usageReport("7d").models.find(entry => entry.model === "review-model-first")?.tokens, 331);
+  assert.equal(usage.session.requests, 0);
+  assert.equal(usage.turn.requests, 0);
+  assert.equal(updates, 0);
+});
+
 test("closing the side answer stops its request; a failure is reported in the panel", async () => {
   const side = [];
   let sideSignal = null, fail = false;

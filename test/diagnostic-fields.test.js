@@ -13,6 +13,16 @@ const NUMBERS = new Set(NUMBER_FIELDS);
 // A value that is text however it turns out: a number field drops it.
 const TEXT_VALUE = /^(?:["'`]|String\()|\?\s*["'`]/;
 
+test("diagnostic identifiers never keep objects, arrays, addresses or absolute paths", () => {
+  const entry = sanitizeDiagnostic("tool_started", {
+    tool: { toString() { return "ok"; }, note: "private" }, kind: ["small"],
+    origin: "https://private.example/name", provider: "C:/private/name", job: "/private/file",
+    action: "mcp:server/tool",
+  });
+  assert.equal(entry.action, "mcp:server/tool");
+  for (const key of ["tool", "kind", "origin", "provider", "job"]) assert.equal(Object.hasOwn(entry, key), false, key);
+});
+
 function sourceFiles(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);

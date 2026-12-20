@@ -148,8 +148,8 @@ export function normalizeQuery(args = {}) {
   let start;
   let end = null;
   if (args.start !== undefined || args.end !== undefined) {
-    start = args.start !== undefined ? parseTime(args.start, "start") : new Date(Date.now() - DEFAULT_SINCE_HOURS * 3_600_000);
     if (args.end !== undefined) end = parseTime(args.end, "end");
+    start = args.start !== undefined ? parseTime(args.start, "start") : new Date(end.getTime() - DEFAULT_SINCE_HOURS * 3_600_000);
     if (end && end <= start) throw new Error("end must be after start.");
   } else {
     const hours = args.since_hours === undefined ? DEFAULT_SINCE_HOURS : Number(args.since_hours);
@@ -221,7 +221,12 @@ function parseEventLines(text) {
   const events = [];
   for (const line of String(text ?? "").split(/\r?\n/)) {
     if (!line.trim()) continue;
-    try { events.push(JSON.parse(line)); } catch { /* skip a damaged line */ }
+    let event;
+    try { event = JSON.parse(line); } catch { return null; }
+    if (!Number.isInteger(event?.id) || !Number.isInteger(event.level) || !Number.isInteger(event.record_id) ||
+        typeof event.provider !== "string" || typeof event.log !== "string" || typeof event.time !== "string" ||
+        typeof event.message !== "string") return null;
+    events.push(event);
   }
   return events;
 }
@@ -253,7 +258,15 @@ export async function fetchEvents(query, { signal, run, remote } = {}) {
   }
   if (value.status === "no_log") return { error: `No event log named ${query.logs.join(", ")} on this computer. Use event_log_list to find log names.` };
   if (value.status === "error") return { error: value.detail || "Get-WinEvent failed." };
-  const events = value.status === "empty" ? [] : parseEventLines(result.files["events.jsonl"]);
+  // A missing or partly transferred file must never produce a healthy
+  // event_errors report. The collector counts the lines it wrote.
+  const text = result.files["events.jsonl"];
+  const events = parseEventLines(text);
+  if (!events || events.length !== value.count || !["ok", "empty"].includes(value.status) ||
+      (value.status === "ok" && text == null) ||
+      (value.status === "empty" && events.length)) {
+    return { error: "The Windows event log result was incomplete or unreadable. Try a shorter time range or fewer events." };
+  }
   return { events, truncated: events.length >= query.maxEvents, status: value.status };
 }
 

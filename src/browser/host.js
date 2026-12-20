@@ -6,11 +6,13 @@
 //
 // A host is { run(operation, args, { signal, chat, unattended, holdDeadline }) => result }
 // (holdDeadline pauses the request clock while the user has taken over)
-// and may have describe(operation, args, { chat }) => text: the call in words
+// and may have describe(operation, args, { chat, rememberDialog }) => text: the call in words
 // for an approval prompt (the control behind a ref, the page it is on),
 // pageSite(args, { chat }) => the host name of the page in args.tab, for the
 // approval's Where line ("" when unknown), and endRun(runId): close the tabs a scheduled run opened
-// (src/browser/run-channel.js). chat: the desktop chat whose agent asks
+// (src/browser/run-channel.js). For a dialog, describe calls rememberDialog
+// with its id (0 for none). The approved run receives that id as dialogId.
+// chat: the desktop chat whose agent asks
 // (its tabs are its own, #808), assigned by the desktop and never by the call.
 let host = null;
 

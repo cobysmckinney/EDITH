@@ -101,6 +101,10 @@ const definition = toolDefinition(BROWSER_TOOL_NAME,
     approval: (args) => (args?.operation === "bookmark" ? "never" : undefined),
   });
 
+// ownToolArgs gives approval and dispatch the same object, even for a
+// batch link. Keep the question shown with that call outside its arguments.
+const dialogApprovals = new WeakMap();
+
 // Every call is checked before the browser sees it; a call that fails the
 // check did nothing.
 export async function browserTool(args = {}, context = {}) {
@@ -117,6 +121,7 @@ export async function browserTool(args = {}, context = {}) {
   // never anything in the call: each chat has its own tabs.
   try {
     return await host.run(call.operation, call.args, { signal: context.signal, chat: context.chatId ?? null,
+      ...(call.operation === "dialog" ? { dialogId: dialogApprovals.get(args) } : {}),
       unattended: context.headless?.() === true, holdDeadline: handoff ? undefined : context.holdDeadline });
   }
   finally { release?.(); }
@@ -129,7 +134,8 @@ async function approvalDetail(args = {}, context = {}) {
   const { operation, args: checked } = validateBrowserCall(args);
   const host = browserHost();
   const chat = context?.chatId ?? null;
-  const text = await host?.describe?.(operation, checked, { chat });
+  const rememberDialog = (id) => dialogApprovals.set(args, id);
+  const text = await host?.describe?.(operation, checked, { chat, ...(operation === "dialog" ? { rememberDialog } : {}) });
   const site = () => String(host?.pageSite?.(checked, { chat }) ?? "");
   const upload = operation === "upload";
   const effect = upload ? uploadEffect(checked, site()) : formEffect(operation, checked, site);

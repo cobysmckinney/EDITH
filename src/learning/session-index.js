@@ -140,6 +140,15 @@ function rankEntries(docs, terms, { k1 = 1.2, b = 0.75 } = {}) {
   return scored.sort((x, y) => y.score - x.score || String(y.doc.savedAt).localeCompare(String(x.doc.savedAt)));
 }
 
+// Look up whole indexed words, including plurals and compatibility forms.
+// Take the offset before normalization, which can change a word's length.
+function snippetOffset(text, terms) {
+  for (const match of text.matchAll(/[\p{L}\p{M}\p{N}_]+/gu)) {
+    if (tokenize(match[0]).some((term) => terms.has(term))) return match.index;
+  }
+  return -1;
+}
+
 // Only a message that holds a term is redacted, and its snippet is cut from
 // the redacted text (#526): a long session is not redacted whole for one line.
 function snippets(id, terms, allowed) {
@@ -150,7 +159,8 @@ function snippets(id, terms, allowed) {
     texts = rawMessageTexts(session.messages);
   } catch { return null; }
   const found = [];
-  const mentions = (text) => { const lower = text.toLowerCase(); return terms.some((term) => lower.includes(term)); };
+  const wanted = new Set(terms);
+  const mentions = (text) => { const lower = text.normalize("NFKC").toLowerCase(); return terms.some((term) => lower.includes(term)); };
   // What the user and Orion said first; tool output only if nothing else matches.
   for (const roles of [["user", "assistant"], ["tool"]]) {
     for (const entry of texts) {
@@ -158,13 +168,7 @@ function snippets(id, terms, allowed) {
       if (!roles.includes(entry.role) || !mentions(entry.text)) continue;
       const { role } = entry;
       const text = redactedText(entry);
-      const lower = text.toLowerCase();
-      let at = -1;
-      for (const term of terms) {
-        const position = lower.indexOf(term);
-        if (position >= 0 && (at < 0 || position < at)) at = position;
-        if (!at) break;
-      }
+      const at = snippetOffset(text, wanted);
       if (at < 0) continue;
       const start = Math.max(0, at - 100);
       found.push({ role, text: `${start ? "…" : ""}${text.slice(start, at + 200).replace(/\s+/g, " ").trim()}${at + 200 < text.length ? "…" : ""}` });

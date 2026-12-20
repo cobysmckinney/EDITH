@@ -49,6 +49,7 @@ import { createBrowserProfiles } from "./browser-profiles.js";
 import { createVisitStore, visitUrl, MAX_LISTED_VISITS } from "../browser/visits.js";
 import { writeOutputFile } from "../output-files.js";
 import { notExecuted, outcomeUnknown } from "../tool-results.js";
+import { abortableSleep, waitOrAbort } from "../abortable-sleep.js";
 
 const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
 // Tabs Orion may have open in one chat (or one run), loaded or not
@@ -793,7 +794,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   function unloadable(tab) {
     if (tab.unloaded || tab.run || tab.view.webContents.isDestroyed() || tab.scope === viewScope()) return false;
     if (tab.scope.startsWith("chat:") && chatWorking(tab.scope.slice(5))) return false;
-    return !tab.agentRunning && !tab.connecting && !tab.handoff && !tab.takenOver && !tab.certificateRequests.length && !tab.driver.pendingDialog() && !downloading(tab);
+    return !tab.agentRunning && !tab.connecting && !tab.reloading && !tab.handoff && !tab.takenOver && !tab.certificateRequests.length && !tab.driver.pendingDialog() && !downloading(tab);
   }
 
   // Makes room for one more loaded page: unloads the least recently used
@@ -839,12 +840,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.loadURL(BLANK).catch(() => {});
     if (url !== BLANK) {
       tab.opening = true;
-      const landed = loadWhenReady(tab, url, { restore: true });
-      // Until it lands the tab's page is the blank one (#995).
-      const reloading = { url, title, landed };
+      // The page can disappear without its load settling. Closing the tab
+      // releases the queue too. Losing just the window ends only a show:
+      // background work still needs the page to finish loading (#995).
+      const reloading = { url, title, loaded: Promise.withResolvers(), show: Promise.withResolvers() };
       tab.reloading = reloading;
-      landed.then(() => { if (tab.reloading === reloading) tab.reloading = null; });
-      tab.queue = landed;
+      tab.queue = reloading.loaded.promise.then(() => {
+        reloading.show.resolve();
+        if (tab.reloading === reloading) tab.reloading = null;
+      });
+      loadWhenReady(tab, url, { restore: true }).then(reloading.loaded.resolve);
     }
     placeAll();
     publishSoon();
@@ -941,6 +946,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // A tab is gone: closed here, or by its own page (a sign-in popup).
   function forget(tab) {
     if (!tabs.delete(tab.id)) return;
+    tab.reloading?.loaded.resolve();
     detachView(tab);
     tab.handoff?.answer?.("closed");
     endTakeOver(tab, "closed");
@@ -1169,9 +1175,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     close: (id) => closeTab(userTab(id, { wake: false }).id),
     activate: (id) => activate(userTab(id).id),
     // The user's answer to a page dialog: OK or Cancel, with a prompt's text.
-    async answerDialog(id, accept, text) {
-      const tab = userTab(id);
-      const answered = await tab.driver.answerDialog(accept === true, typeof text === "string" ? text : undefined);
+    async answerDialog(id, dialogId, accept, text) {
+      const tab = userTab(id, { wake: false });
+      if (tab.unloaded) return false;
+      const answered = await tab.driver.answerDialog(dialogId, accept === true, typeof text === "string" ? text : undefined);
       if (answered && displayed(tab)) tab.view.webContents.focus();
       return answered;
     },
@@ -1337,16 +1344,13 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return load ? wake(tab) : tab;
   }
 
-  // Waits for promise (one that never rejects), or rejects when signal aborts.
-  function untilSettled(promise, signal) {
+  // A turn in the queue, a reload or a take-over can outlast the call or
+  // the tab. Never replace a waiting hand-off and strand its original caller.
+  function unavailableTab(tab, signal) {
     signal?.throwIfAborted();
-    if (!signal) return promise;
-    let onAbort;
-    return new Promise((resolve, reject) => {
-      onAbort = () => reject(signal.reason);
-      signal.addEventListener("abort", onAbort, { once: true });
-      promise.then(resolve);
-    }).finally(() => signal.removeEventListener("abort", onAbort));
+    if (!tabs.has(tab.id) || !present(tab)) return notExecuted("The tab closed before the operation started.", { tab: tab.id, tab_closed: true });
+    if (tab.handoff?.waiting) return notExecuted("The user has this tab: it was handed to them and they have not handed it back yet. Nothing was done.", { tab: tab.id });
+    return null;
   }
 
   // show: the tab goes to the Browser panel. With a reason the panel says
@@ -1357,7 +1361,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   async function showTab(tab, { reason, wait }, signal) {
     // A tab just loaded again: its address is the blank page's until the
     // reload lands, and a later load would read as the user navigating (#995).
-    if (tab.reloading) await untilSettled(tab.reloading.landed, signal);
+    if (tab.reloading) await waitOrAbort(tab.reloading.show.promise, signal);
+    const refused = unavailableTab(tab, signal);
+    if (refused) return refused;
+    if (windowless) return notExecuted("Orion's window closed before the tab could be shown.", { tab: tab.id, window_closed: true });
     activate(tab.id);
     const shown = inView(tab);
     if (shown) send({ type: "browser-show", tab: tab.id, requested: true });
@@ -1512,11 +1519,17 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // One operation at a time per tab, in the order asked. acts: the operation
   // can change the page, so what the page opens meanwhile is Orion's doing.
   // While the user has the tab taken over, the operation waits for them.
+  // A stopped operation stops waiting for its turn at once (the tab's queue
+  // can hold a page loading again), but the next one still waits for the
+  // operation before it.
   function inTab(tab, signal, work, { acts = false, holdDeadline } = {}) {
-    const run = tab.queue.then(async () => {
+    const before = tab.queue;
+    const run = waitOrAbort(before, signal).then(async () => {
       signal?.throwIfAborted();
       const paused = await whileTakenOver(tab, signal, holdDeadline);
       if (paused?.refused) return paused.refused;
+      const refused = unavailableTab(tab, signal);
+      if (refused) return withHandBack(refused, paused);
       tab.agentRunning++;
       if (acts) {
         tab.acting++;
@@ -1535,7 +1548,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
         if (acts) { tab.acting--; tab.actedAt = Date.now(); }
       }
     });
-    tab.queue = run.catch(() => {});
+    tab.queue = run.then(() => undefined, () => before);
     return run;
   }
 
@@ -1576,22 +1589,29 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // wait_for download: this tab's newest download reaches its end (completed,
   // cancelled or interrupted) within the time limit.
+  // A tab that closes meanwhile (a page that started a download and closed
+  // itself) ends the wait with what is known; its page is not read then.
   async function waitForDownload(tab, { timeout_ms: timeoutMs = MAX_WAIT_MS }, signal) {
     const started = Date.now();
+    const view = tab.view;
     const newest = () => downloads.find((entry) => entry.sequence >= (tab.firstDownload ?? 1) &&
       (entry.tab === tab.id || entry.via === tab.id));
+    const where = () => (livePage(tab, view) ? tab.driver.location() : { tab_closed: true });
     for (;;) {
       const entry = newest();
       if (entry && entry.state !== "progressing") {
         const note = downloadNote([entry]);
-        return { ok: true, satisfied: true, elapsed_ms: Date.now() - started, download: agentDownload(entry), ...(note ? { note } : {}), ...tab.driver.location() };
+        return { ok: true, satisfied: true, elapsed_ms: Date.now() - started, download: agentDownload(entry), ...(note ? { note } : {}), ...where() };
+      }
+      if (!livePage(tab, view)) {
+        return { ok: true, satisfied: false, tab_closed: true, elapsed_ms: Date.now() - started, ...(entry ? { download: agentDownload(entry) } : {}),
+          note: `This tab closed while waiting${entry ? "; the download goes on: use operation downloads to see when it is done" : ", and no download had started in it"}. Use operation tabs for the tabs still open.` };
       }
       if (Date.now() - started + DOWNLOAD_POLL_MS > timeoutMs) break;
-      await new Promise((resolve) => { setTimeout(resolve, DOWNLOAD_POLL_MS); });
-      signal?.throwIfAborted();
+      await abortableSleep(DOWNLOAD_POLL_MS, signal);
     }
     const entry = newest();
-    return { ok: true, satisfied: false, timed_out: true, elapsed_ms: Date.now() - started, ...(entry ? { download: agentDownload(entry) } : {}), ...tab.driver.location(),
+    return { ok: true, satisfied: false, timed_out: true, elapsed_ms: Date.now() - started, ...(entry ? { download: agentDownload(entry) } : {}), ...where(),
       note: entry ? "Still downloading. Wait again, or use operation downloads later." : "No download has started in this tab." };
   }
 
@@ -1608,7 +1628,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // assigned by the host, never taken from the call's arguments; with
   // neither, the caller has the tabs of no chat. unattended: nobody is
   // watching the caller.
-  async function agentOperation(operation, args, { signal, run = null, chat = null, computer = null, unattended = false, holdDeadline } = {}) {
+  async function agentOperation(operation, args, { signal, run = null, chat = null, computer = null, unattended = false, holdDeadline, dialogId } = {}) {
+    signal?.throwIfAborted();
     if (disposed) return notExecuted("Orion's browser is closed.");
     const scope = scopeKey({ run, chat });
     if (run) profiles.bindRun(scope, computer);
@@ -1642,8 +1663,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...downloadsSince(knownDownloads, tab, known), ...certificateWait(tab, unattended) };
     }
     const tab = agentTab(args.tab, scope, { wake: operation !== "close_tab" });
-    // Handed to the user: nobody else types there until they hand it back.
-    if (tab.handoff?.waiting) return notExecuted("The user has this tab: it was handed to them and they have not handed it back yet. Nothing was done.", { tab: tab.id });
+    const refused = unavailableTab(tab, signal);
+    if (refused) return refused;
     // A reason shown without waiting stays until Orion works in the tab again.
     if (tab.handoff) { tab.handoff = null; publish(); }
     if (operation === "close_tab" || operation === "show") {
@@ -1652,6 +1673,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (paused) return withHandBack(await agentOperation(operation, args, { signal, run, chat, unattended, holdDeadline }), paused);
     }
     if (operation === "close_tab") {
+      const blocked = unavailableTab(tab, signal);
+      if (blocked) return blocked;
       // A tab the user opened may hold their unsaved work.
       if (tab.owner !== "agent") return notExecuted("The user opened this tab, so Orion does not close it. Ask the user to close it, or leave it open.");
       closeTab(tab.id, { by: "agent" });
@@ -1669,6 +1692,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     markAgent(tab);
     const known = new Set(tabs.keys());
     const { tab: _tab, ...rest } = args;
+    // Capture the approved question, or the one reported to Orion, before
+    // waiting behind another action. An earlier answer can reveal a new one.
+    if (operation === "dialog") rest.dialogId = dialogId ?? tab.driver.reportedDialogId();
     const waitsForDownload = operation === "wait_for" && rest.download === true;
     const work = waitsForDownload ? () => waitForDownload(tab, rest, signal)
       : tabOperations[operation] ? () => tabOperations[operation](tab, rest, signal) : () => tab.driver.run(operation, rest, signal);
@@ -1701,7 +1727,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // the page it is on, which a bare "click e12" would not tell the user.
   // Only the caller's own tab (run, chat: as for run) is described; another
   // chat's page is never named in this one's prompt.
-  async function describe(operation, args, { run = null, chat = null } = {}) {
+  async function describe(operation, args, { run = null, chat = null, rememberDialog } = {}) {
     const tab = typeof args.tab === "string" ? tabs.get(args.tab) : null;
     const live = tab && tab.scope === scopeKey({ run, chat }) && !tab.unloaded && !tab.view.webContents.isDestroyed() ? tab : null;
     const { url, title } = live ? live.driver.location() : {};
@@ -1728,6 +1754,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       case "upload": return `${uploadApprovalText(args.files, target)}${page}`;
       case "dialog": {
         const open = live?.driver.pendingDialog();
+        rememberDialog?.(open?.id ?? 0);
         return `${args.accept ? "Accept" : "Dismiss"} the page's ${open ? `${open.type} dialog ${quoted(open.message)}` : "dialog"}${page}`;
       }
       case "bookmark": return live ? `Bookmark the page${page}` : `Bookmark ${args.url ?? "the page"}`;
@@ -1803,6 +1830,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     continueWithoutWindow() {
       windowless = true;
       for (const tab of [...tabs.values()]) {
+        tab.reloading?.show.resolve();
         tab.handoff?.answer?.("window_closed");
         endTakeOver(tab, "window_closed");
         if (!present(tab)) continue;
@@ -1818,6 +1846,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       }
       clearTimeout(stateTimer);
       for (const tab of [...tabs.values()]) {
+        tab.reloading?.loaded.resolve();
         tab.handoff?.answer?.("closed");
         endTakeOver(tab, "closed");
         if (!tab.unloaded) tab.driver.dispose();

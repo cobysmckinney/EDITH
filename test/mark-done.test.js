@@ -150,6 +150,20 @@ test("the wrap-up on the last allowed reply may carry the signal: it is kept, no
   assert.deepEqual(endRuns(bridge.ui), [["Finished", { done: true }]]);
 });
 
+test("an update during the final mark_done yield reports the exhausted budget", async () => {
+  writeFileSync(CONFIG_PATH, baseConfig + "MAX_TOOL_ROUNDS=1\n");
+  const plan = calls(null, toolCall("update_plan", { items: [{ text: "Check", status: "done" }] }));
+  const { agent, ui } = await agentWith([plan, () => {
+    setImmediate(() => agent.submit("/update Check the other file too"));
+    return doneReply("Checked.");
+  }]);
+  await agent.submit("Check it");
+  assert.equal(agent.conversation.at(-1).content, "Check the other file too");
+  assert.ok(ui.events.some(([event, kind, text]) => event === "message" && kind === "ERROR" && /tool-round budget is exhausted/.test(text)));
+  assert.deepEqual(endRuns(ui), [["Needs attention", {}]]);
+  agent.quit();
+});
+
 test("waiting on the user after the signal drops it", async () => {
   const { agent, ui } = await agentWith([calls(null, toolCall(MARK_DONE_NAME)), calls(null, toolCall("ask_user", { question: "Anything else?" })), final("Ok.")]);
   await agent.submit("Do it");

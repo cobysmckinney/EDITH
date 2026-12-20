@@ -16,12 +16,13 @@ export function installLearningHook(ctx) {
   // model client and runtime session (no second HTTP client).
   async function callModel(prompt, signal, { maxTokens = 2_000 } = {}) {
     const { tunables } = readTunables();
+    const recordUsage = ctx.usage.forRequest({ prices: tunables.prices, model: ctx.currentModel() });
     const reply = await ctx.callApi([{ role: "user", content: prompt }], () => {}, signal, {
       mode: "bridge", tools: [],
       tuning: cappedTuning(tunables, maxTokens, ctx.selection),
       timeoutMs: tunables.requestTimeoutMs, retries: tunables.requestRetries, runtimeSession: ctx.runtimeSessions,
     });
-    if (ctx.usage.record(reply?.usage, { prices: tunables.prices, model: ctx.currentModel() })) ctx.publishUsage();
+    if (recordUsage(reply?.usage)) ctx.publishUsage();
     return reply;
   }
 

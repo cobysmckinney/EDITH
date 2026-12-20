@@ -57,7 +57,8 @@ export function errorFingerprint(error) {
 
 // Short identifiers only: names of tools, operations, models, phases.
 export const NAME_FIELDS = Object.freeze(["tool", "action", "source", "phase", "mode", "kind", "outcome", "job", "provider", "decision", "origin", "store"]);
-const NAME_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/;
+// Keep qualified names such as mcp:server/tool, never a URL or an absolute path.
+const NAME_PATTERN = /^(?!\/|[A-Za-z]:\/)(?!.*\/\/)[a-zA-Z0-9_.:/-]{1,80}$/;
 // A source is one word ("rule", "policy"). A custom tool's result can
 // name anything as its source, so an address or a path is never recorded.
 const FIELD_PATTERNS = { source: /^[a-zA-Z0-9_-]{1,40}$/ };
@@ -78,7 +79,8 @@ export const NUMBER_FIELDS = Object.freeze([
 export function sanitizeDiagnostic(event, fields = {}) {
   const entry = { at: new Date().toISOString(), elapsed_ms: Date.now() - started, event: String(event) };
   for (const key of NAME_FIELDS) {
-    if ((FIELD_PATTERNS[key] ?? NAME_PATTERN).test(fields[key] ?? "")) entry[key] = fields[key];
+    const value = fields[key];
+    if (typeof value === "string" && (FIELD_PATTERNS[key] ?? NAME_PATTERN).test(value)) entry[key] = value;
   }
   for (const key of NUMBER_FIELDS) {
     if (typeof fields[key] === "boolean" || Number.isFinite(fields[key])) entry[key] = fields[key];

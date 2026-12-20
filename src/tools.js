@@ -29,8 +29,11 @@ const READ_MAX_LINES_CEILING = 20_000;
 // and JSON escaping, so a page is normally returned exactly as described.
 export const READ_MAX_CHARS = 40_000;
 const READ_CACHE_ENTRIES = 4;
+// Share the old four 8 MB allowances so a single larger file can be paged
+// without hashing and decoding it again. Count the source bytes, not lines.
+const READ_CACHE_BYTES = 32_000_000;
 // Decoded line index per file revision, so paging a large file does not
-// re-read, re-hash and re-split it for every page.
+// re-read, re-hash and re-index it for every page.
 const readCache = new Map();
 
 // Every file result names its file once, as the absolute `path`: the same
@@ -69,12 +72,30 @@ function lineEndingStyle(content) {
 function rememberRead(key, entry) {
   readCache.delete(key);
   readCache.set(key, entry);
-  while (readCache.size > READ_CACHE_ENTRIES) readCache.delete(readCache.keys().next().value);
+  let bytes = 0;
+  for (const file of readCache.values()) bytes += file.sourceBytes;
+  for (const [path, file] of readCache) {
+    if (readCache.size <= READ_CACHE_ENTRIES && bytes <= READ_CACHE_BYTES) break;
+    readCache.delete(path);
+    bytes -= file.sourceBytes;
+  }
 }
 
-// Lines (with their terminators), revision and encoding of the whole file.
-// Reused while size, timestamps and inode are unchanged; the revision is
-// still re-checked by edit_file against the bytes on disk.
+// Index one line in each block. A few megabytes of short lines can use
+// hundreds of megabytes if every line gets its own string in the cache.
+const LINE_BLOCK = 256;
+function indexLines(text) {
+  const blocks = [0];
+  let totalLines = 1;
+  for (let lf = text.indexOf("\n"); lf !== -1 && lf < text.length - 1; lf = text.indexOf("\n", lf + 1)) {
+    if (totalLines % LINE_BLOCK === 0) blocks.push(lf + 1);
+    totalLines++;
+  }
+  return { text, blocks, totalLines };
+}
+
+// Reused while size, timestamps and inode are unchanged. edit_file still
+// checks the revision against the bytes on disk.
 function fileLines(fullPath, stats) {
   const stamp = `${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}:${stats.ino}`;
   const cached = readCache.get(fullPath);
@@ -86,32 +107,40 @@ function fileLines(fullPath, stats) {
   const decoded = decodeText(rawBytes);
   const entry = {
     stamp,
+    sourceBytes: rawBytes.length,
     revision: fileRevision(rawBytes),
-    // Keep each original terminator so returned text can be copied into exact
-    // edits, including files containing both LF and CRLF.
-    lines: decoded.text.split(/(?<=\n)/),
+    ...indexLines(decoded.text),
     eol: lineEndingStyle(decoded.text),
     encoding: decoded.encoding,
     bom: decoded.bom,
   };
-  if (rawBytes.length <= 8_000_000) rememberRead(fullPath, entry);
+  rememberRead(fullPath, entry);
   return entry;
 }
 
-// Whole lines up to READ_MAX_CHARS. A single longer line returns a prefix.
-function selectPage(lines, startLine, maxLines) {
-  const selected = lines.slice(startLine - 1, startLine - 1 + maxLines);
-  const parts = [];
-  let length = 0;
-  for (const line of selected) {
-    if (length + line.length > READ_MAX_CHARS) break;
-    parts.push(line);
-    length += line.length;
+// Locate the page within its block, then slice the original text once so
+// mixed LF/CRLF terminators can be copied into exact edits.
+function selectPage({ text, blocks, totalLines }, startLine, maxLines) {
+  const offset = startLine - 1;
+  let start = blocks[Math.floor(offset / LINE_BLOCK)];
+  for (let i = 0; i < offset % LINE_BLOCK; i++) start = text.indexOf("\n", start) + 1;
+
+  const count = Math.min(maxLines, totalLines - offset);
+  let end = start;
+  let consumed = 0;
+  while (consumed < count) {
+    const lf = text.indexOf("\n", end);
+    const next = lf < 0 ? text.length : lf + 1;
+    if (next - start > READ_MAX_CHARS) break;
+    end = next;
+    consumed++;
   }
-  if (!parts.length && selected.length) {
-    return { content: selected[0].slice(0, READ_MAX_CHARS), consumed: 0, partialLine: true, limitedByChars: true };
+  if (!consumed) {
+    // A single longer line returns a prefix. Keep a surrogate pair intact.
+    end = start + READ_MAX_CHARS;
+    if ((text.charCodeAt(end - 1) & 0xfc00) === 0xd800) end--;
   }
-  return { content: parts.join(""), consumed: parts.length, partialLine: false, limitedByChars: parts.length < selected.length };
+  return { content: text.slice(start, end), consumed, partialLine: !consumed, limitedByChars: consumed < count };
 }
 
 function pageNote({ startLine, lastLine, totalLines, partialLine, limitedByChars }) {
@@ -159,7 +188,7 @@ export function readFileTool(args = {}) {
 
     const { startLine, maxLines } = readRange(args);
     const file = fileLines(fullPath, stats);
-    const totalLines = file.lines.length;
+    const { totalLines } = file;
 
     if (startLine > totalLines) {
       return {
@@ -169,7 +198,7 @@ export function readFileTool(args = {}) {
       };
     }
 
-    const page = selectPage(file.lines, startLine, maxLines);
+    const page = selectPage(file, startLine, maxLines);
     const lastLine = startLine - 1 + page.consumed;
     const result = {
       path: fullPath,

@@ -481,6 +481,30 @@ test("an utterance without a pause is cut at its quietest moment, never past 20 
   assert.ok(near(finals[0], 16), `cut at the pause: ${finals[0]}`);
 });
 
+test("a 20-second cut during a pause never transcribes a silent tail", async () => {
+  for (const [speech, pause] of [[19.6, 1], [19.9, 0.2]]) {
+    const { stream, calls } = liveDictation();
+    await feed(stream, audio(tone(speech), quiet(pause)));
+    await stream.finish();
+    const finals = calls.filter(call => !call.draft);
+    assert.equal(finals.length, 1, JSON.stringify(finals));
+    assert.ok(finals[0].seconds >= speech && finals[0].seconds <= 20);
+    assert.equal(calls.at(-1), finals[0], "no draft after the final text");
+  }
+});
+
+test("speech on both sides of a cut during a short pause is kept exactly once", async () => {
+  const recorded = [];
+  const { stream } = liveDictation({
+    transcribe: async (samples, { draft }) => { if (!draft) recorded.push(samples); return "words"; },
+  });
+  const input = audio(tone(19.9), quiet(0.12), tone(1));
+  await feed(stream, input);
+  await stream.finish();
+  assert.equal(recorded.length, 2);
+  assert.deepEqual(audio(...recorded), input);
+});
+
 test("a discarded dictation shows nothing more; a failed decode keeps the draft and is reported once", async () => {
   const discarded = liveDictation();
   await feed(discarded.stream, tone(1.5));

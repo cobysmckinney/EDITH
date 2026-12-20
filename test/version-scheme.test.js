@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { compareReleaseVersions, displayVersion, isCalendarVersion, lineOrVersion, outranksAcrossChannels, parseVersion, preferredRelease, versionLine } from "../src/update/version-scheme.js";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { currentRelease } from "../src/update/release.js";
-import { activateVersion, isUpdate, latestForChannel, selectChannel } from "../src/update/updater.js";
+import { activateVersion, checkChannel, isUpdate, latestForChannel, selectChannel } from "../src/update/updater.js";
 import { readActive, versionPath } from "../src/update/versions.js";
 import { displayVersion as installerDisplay, latestRelease, preferredRelease as installerPreferred } from "../site/public/install.mjs";
 import { TOUR_STEPS, newsSince, startupTour } from "../src/desktop/renderer/tour-steps.js";
@@ -171,15 +171,51 @@ test("the website installer's copy chooses and shows versions as the app does", 
   assert.equal(chosen.version, "27.2.0-beta.20270415");
 });
 
+function stageFixture(root, commit, stamp) {
+  const directory = versionPath(root, commit);
+  mkdirSync(join(directory, "src"), { recursive: true });
+  writeFileSync(join(directory, "src", "main.js"), "");
+  writeFileSync(join(directory, "release.json"), JSON.stringify({ commit, ...stamp }));
+  writeFileSync(join(directory, ".complete"), "");
+}
+
+test("a beta copy on a withdrawn stable release receives the rollback, then resumes beta", async (t) => {
+  const root = temporaryFolder("orion-version-rollback-", t);
+  const resultPath = join(root, "last.json");
+  const withdrawn = { channel: "stable", version: "27.2.0", commit: "aaaaaaaaaaaa", releasedAt: at("2027-04-18") };
+  const stable = { channel: "stable", version: "27.1.1", commit: "bbbbbbbbbbbb", releasedAt: at("2027-04-20") };
+  const beta = { channel: "beta", version: "27.2.0-beta.20270415", commit: "dddddddddddd", releasedAt: at("2027-04-15") };
+  const options = served({ stable, beta });
+  for (const stamp of [withdrawn, stable, beta]) stageFixture(root, stamp.commit, stamp);
+  selectChannel(root, "beta");
+  activateVersion(root, "beta", withdrawn, { resultPath });
+  const sameBuild = served({ stable, beta: { ...beta, commit: withdrawn.commit } });
+  const unchanged = await checkChannel(root, "beta", sameBuild);
+  assert.equal(unchanged.available, false, "the live beta still offers this commit, so avoid two restarts back to it");
+  assert.equal((await checkChannel(root, "stable", sameBuild)).available, true, "stable still takes its rollback");
+  const rollback = await checkChannel(root, "beta", options);
+  assert.equal(rollback.available, true);
+  assert.equal(rollback.latest.commit, stable.commit);
+  activateVersion(root, "beta", rollback.latest, { resultPath });
+  const next = await checkChannel(root, "beta", options);
+  assert.equal(next.available, true);
+  assert.equal(next.latest.commit, beta.commit);
+  activateVersion(root, "beta", next.latest, { resultPath });
+  assert.equal((await checkChannel(root, "beta", options)).available, false);
+  assert.equal(readActive(root).beta, beta.commit);
+  assert.equal(readActive(root).stable, stable.commit);
+
+  // The user can also have switched back to stable before the rollback.
+  activateVersion(root, "beta", withdrawn, { resultPath });
+  selectChannel(root, "stable");
+  activateVersion(root, "stable", stable, { resultPath });
+  assert.equal(readActive(root).beta, null, "a mirrored stable pointer must follow the rollback");
+  assert.equal(readActive(root).previous.beta, withdrawn.commit);
+});
+
 test("a beta release that stable outranks stops being beta's; one that outranks stable stays", (t) => {
   const root = temporaryFolder("orion-version-overtaken-", t);
-  const staged = (commit, stamp) => {
-    const directory = versionPath(root, commit);
-    mkdirSync(join(directory, "src"), { recursive: true });
-    writeFileSync(join(directory, "src", "main.js"), "");
-    writeFileSync(join(directory, "release.json"), JSON.stringify({ commit, ...stamp }));
-    writeFileSync(join(directory, ".complete"), "");
-  };
+  const staged = (commit, stamp) => stageFixture(root, commit, stamp);
   const resultPath = join(root, "last.json");
   staged("aaaaaaaaaaaa", { version: "27.2.0-beta.20270415", releasedAt: at("2027-04-15"), channel: "beta" });
   staged("bbbbbbbbbbbb", { version: "27.1.1", releasedAt: at("2027-04-20"), channel: "stable" });

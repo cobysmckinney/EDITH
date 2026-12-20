@@ -191,36 +191,37 @@ const printVersion = () => import("./cli-usage.js").then(({ versionText }) => co
 // (src/update/boot-guard.js, through src/main.js) can start the release
 // before this one; without one, the launcher reports it. The mode's own
 // imports of those modules are then answered from the module cache.
-const loading = (specifiers, mode) => (argv) => Promise.all(specifiers.map((specifier) => import(specifier))).then(() => mode(argv));
-const TERMINAL_MODULES = ["./tui/index.js", "./agent.js", "./repl.js", "./scheduler.js", "./features/index.js"];
+// Literal imports keep each entry point visible to the release bundler.
+const loading = (loaders, mode) => (argv) => Promise.all(loaders.map((load) => load())).then(() => mode(argv));
+const TERMINAL_MODULES = [() => import("./tui/index.js"), () => import("./agent.js"), () => import("./repl.js"), () => import("./scheduler.js"), () => import("./features/index.js")];
 
 // What each first argument starts. They run in whichever release the
 // launcher (src/main.js) started, so in an updated install `check`, `debug`
 // and `--version` speak for the active release, not the install folder's copy.
 const MODES = {
   // node src/main.js scheduler [--detach] [--sign-in]
-  scheduler: (argv) => loading(argv.includes("--detach") ? [] : ["./scheduler-daemon.js", "./scheduler.js", "./features/index.js"],
+  scheduler: (argv) => loading(argv.includes("--detach") ? [] : [() => import("./scheduler-daemon.js"), () => import("./scheduler.js"), () => import("./features/index.js")],
     () => runSchedulerDaemon(argv.slice(3)).catch((error) => { console.error(`Orion scheduler: ${error.message}`); process.exitCode = 1; }))(argv),
-  "run-job": loading(["./scheduler.js"], runJob),
-  desktop: loading(["./desktop/launch.js"], () => import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(failed)),
+  "run-job": loading([() => import("./scheduler.js")], runJob),
+  desktop: loading([() => import("./desktop/launch.js")], () => import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(failed)),
   // node src/main.js check [--runtime-dir <folder>] [--every-percent]
-  check: loading(["./desktop/launch.js"], (argv) => import("./desktop/launch.js").then(({ runRuntimeCheck }) => runRuntimeCheck(argv.slice(3))).catch(failed)),
+  check: loading([() => import("./desktop/launch.js")], (argv) => import("./desktop/launch.js").then(({ runRuntimeCheck }) => runRuntimeCheck(argv.slice(3))).catch(failed)),
   // node src/main.js debug [--list|--latest|--read [file]|--run|--print]
-  debug: loading(["./debug.js"], (argv) => import("./debug.js").then(({ runDebugCli, reportDebugFailure }) => runDebugCli(argv.slice(3)).catch(reportDebugFailure)).catch(failed)),
+  debug: loading([() => import("./debug.js")], (argv) => import("./debug.js").then(({ runDebugCli, reportDebugFailure }) => runDebugCli(argv.slice(3)).catch(reportDebugFailure)).catch(failed)),
   // node src/main.js export <folder> [--with-keys] / import <folder> [--replace]
-  export: loading(["./data-transfer.js"], (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("export", argv.slice(3))).catch(failed)),
-  import: loading(["./data-transfer.js"], (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("import", argv.slice(3))).catch(failed)),
+  export: loading([() => import("./data-transfer.js")], (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("export", argv.slice(3))).catch(failed)),
+  import: loading([() => import("./data-transfer.js")], (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("import", argv.slice(3))).catch(failed)),
   // node src/main.js data-folder [--revert|--move]: where the data folder is;
   // move it back to its old name, or forward again (src/data-folder-cli.js)
-  "data-folder": loading(["./data-folder-cli.js"], (argv) => import("./data-folder-cli.js").then(({ runDataFolderCli }) => runDataFolderCli(argv.slice(3))).catch(failed)),
+  "data-folder": loading([() => import("./data-folder-cli.js")], (argv) => import("./data-folder-cli.js").then(({ runDataFolderCli }) => runDataFolderCli(argv.slice(3))).catch(failed)),
   // node src/main.js uninstall [--data] [--yes] (installed copies only)
-  uninstall: loading(["./update/uninstall.js"], (argv) => import("./update/uninstall.js").then(({ runUninstallCli }) => runUninstallCli(argv.slice(3))).catch(failed)),
+  uninstall: loading([() => import("./update/uninstall.js")], (argv) => import("./update/uninstall.js").then(({ runUninstallCli }) => runUninstallCli(argv.slice(3))).catch(failed)),
   // node src/main.js update [--channel stable|beta] [--runtime-dir <folder>] [--keep <commit>]
   // (installed copies; the desktop runs it as an administrator under Program Files)
-  update: loading(["./update/update-cli.js"], (argv) => import("./update/update-cli.js").then(({ runUpdateCli }) => runUpdateCli(argv.slice(3))).catch(failed)),
+  update: loading([() => import("./update/update-cli.js")], (argv) => import("./update/update-cli.js").then(({ runUpdateCli }) => runUpdateCli(argv.slice(3))).catch(failed)),
   // node src/main.js update-task on --runtime-dir <folder> | off | status
   // (Windows, a copy under Program Files; on and off as an administrator)
-  "update-task": loading(["./update/update-cli.js"], (argv) => import("./update/update-cli.js").then(({ runUpdateTaskCli }) => runUpdateTaskCli(argv.slice(3))).catch(failed)),
+  "update-task": loading([() => import("./update/update-cli.js")], (argv) => import("./update/update-cli.js").then(({ runUpdateTaskCli }) => runUpdateTaskCli(argv.slice(3))).catch(failed)),
   version: printVersion, "--version": printVersion, "-v": printVersion,
   help: printHelp, "--help": printHelp, "-h": printHelp,
 };

@@ -453,6 +453,24 @@ test("a subagent that keeps working past its reply budget is stopped with a part
   const [result] = reports(agent);
   assert.equal(result.status, "stopped");
   assert.match(result.gaps.join(" "), /used all 2 of its replies/);
+  assert.equal(offset, 2, "the final report is part of the reply budget");
+  assert.equal(result.rounds, 2);
+  assert.equal(result.tool_calls, 1);
+  agent.quit();
+});
+
+test("a single-reply subagent is asked for its report immediately", async () => {
+  writeProfile("brief", "---\ndescription: Summarizes\ntools: read_file\nmax_rounds: 1\n---\nSummarize the brief.\n");
+  const { api, sent } = router({
+    root: delegating(["delegate_task", { agent: "brief", task: "Summarize" }]),
+    child: () => report({ summary: "Summary." }),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("Summarize");
+  const requests = sent.filter(({ sub }) => sub);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].options.toolChoice?.function?.name, "submit_report");
+  assert.equal(reports(agent)[0].rounds, 1);
   agent.quit();
 });
 

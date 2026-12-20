@@ -180,16 +180,8 @@ export function installRootFrame(ctx) {
   // The conversation's decision points: task updates, the bridge access
   // clarification, the verification follow-up and the final reply's warnings.
   const rootPolicy = {
-    // A task update arrived: the reply is discarded and the round repeats
-    // with the update in history.
-    interrupt(turn, round, stage) {
-      if (!applyPendingUpdate(turn.current, turn)) return false;
-      if (stage === "reply" && round === ctx.maxToolRounds) throw updateBudgetError();
-      return true;
-    },
-    afterTools(turn, round) {
-      if (applyPendingUpdate(turn.current, turn) && round === ctx.maxToolRounds) throw updateBudgetError();
-    },
+    interrupt: applyRoundUpdate,
+    afterTools: applyRoundUpdate,
     // A final reply that also marks the work done (mark_done and nothing
     // else, with text): the call is taken off the stored reply and the round
     // ends the turn like any final reply, so the signal costs no extra round.
@@ -267,8 +259,17 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
     return true;
   }
 
-  function updateBudgetError() {
-    return new Error('Task update applied, but the tool-round budget is exhausted. Send a message to continue this task.');
+  // Save the update before discarding an outdated reply. A follow-up in
+  // the wrap-up must not buy a new model request after either limit.
+  function applyRoundUpdate(turn, round) {
+    if (!applyPendingUpdate(turn.current, turn)) return false;
+    if (turn.finalRound === "deadline") {
+      throw new Error("Task update applied, but the request used its time budget (REQUEST_DEADLINE_MS). Send a message to continue this task.");
+    }
+    if (round >= ctx.maxToolRounds) {
+      throw new Error("Task update applied, but the tool-round budget is exhausted. Send a message to continue this task.");
+    }
+    return true;
   }
 
   function toolRoundLimitError() {

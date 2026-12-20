@@ -199,17 +199,9 @@ export function useMenu() {
   return { open, setOpen, root, trigger, act, close };
 }
 
-// Focuses ref's element after the next render: for a control that comes back
-// when what replaced it goes (a row's button after its rename field closes).
-// Returns the function that asks for it.
-export function useFocusAfterRender(ref) {
-  const pending = useRef(false);
-  useEffect(() => {
-    if (!pending.current) return;
-    pending.current = false;
-    ref.current?.focus();
-  });
-  return useCallback(() => { pending.current = true; }, []);
+export function LibraryPanel({ label, embedded, children }) {
+  return embedded ? <section aria-label={label}>{children}</section>
+    : <main className="page" aria-label={label}>{children}</main>;
 }
 
 export function PageHeader({ description, children }) {

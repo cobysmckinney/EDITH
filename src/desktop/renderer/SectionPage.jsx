@@ -7,25 +7,21 @@ import { MemoryPage } from './MemoryPage.jsx';
 import { BotsPage } from './BotsPage.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
 import { UsageSettings } from './UsageSettings.jsx';
-import { MAIN_BOT } from './bot-appearance.js';
+import { libraryOwnerProps } from './bots-view.js';
 import { HelpPage } from './HelpPage.jsx';
 import { escapeGoesBack } from './place-keys.js';
 import { SidebarOpener } from './Sidebar.jsx';
 
-// A handler that does nothing, with one identity (a memoized page keeps its props).
-const NOTHING = () => {};
-
 // Remount a library on owner change so drafts and late replies cannot cross bots.
-function placeContent({ page, owner, refresh, requests, handlers, onError, directory, timetable, onBack, onLibraryChanged = NOTHING,
+function placeContent({ page, owner, refresh, requests, handlers, onError, directory, timetable, onBack, onLibraryChanged,
   providers, onProvidersChanged, update, onStartTour, unknownWindows }) {
-  const botId = owner?.id === MAIN_BOT ? null : owner?.id;
   if (['memory', 'skills'].includes(page) && !owner) return <main className="page">This bot is unavailable.</main>;
-  const libraryChanged = botId === null ? onLibraryChanged : NOTHING;
   switch (page) {
-    case 'memory': return <MemoryPage key={owner.id} botId={botId} refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={libraryChanged} onOpenSession={handlers.openSession} />;
+    case 'memory': return <MemoryPage key={owner.id} {...libraryOwnerProps(owner.id, onLibraryChanged)} refresh={refresh} focus={requests.memoryFocus} onError={onError} onOpenSession={handlers.openSession} />;
     case 'bots': return <BotsPage key={requests.botFocus?.nonce} bots={directory} tasks={timetable} focus={requests.botFocus}
+      refresh={refresh} onLibraryChanged={onLibraryChanged} onCompose={handlers.composeForBot}
       onEdit={handlers.manageBot} onCancel={onBack} onError={onError} onChat={handlers.openBot} onOpenSession={handlers.openSession} />;
-    case 'skills': return <SkillsPage key={owner.id} botId={botId} refresh={refresh} onError={onError} onCompose={handlers.composeForBot} onChanged={libraryChanged} />;
+    case 'skills': return <SkillsPage key={owner.id} {...libraryOwnerProps(owner.id, onLibraryChanged)} refresh={refresh} onError={onError} onCompose={handlers.composeForBot} />;
     case 'usage': return <main className="page" aria-label="Usage"><UsageSettings refresh={refresh} /></main>;
     case 'help': return <HelpPage request={requests.helpRequest} />;
     case 'settings': return <SettingsPanel loads={requests.loads} target={requests.settingsTarget} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}

@@ -32,6 +32,7 @@ import { classifyCommand, classifyParsedCommands, mergeFindings } from "./comman
 import { parsePowerShell, formatParseErrors, syntaxErrorsFor } from "./script-check.js";
 import { readOnlyCommandProblem, parsedReadOnlyProblem, bashReadOnlyProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { encodePowerShellCommand, validateShellCommand } from "./shell.js";
+import { watchChild } from "./child-completion.js";
 import { MAX_SHELL_TIMEOUT_MS, MAX_INTERNAL_TIMEOUT_MS } from "./constants.js";
 import { isValidAddress, resolveTargets, readHosts, isLocalHostName } from "./hosts.js";
 import { connectionLabel } from "./remote-approval.js";
@@ -520,7 +521,6 @@ function runSshWith(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, sign
     catch (error) { resolve({ host: host.name, error: `Could not start ssh: ${error.message}`, duration_ms: 0 }); return; }
     let stdout = "";
     let stderr = "";
-    let stopped = null;
     let truncated = false;
     const append = (current, chunk) => {
       if (current.length + chunk.length > MAX_HOST_OUTPUT_CHARS) truncated = true;
@@ -529,13 +529,9 @@ function runSshWith(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, sign
     const live = (chunk) => { try { onOutput?.(chunk); } catch { /* display only */ } };
     child.stdout?.setEncoding("utf8").on("data", (chunk) => { stdout = append(stdout, chunk); live(chunk); });
     child.stderr?.setEncoding("utf8").on("data", (chunk) => { stderr = append(stderr, chunk); live(chunk); });
-    const stop = (reason) => { stopped ??= reason; try { child.kill(); } catch {} };
-    const timer = setTimeout(() => stop("timed_out"), timeoutMs);
-    const onAbort = () => stop("cancelled");
-    signal?.addEventListener("abort", onAbort, { once: true });
-    const finish = (code, spawnError) => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+    // Return the buffered output before withHostTimeout's outer grace expires.
+    watchChild(child, { timeoutMs, signal, terminate: child => child.kill(), stopGraceMs: 500, onFinish: finish });
+    function finish({ code, stopped, error: spawnError }) {
       const result = { host: host.name, output: stdout, duration_ms: Date.now() - started };
       if (stderr.trim()) result.stderr = stderr;
       if (truncated) result.output_truncated = true;
@@ -548,9 +544,7 @@ function runSshWith(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, sign
         if (code === 255) result.error = `ssh could not connect or authenticate: ${stderr.trim().split(/\r?\n/).slice(-2).join(" ").slice(0, 300) || "exit 255"}. Orion uses key authentication only (BatchMode); the host key must already be known.`;
       }
       resolve(result);
-    };
-    child.on("error", (error) => finish(null, error));
-    child.on("close", (code) => finish(code, null));
+    }
   });
 }
 
@@ -579,16 +573,24 @@ async function withHostTimeout(host, timeoutMs, signal, run) {
   // A worker may have been queued behind another host when Stop was pressed.
   if (signal?.aborted) return { host: host.name, cancelled: true, not_executed: true, error: "Cancelled before this host's turn." };
   const controller = new AbortController();
-  const onAbort = () => controller.abort();
+  const expired = Promise.withResolvers();
+  let timer = setTimeout(() => {
+    expired.resolve({ host: host.name, timed_out: true, outcome_unknown: true, error: `Timed out after ${timeoutMs} ms.`, duration_ms: timeoutMs });
+    controller.abort();
+  }, timeoutMs + 1_000);
+  const cancelled = { host: host.name, cancelled: true, outcome_unknown: true, error: "Cancelled. The remote outcome is unknown." };
+  const onAbort = () => {
+    // Leave a responsive transport time to return any output it collected.
+    clearTimeout(timer);
+    timer = setTimeout(() => expired.resolve(cancelled), 1_000);
+    controller.abort();
+  };
   signal?.addEventListener("abort", onAbort, { once: true });
-  let timer;
-  const expired = new Promise((resolve) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      resolve({ host: host.name, timed_out: true, outcome_unknown: true, error: `Timed out after ${timeoutMs} ms.`, duration_ms: timeoutMs });
-    }, timeoutMs + 1_000);
-  });
-  try { return await Promise.race([run(controller.signal), expired]); }
+  try { return await Promise.race([run(controller.signal), expired.promise]); }
+  catch (error) {
+    if (signal?.aborted) return cancelled;
+    throw error;
+  }
   finally { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); }
 }
 
@@ -655,7 +657,7 @@ export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh,
         .catch((error) => winrmHosts.map((host) => ({ host: host.name, error: error.message, outcome_unknown: true })))
       : [],
     mapLimit(sshHosts, parallel, (host) => withHostTimeout(host, timeoutMs, signal, (hostSignal) => ssh(host, command, { timeoutMs, signal: hostSignal,
-      ...(onOutput ? { onOutput: prefixLines(onOutput, targets.length > 1 ? `[${host.name}] ` : "") } : {}) }))
+      ...(onOutput ? { onOutput: prefixLines(chunk => { if (!hostSignal.aborted) onOutput(chunk); }, targets.length > 1 ? `[${host.name}] ` : "") } : {}) }))
       .catch((error) => ({ host: host.name, error: error.message, outcome_unknown: true }))),
   ]);
   const byName = new Map([...winrmResults, ...sshResults].filter(Boolean).map((result) => [result.host, result]));

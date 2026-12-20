@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { fixtureHome } from "./helpers/fixture-home.js";
@@ -106,17 +106,49 @@ test("known fixes come from memories scoped to the event's provider/id", () => {
   assert.equal(memory.searchMemories("foo", 5, { application: scope })[0].name, "fix-foo-service");
 });
 
-test("queryEventLog groups, filters and writes the full events file (fake PowerShell)", async () => {
-  const lines = sample.map((event) => JSON.stringify(event)).join("\n");
-  const run = async (loader) => {
+function eventReply(result, lines) {
+  return async (loader) => {
     // The loader reads script.ps1 from the private temp dir; write the fake result there.
     const path = /FromBase64String\('([^']+)'\)/.exec(loader)[1];
     const directory = Buffer.from(path, "base64").toString("utf8").replace(/[\\/]script\.ps1$/, "");
-    const { writeFileSync } = await import("node:fs");
-    writeFileSync(join(directory, "events.jsonl"), lines);
-    writeFileSync(join(directory, "result.json"), JSON.stringify({ status: "ok", count: sample.length }));
+    if (lines !== undefined) writeFileSync(join(directory, "events.jsonl"), lines);
+    writeFileSync(join(directory, "result.json"), JSON.stringify(result));
     return { stdout: "edith-done" };
   };
+}
+
+test("a historical end without a start selects the preceding day", () => {
+  const end = "2020-04-01T04:05:06.250Z";
+  const query = events.normalizeQuery({ log: "System", end, since_hours: 1 });
+  assert.equal(query.end, end);
+  assert.equal(query.start, "2020-03-31T04:05:06.250Z");
+});
+
+test("an incomplete event file cannot turn a failed collection into a healthy check", async () => {
+  const { runHealthChecks } = await import("../src/health.js");
+  const valid = JSON.stringify(sample[0]);
+  for (const [count, text] of [[1, undefined], [2, valid], [2, valid + "\n{"], [1, "null"], [1, "{}"]]) {
+    const run = eventReply({ status: "ok", count }, text);
+    const query = await events.queryEventLog({ log: "System" }, { run, memories: [] });
+    assert.match(query.error ?? "", /incomplete/i);
+    assert.equal(query.matched, undefined);
+    const report = await runHealthChecks({ checks: ["event_errors"], run });
+    assert.equal(report.results[0].status, "error");
+  }
+  for (const status of ["ok", "empty"]) {
+    const result = await events.queryEventLog({ log: "System" }, { run: eventReply({ status, count: 0 }, ""), memories: [] });
+    assert.equal(result.matched, 0);
+    assert.equal(result.error, undefined);
+  }
+  for (const reply of [{}, { status: "unknown", count: 0 }, { status: "ok", count: 0 }]) {
+    const result = await events.queryEventLog({ log: "System" }, { run: eventReply(reply), memories: [] });
+    assert.match(result.error ?? "", /incomplete/i);
+  }
+});
+
+test("queryEventLog groups, filters and writes the full events file (fake PowerShell)", async () => {
+  const lines = sample.map((event) => JSON.stringify(event)).join("\n");
+  const run = eventReply({ status: "ok", count: sample.length }, lines);
   const result = await events.queryEventLog({ log: "System", contains: "service", max_events: 4 }, { run, writeOutput: writeOutputFile, memories: [] });
   assert.equal(result.fetched, 4);
   assert.equal(result.matched, 3);

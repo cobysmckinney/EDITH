@@ -204,9 +204,14 @@ export function describeAttachments(attachments) {
     lines.push(`- ${attachment.name} (${attachment.mime}, ${sizeLabel(attachment.size)}): ${attachment.path}`);
     if (attachment.kind === "image") continue;
     if (attachment.kind === "text") {
-      const { text } = readTextFile(attachment.path);
-      if (text.length <= INLINE_TEXT_CHARS) inline.push(`Contents of ${attachment.name}:\n\`\`\`\n${text.replace(/```/g, "`​``")}\n\`\`\``);
-      else lines.push(`  Large text file (${text.length.toLocaleString()} characters); read it in pages with read_file${EXTRACTABLE_EXTENSIONS.has(extname(attachment.name).toLowerCase()) ? " or extract_document" : ""}.`);
+      // Even four bytes per character plus a BOM could not fit. Do not
+      // decode an entire multi-megabyte file just to count its characters.
+      const text = attachment.size > INLINE_TEXT_CHARS * 4 + 3 ? null : readTextFile(attachment.path).text;
+      if (text !== null && text.length <= INLINE_TEXT_CHARS) inline.push(`Contents of ${attachment.name}:\n\`\`\`\n${text.replace(/```/g, "`​``")}\n\`\`\``);
+      else {
+        const count = text === null ? "" : ` (${text.length.toLocaleString()} characters)`;
+        lines.push(`  Large text file${count}. Read it in pages with read_file${EXTRACTABLE_EXTENSIONS.has(extname(attachment.name).toLowerCase()) ? " or extract_document" : ""}.`);
+      }
     } else if (EXTRACTABLE_EXTENSIONS.has(extname(attachment.name).toLowerCase())) {
       lines.push("  Not plain text. Read its text with extract_document on the saved path above.");
     } else {

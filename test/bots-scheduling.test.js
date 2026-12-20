@@ -502,7 +502,7 @@ function fakeRegistry() {
     const id = `${key}|${name}`;
     if (verb === "query") {
       const value = values.get(id);
-      return value ? { ok: true, stdout: `\r\n${key}\r\n    ${name}    ${value.type}    ${value.data}\r\n\r\n` } : { ok: false, stdout: "" };
+      return value ? { ok: true, stdout: `\r\n${key}\r\n    ${name}    ${value.type}    ${value.data}\r\n\r\n` } : { ok: false, code: 1, stdout: "" };
     }
     if (verb === "add") { values.set(id, { type: args[5], data: args[7] }); return { ok: true, stdout: "" }; }
     if (verb === "delete") return { ok: values.delete(id), stdout: "" };
@@ -535,6 +535,44 @@ test("Windows: automatic registration creates a Run value that starts the instal
   assert.equal((await start.status()).switchedOffElsewhere, true);
   assert.equal(await autostart.removeUserSignInEntry({ platform: "win32", root, reg: registry.reg }), true);
   assert.equal(registry.values.size, 0);
+});
+
+test("Windows startup shares the registry scan with concurrent status and reads fresh values afterwards", async () => {
+  const registry = fakeRegistry();
+  const options = { platform: "win32", node: "C:\\Apps\\electron.exe", root: "C:\\Apps\\Orion", reg: registry.reg, home };
+  const command = autostart.windowsCommandLine(autostart.signInCommand(options));
+  const name = autostart.ENTRY_NAME;
+  const start = autostart.createSignInStart(options);
+  registry.values.set(RUN_KEY + "|" + name, { type: "REG_SZ", data: command });
+  registry.values.set(APPROVED_KEY + "|" + name, { type: "REG_BINARY", data: "0300" });
+  const [changed, status] = await Promise.all([start.repair(), start.status()]);
+  assert.equal(changed, false);
+  assert.equal(status.switchedOffElsewhere, true);
+  const queries = registry.calls.filter(([verb]) => verb === "query").map(args => args.join("|"));
+  assert.deepEqual(queries, [...new Set(queries)]);
+  registry.values.delete(APPROVED_KEY + "|" + name);
+  assert.equal((await start.status()).switchedOffElsewhere, false);
+});
+
+test("an interrupted startup approval query cannot turn a disabled entry back on", async () => {
+  const registry = fakeRegistry();
+  const options = { platform: "win32", node: "C:\\Apps\\electron.exe", root: "C:\\Apps\\Orion", home };
+  const command = autostart.windowsCommandLine(autostart.signInCommand(options));
+  const name = autostart.LEGACY_ENTRY_NAME;
+  registry.values.set(RUN_KEY + "|" + name, { type: "REG_SZ", data: command });
+  registry.values.set(APPROVED_KEY + "|" + name, { type: "REG_BINARY", data: "0300" });
+  const original = new Map(registry.values);
+  for (const failed of [{ ok: false, code: "ETIMEDOUT", stdout: "" }, { ok: true, stdout: "Unreadable answer" }, { ok: false }]) {
+    const reg = args => args[0] === "query" && args[1] === APPROVED_KEY && args[3] === name ? failed : registry.reg(args);
+    const start = autostart.createSignInStart({ ...options, reg });
+    await assert.rejects(start.repair(), /could not read/i);
+    assert.deepEqual(registry.values, original);
+    assert.equal(await start.shouldSkipSignIn(["main.js", "desktop", "--hidden"]), true);
+    assert.equal(await start.shouldSkipSignIn(["main.js", "desktop"]), false);
+  }
+  const start = autostart.createSignInStart({ ...options, reg: registry.reg });
+  assert.equal(await start.repair(), true);
+  assert.equal((await start.status()).switchedOffElsewhere, true);
 });
 
 test("Windows: all-users startup retires duplicates, keeps system disables and never writes HKLM", async () => {

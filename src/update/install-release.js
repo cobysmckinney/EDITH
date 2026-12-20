@@ -14,8 +14,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, writeSync } from "node:fs";
 import { removeTreeSync } from "../core/remove-tree.js";
 import { join, resolve } from "node:path";
-import { currentRelease } from "./release.js";
-import { activateVersion, addModules, channelRoot, isUpdate, latestForChannel, lockFingerprint, pruneVersions, selectChannel, stageVersion,
+import { activateVersion, addModules, checkChannel, latestForChannel, lockFingerprint, pruneVersions, selectChannel, stageVersion,
   writeReleaseFiles, writeReleaseStamp, installModules } from "./updater.js";
 import { lockStaging, readActive, writeActive, CHANNELS } from "./versions.js";
 import { downloadBuffer, retrieve } from "./transport.js";
@@ -141,15 +140,13 @@ async function updateInstalled(root, channel, common) {
   try {
     const before = readActive(root);
     const followed = channel ?? before.channel;
-    const latest = await latestForChannel(followed, common);
-    const current = currentRelease(channelRoot(root, followed));
-    if (!isUpdate(latest, current)) {
+    const { latest, installed: current, held, available } = await checkChannel(root, followed, common);
+    // Nothing is downloaded for a release this Node.js could not start (#833).
+    if (held) throw new Error(held);
+    if (!available) {
       selectChannel(root, followed);
       return { status: "up-to-date", directory: root, channel: followed, version: current.version ?? latest.version, commit: current.commit };
     }
-    // Nothing is downloaded for a release this Node.js could not start (#833).
-    const held = releaseNodeHold(latest, common.nodeVersion);
-    if (held) throw new Error(held);
     const staged = await stageVersion(latest, { ...common, root, trees: [root], record: () => {}, prepareRuntime });
     if (!staged.reused) reportStaged(report, latest, staged.modules, platformKey);
     selectChannel(root, followed);

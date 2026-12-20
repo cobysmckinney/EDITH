@@ -419,6 +419,73 @@ test("Stop prevents queued SSH operations and preserves uncertainty only for sta
   }
 });
 
+test("Stop bounds a transport that ignores cancellation and suppresses its late output", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers();
+  const controller = new AbortController();
+  const output = [];
+  const ssh = (host, command, options) => {
+    started.resolve(options);
+    return new Promise(() => {});
+  };
+  const result = remote.runRemote({ hosts: ["busy"], command: "date", timeout_ms: 120_000 },
+    { hosts: [sshHost("busy")], ssh, signal: controller.signal, onOutput: chunk => output.push(chunk) });
+  const options = await started.promise;
+  options.onOutput("before");
+  controller.abort();
+  assert.equal(options.signal.aborted, true);
+  t.mock.timers.tick(1_500);
+  const outcome = await Promise.race([result, new Promise((resolve) => setImmediate(resolve))]);
+  assert.equal(outcome?.results[0].cancelled, true);
+  assert.equal(outcome.results[0].timed_out, undefined);
+  assert.equal(outcome.outcome_unknown, true);
+  options.onOutput("late");
+  assert.deepEqual(output, ["before"]);
+});
+
+test("a stuck SSH process still reports partial output if stopping it fails", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers();
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.kill = () => child.emit("error", new Error("kill failed"));
+  const ssh = (host, command, options) => remote.runSsh(host, command, {
+    ...options, spawnProcess: () => { started.resolve(); return child; },
+  });
+  const controller = new AbortController();
+  const result = remote.runRemote({ hosts: ["busy"], command: "date" },
+    { hosts: [sshHost("busy")], ssh, signal: controller.signal });
+  await started.promise;
+  child.stdout.write("partial");
+  controller.abort();
+  t.mock.timers.tick(750);
+  const outcome = await Promise.race([result, new Promise((resolve) => setImmediate(resolve))]);
+  assert.equal(outcome?.results[0].cancelled, true);
+  assert.equal(outcome.results[0].output_head, "partial");
+  assert.equal(outcome.outcome_unknown, true);
+});
+
+test("SSH keeps a successful exit when its pipes are inherited by another process", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  let kills = 0;
+  child.kill = () => { kills++; };
+  const result = remote.runSsh(sshHost("done"), "date", { timeoutMs: 200, spawnProcess: () => child });
+  child.emit("exit", 0);
+  t.mock.timers.tick(250);
+  child.emit("error", new Error("late error"));
+  child.stdout.write("done");
+  t.mock.timers.tick(1_000);
+  const outcome = await Promise.race([result, new Promise((resolve) => setImmediate(resolve))]);
+  assert.equal(kills, 0);
+  assert.equal(outcome?.exit_code, 0);
+  assert.equal(outcome.output, "done");
+  assert.ok(child.stdout.destroyed && child.stderr.destroyed);
+});
+
 test("a missing transport result cannot be mistaken for a definite failure", async () => {
   const list = [winHost("missing")];
   for (const winrm of [async () => [], async () => { throw new Error("lost reply"); }]) {

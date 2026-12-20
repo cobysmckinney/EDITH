@@ -229,6 +229,13 @@ export function chatsWithoutBots(list, bots) {
 // record. Return to the same conversation even when another one finishes.
 export const orion = ORION_BOT;
 
+// The library API names the main bot with null. Only its changes affect
+// the overview, whether the library is a page or a bot settings tab.
+const unchanged = () => {};
+export function libraryOwnerProps(id, onChanged = unchanged) {
+  return id === MAIN_BOT ? { botId: null, onChanged } : { botId: id, onChanged: unchanged };
+}
+
 export function mainConversation(list, bots, selected, previous) {
   const regular = chatsWithoutBots(list, bots);
   const shown = regular.find(chat => chat.id === selected);

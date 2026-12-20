@@ -14,9 +14,12 @@ function readJson(path) {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
 }
 
-function gitValue(root, args) {
-  try { return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).trim(); }
-  catch { return ""; }
+function checkoutDetails(root) {
+  try {
+    const output = execFileSync("git", ["log", "-1", "--no-show-signature", "--no-color", "--format=%h%n%cI"],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    return output.trim().split(/\r?\n/);
+  } catch { return []; }
 }
 
 // { version, commit, releasedAt, checkout, channel } for the copy at root:
@@ -30,11 +33,8 @@ export function currentRelease(root) {
     return { version: stamped.version ?? version, commit: stamped.commit, releasedAt: stamped.releasedAt, checkout: false, channel };
   }
   const checkout = existsSync(join(root, ".git"));
-  return {
-    version, checkout, channel: null,
-    commit: checkout ? gitValue(root, ["rev-parse", "--short", "HEAD"]) || null : null,
-    releasedAt: checkout ? gitValue(root, ["log", "-1", "--format=%cI"]) || null : null,
-  };
+  const [commit, releasedAt] = checkout ? checkoutDetails(root) : [];
+  return { version, checkout, channel: null, commit: commit || null, releasedAt: releasedAt || null };
 }
 
 // The release notes the copy at root carries, as people read them (What's

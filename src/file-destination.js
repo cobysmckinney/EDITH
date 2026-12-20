@@ -4,10 +4,10 @@
 // file, one of another kind, something that is not a regular file and a
 // file with several hard links are never replaced. The write itself is
 // atomicWriteFile's (src/file-writes.js), given `previous` from here.
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { atomicWriteFile, fileRevision } from "./file-writes.js";
+import { atomicWriteFile, fileRevisionOnDisk } from "./file-writes.js";
 import { retryWhileBusy } from "./store-file.js";
 import { canonicalPath } from "./paths.js";
 
@@ -43,7 +43,7 @@ export function replaceableFile(path, { protectionOf, isKind, extension, refuse 
   if (!stats.isFile()) refuse("The destination is not a regular file.");
   if (stats.nlink > 1) refuse("Refusing to replace a file with several hard links. Manage its links outside Orion first.");
   return { writePath, previous: { mode: stats.mode, uid: stats.uid, gid: stats.gid, ino: stats.ino, dev: stats.dev,
-    revision: fileRevision(readFileSync(writePath)) } };
+    size: stats.size, revision: fileRevisionOnDisk(writePath, stats) } };
 }
 
 const BUSY_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);

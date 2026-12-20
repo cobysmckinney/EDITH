@@ -1567,6 +1567,50 @@ test("a time zone Microsoft 365 refuses is dropped and the request sent again in
   assert.equal(ownGraph.requests.length, 1);
 });
 
+test("a time zone retry keeps the original upload even if the file changed", async () => {
+  const path = join(workspace, "timezone-upload.txt");
+  writeFileSync(path, "original");
+  const timeZone = "Fixture/Upload";
+  const graph = fakeGraph(() => {
+    writeFileSync(path, "updated");
+    return json({ error: { code: "TimeZoneNotSupportedException", message: timeZone } }, 400);
+  }, json({ id: "saved" }));
+  const result = await sendGraphRequest({ method: "POST", path: "/me/messages/A/attachments", attachment_file: path,
+    headers: { Prefer: "return=minimal" } }, { session: fakeSession({ permissions: ["Mail.ReadWrite"] }), fetch: graph.fetch, timeZone });
+  assert.equal(result.status, 200);
+  assert.equal(graph.requests.length, 2);
+  assert.equal(graph.requests[1].body, graph.requests[0].body);
+  assert.match(graph.requests[1].headers.Prefer, /return=minimal/);
+  assert.doesNotMatch(graph.requests[1].headers.Prefer, /outlook.timezone/);
+});
+
+test("a time zone retry follows a subsequent download redirect without a token", async () => {
+  const timeZone = "Fixture/Download";
+  const graph = fakeGraph(
+    json({ error: { code: "TimeZoneNotSupportedException", message: timeZone } }, 400),
+    new Response(null, { status: 302, headers: { location: "https://files.example/content" } }),
+    new Response("pdf", { headers: { "content-type": "application/pdf" } }));
+  const result = await sendGraphRequest({ path: "/me/drive/items/file/content" },
+    { session: fakeSession(), fetch: graph.fetch, timeZone, saveDownload: () => "file.pdf" });
+  assert.equal(result.saved_path, "file.pdf");
+  assert.equal(graph.requests[2].headers.Authorization, undefined);
+});
+
+test("an empty binary download is still a file, while a no-content reply stays empty", async () => {
+  const graph = fakeGraph(new Response(new Uint8Array(), { headers: { "content-type": "application/octet-stream" } }),
+    new Response(null, { status: 204 }));
+  const options = { session: fakeSession(), fetch: graph.fetch, saveDownload: bytes => {
+    assert.equal(bytes.length, 0);
+    return "empty.bin";
+  } };
+  const result = await sendGraphRequest({ path: "/me/drive/items/file/content" }, options);
+  assert.equal(result.saved_path, "empty.bin");
+  assert.equal(result.bytes, 0);
+  const empty = await sendGraphRequest({ path: "/me/messages" }, options);
+  assert.equal(empty.ok, true);
+  assert.equal(empty.saved_path, undefined);
+});
+
 test("file uploads: attachments are wrapped, Orion's own files are never sent", () => {
   const report = join(workspace, "report.txt");
   writeFileSync(report, "quarterly numbers");
@@ -1942,6 +1986,53 @@ test("a large page is cut to fit, saved in full, and keeps its next_link", async
   assert.equal(single.data, undefined);
   assert.match(single.preview, /^\{"id":"x"/);
   assert.ok(JSON.stringify(single).length < 45_000);
+});
+
+test("long text from Graph is saved in full alongside the inline preview", async () => {
+  const text = "note ".repeat(10_000) + "last line";
+  const graph = fakeGraph(new Response(text, { headers: { "content-type": "text/plain" } }));
+  const saved = [];
+  const result = await sendGraphRequest({ path: "/me/messages/A/$value" }, {
+    session: fakeSession(), fetch: graph.fetch,
+    saveOutput(file) { saved.push(file); return { path: "message.txt" }; },
+  });
+  assert.equal(result.full_output_path, "message.txt");
+  assert.equal(result.truncated, true);
+  assert.ok(result.text.length < text.length);
+  assert.equal(saved[0].text, text);
+});
+
+test("a 2xx write with a response over the byte limit warns against repeating the change", async () => {
+  const chunk = new Uint8Array(1_000_000);
+  const result = await sendGraphRequest({ method: "POST", path: "/me/messages", body: { subject: "Draft" } }, {
+    session: fakeSession(), fetch: async () => new Response(new ReadableStream({
+      start(controller) {
+        for (let index = 0; index < 26; index++) controller.enqueue(chunk);
+        controller.close();
+      },
+    }), { status: 201, headers: { "content-type": "application/json" } }),
+  });
+  assert.equal(result.status, 201);
+  assert.equal(result.truncated, true);
+  assert.equal(result.error, undefined);
+  assert.match(result.note, /do not repeat/i);
+});
+
+test("a redirected CSV download keeps all the original bytes, including the rows past the text budget", async () => {
+  const csv = Buffer.from("name,value\r\n" + "row,123\r\n".repeat(5000) + "last,456\r\n");
+  const graph = fakeGraph(
+    new Response(null, { status: 302, headers: { location: "https://files.example/download" } }),
+    new Response(csv, { headers: { "content-type": "text/csv; charset=utf-8" } }));
+  const result = await sendGraphRequest({ path: "/me/drive/items/report/content" }, {
+    session: fakeSession(), fetch: graph.fetch,
+    saveDownload(bytes, details) {
+      assert.deepEqual(bytes, csv);
+      assert.equal(details.extension, ".csv");
+      return "all.csv";
+    },
+  });
+  assert.equal(result.saved_path, "all.csv");
+  assert.equal(result.bytes, csv.length);
 });
 
 test("file content is saved, and a download redirect is followed without the token", async () => {

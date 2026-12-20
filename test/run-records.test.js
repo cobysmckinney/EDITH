@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { botRoster, welcomeSchedule } from "../src/desktop/renderer/bots-view.js";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { agentFixture, removeTree } from "./helpers/fixture-home.js";
+import { agentFixture, removeTree, spyOnFs } from "./helpers/fixture-home.js";
 
 agentFixture("run-records");
 
@@ -153,6 +153,21 @@ test("the data wins over the Markdown, and a damaged data file falls back to it"
   assert.equal(records.lastRun(job.id).report, "Edited by hand.");
   rmSync(md);
   assert.equal(records.lastRun(job.id), null);
+});
+
+// A bot's chat reads the newest record while another process writes it
+// (unreportedRuns): a record written in place was read as cut short and
+// posted as a run with no report, then marked delivered.
+test("a run record is written beside and renamed into place, never written in place", (t) => {
+  const { spy, restore } = spyOnFs(t, "writeFileSync");
+  try {
+    records.writeRunRecord({ id: "abc12345", name: "Inbox" }, { started: "2026-11-01T08:00:00.000Z", finished: "2026-11-01T08:01:00.000Z",
+      outcome: "Finished", reply: "Done.", errors: [], sessionId: null });
+  } finally { restore(); }
+  const inPlace = spy.mock.calls.map(({ arguments: [target] }) => target).filter((target) => typeof target === "string" && /\.(json|md)$/.test(target));
+  assert.deepEqual(inPlace, []);
+  assert.deepEqual(runFiles("abc12345"), ["2026-11-01T08-00-00-000Z.json", "2026-11-01T08-00-00-000Z.md"]);
+  assert.equal(records.lastRun("abc12345").report, "Done.");
 });
 
 test("old and new records list together, newest first, and pruning keeps the newest runs whole", () => {

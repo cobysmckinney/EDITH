@@ -12,7 +12,7 @@ import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdir
 import { removeTreeSync } from "../core/remove-tree.js";
 import { basename, dirname, join, resolve } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
-import { removeUnusedFiles, removeUnusedModules } from "./unused-modules.js";
+import { removeUnusedFiles, removeUnusedModules, trimPdfDistribution } from "./unused-modules.js";
 import { elevatedPowerShellHost, powerShellChildEnv, windowsSystemTool } from "../windows-system.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
 import { pause } from "../core/wait.js";
@@ -196,7 +196,13 @@ export async function installModules(directory, node, run = spawn) {
   if (!npm) throw new Error("npm was not found next to Node.js, so the dependencies could not be installed.");
   // The desktop runtime (Windows) runs npm as Node; it has no npm of its own, so npm comes from a Node.js beside it, if any.
   const result = await runQuietly(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, timeout: 900_000, env: asNodeEnvironment(node) }, run);
-  if (result.status === 0) { removeUnusedModules(join(directory, "node_modules")); removeUnusedFiles(join(directory, "node_modules")); return; }
+  if (result.status === 0) {
+    const modules = join(directory, "node_modules");
+    removeUnusedModules(modules);
+    trimPdfDistribution(modules);
+    removeUnusedFiles(modules);
+    return;
+  }
   // npm's own last lines say why (no registry access, a proxy, a full disk).
   const reason = (result.error?.message || result.output).trim().split(/\r?\n/).slice(-NPM_ERROR_LINES).join("\n");
   throw new Error(`npm ci failed, so nothing was installed. This computer needs access to the npm registry (or your proxy or mirror).${reason ? `\n${reason}` : ""}`);
@@ -262,19 +268,15 @@ export async function channelManifest(channel, { baseUrl = updateBaseUrl(), down
 
 const releasedAt = (manifest) => Date.parse(manifest?.releasedAt ?? "") || 0;
 
-// The release a channel should run: stable's newest, or for beta the
-// preferred of beta's and stable's (preferredRelease: the higher calendar
-// version, else the later published; a promoted release reaches beta users
-// too).
 // Beta reads two manifests, so one that is missing or has expired leaves the
 // other: a channel nothing was published to for a while does not stop the
 // other channel's releases. An expired manifest is never the answer itself.
-export async function latestForChannel(channel, options = {}) {
+async function publishedReleases(channel, options) {
   const unpublished = () => new Error(`No Orion release has been published at ${options.baseUrl ?? updateBaseUrl()} yet.`);
   if (channel !== "beta") {
     const stable = await channelManifest("stable", options);
     if (!stable) throw unpublished();
-    return stable;
+    return { stable, beta: null };
   }
   const expired = {};
   const usable = async (name) => {
@@ -288,7 +290,25 @@ export async function latestForChannel(channel, options = {}) {
   const stable = await usable("stable");
   const beta = await usable("beta");
   if (!stable && !beta) throw expired.beta ?? expired.stable ?? unpublished();
+  return { stable, beta };
+}
+
+// A new installation follows the preferred release across its channels.
+export async function latestForChannel(channel, options = {}) {
+  const { stable, beta } = await publishedReleases(channel, options);
   return preferredRelease(stable, beta);
+}
+
+function updateTarget(stable, beta, installed) {
+  const preferred = preferredRelease(stable, beta);
+  // Do not roll back only to reinstall the very same commit from beta.
+  if (sameCommit(preferred.commit, installed.commit)) return preferred;
+  // A promoted stable build can outrank both live releases after a stable
+  // rollback. Apply that rollback first. Otherwise the older beta is refused
+  // on every check, or discarded during activation in favour of stale stable.
+  if (installed.channel === "stable" && stable && beta && isNewer(stable, installed) &&
+      preferredRelease(installed, beta) === installed) return stable;
+  return preferred;
 }
 
 // Whether a copy running installed should take latest: a later published
@@ -314,8 +334,9 @@ export function channelRoot(root, channel, active = readActive(root)) {
 // here (#833). options.nodeVersion: that Node.js (default
 // launcherNodeVersion; null when not known, which holds nothing).
 export async function checkChannel(root, channel, options = {}) {
-  const latest = await latestForChannel(channel, options);
+  const { stable, beta } = await publishedReleases(channel, options);
   const installed = currentRelease(channelRoot(root, channel));
+  const latest = updateTarget(stable, beta, installed);
   const newer = isUpdate(latest, installed);
   const nodeVersion = "nodeVersion" in options ? options.nodeVersion : launcherNodeVersion({ env: options.env ?? process.env });
   const held = newer ? releaseNodeHold(latest, nodeVersion) : null;
@@ -640,6 +661,8 @@ function withoutOvertakenBeta(root, active) {
   const beta = isCompleteVersion(betaFolder) ? currentRelease(betaFolder) : null;
   const stable = currentRelease(channelRoot(root, "stable", active));
   if (!releasedAt(beta) || !releasedAt(stable)) return active;
+  // A beta pointer to a promoted stable release follows stable's rollbacks.
+  if (beta.channel === "stable" && isNewer(stable, beta)) return { ...active, beta: null };
   return preferredRelease(beta, stable) === stable ? { ...active, beta: null } : active;
 }
 
@@ -663,7 +686,7 @@ export function activateVersion(root, channel, manifest, { resultPath = LAST_UPD
   const active = { ...before };
   active[channel] = manifest.commit;
   if (manifest.channel === "stable") active.stable = manifest.commit;
-  const written = writeActive(root, withPrevious(before, withoutOvertakenBeta(root, active)));
+  const written = writeActive(root, withPrevious(before, withoutOvertakenBeta(root, active)), renameWithRetry);
   try {
     mkdirSync(dirname(resultPath), { recursive: true });
     writeFileSync(resultPath, JSON.stringify({ ok: true, to: manifest.commit, version: manifest.version, channel, at: new Date().toISOString() }, null, 2));
@@ -672,7 +695,7 @@ export function activateVersion(root, channel, manifest, { resultPath = LAST_UPD
 }
 
 export function selectChannel(root, channel) {
-  return writeActive(root, withoutOvertakenBeta(root, { ...readActive(root), channel }));
+  return writeActive(root, withoutOvertakenBeta(root, { ...readActive(root), channel }), renameWithRetry);
 }
 
 // Removes releases no channel uses or used last, and no live process runs,

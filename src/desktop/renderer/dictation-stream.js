@@ -119,7 +119,11 @@ export function createDictationStream({ transcribe, clean = text => String(text 
     if (cancelled) return;
     if (!busy) {
       const next = utterances.find(utterance => utterance.closed && !utterance.final);
-      if (next) { request(next, next.audio, false); return; }
+      if (next) {
+        request(next, next.audio, false);
+        next.audio = null; // only the text is needed after the final decode
+        return;
+      }
       if (!stopping && open?.heard && open.frames.length - open.draftedAt >= DRAFT_STEP) {
         open.draftedAt = open.frames.length;
         request(open, joinChunks(open.frames), true);
@@ -129,14 +133,27 @@ export function createDictationStream({ transcribe, clean = text => String(text 
     if (stopping && done()) completion.resolve(text());
   }
 
+  function closeAtPause() {
+    // A new word can be starting in the last frame or two, before ONSET.
+    const onset = run < ONSET ? run : 0;
+    const keep = open.frames.length - Math.max(onset, open.silence - TAIL_KEEP);
+    const tail = open.frames.slice(Math.max(keep, open.frames.length - PRE_ROLL));
+    close(open, keep);
+    newUtterance(tail);
+  }
+
   // A long utterance is cut at its quietest moment in the last few seconds.
   function cutLongUtterance() {
     const from = open.frames.length - CUT_WINDOW;
     let quietest = open.frames.length - 1;
     for (let index = from; index < open.frames.length - 1; index++) if (open.loudness[index] < open.loudness[quietest]) quietest = index;
+    const silence = open.silence;
+    // If no speech follows the cut, wait for speech to start again.
+    if (quietest + 1 >= open.frames.length - silence) return closeAtPause();
     const rest = open.frames.slice(quietest + 1);
     close(open, quietest + 1);
     newUtterance(rest, true);
+    open.silence = silence;
   }
 
   function addFrame(frame) {
@@ -151,12 +168,8 @@ export function createDictationStream({ transcribe, clean = text => String(text 
       else if (open.frames.length > PRE_ROLL + ONSET) { open.frames.shift(); open.loudness.shift(); }
     } else {
       open.silence = voiced ? 0 : open.silence + 1;
-      if (open.silence >= UTTERANCE_PAUSE) {
-        const ended = open;
-        const tail = ended.frames.slice(-PRE_ROLL);
-        close(ended, ended.frames.length - ended.silence + TAIL_KEEP);
-        newUtterance(tail);
-      } else if (open.frames.length >= MAX_UTTERANCE) cutLongUtterance();
+      if (open.silence >= UTTERANCE_PAUSE) closeAtPause();
+      else if (open.frames.length >= MAX_UTTERANCE) cutLongUtterance();
     }
     sinceSpeech = voiced ? 0 : sinceSpeech + 1;
     if (heardAny && !paused && sinceSpeech >= pauseFrames) { paused = true; onPause(); }

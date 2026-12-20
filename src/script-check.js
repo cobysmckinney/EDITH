@@ -99,7 +99,7 @@ export function scriptCheckOptions() { return { ...options }; }
 // Worker process
 
 const worker = {
-  child: null, ready: false, buffer: "", nextId: 1, queue: [], inFlight: null,
+  child: null, ready: false, startTimer: null, buffer: "", nextId: 1, queue: [], inFlight: null,
   crashes: [], unavailableUntil: 0, unavailableReason: "", pid: null, requests: 0, version: null,
 };
 
@@ -128,6 +128,12 @@ function startWorker() {
     return false;
   }
   worker.child = child; worker.ready = false; worker.buffer = ""; worker.pid = child.pid ?? null; worker.version = null;
+  // Each queued parse has its own deadline. Give a cold host its full
+  // startup budget, but replace one that never sends the ready frame.
+  worker.startTimer = setTimeout(() => {
+    if (worker.child === child && !worker.ready) killWorker();
+  }, CHECK_TIMEOUT_MS);
+  worker.startTimer.unref?.();
   child.unref();
   for (const stream of [child.stdin, child.stdout]) stream?.unref?.();
   child.stdin.on("error", () => {});
@@ -162,7 +168,13 @@ function onWorkerData(child, chunk) {
 }
 
 function onReply(reply) {
-  if (reply.id === 0) { worker.ready = true; worker.version = typeof reply.result?.version === "string" ? reply.result.version : null; pump(); return; }
+  if (reply.id === 0) {
+    clearTimeout(worker.startTimer);
+    worker.ready = true;
+    worker.version = typeof reply.result?.version === "string" ? reply.result.version : null;
+    pump();
+    return;
+  }
   const request = worker.inFlight;
   if (!request || request.id !== reply.id) return;
   worker.inFlight = null;
@@ -173,6 +185,7 @@ function onReply(reply) {
 
 function onWorkerExit(child, error) {
   if (child !== worker.child) return;
+  clearTimeout(worker.startTimer);
   worker.child = null; worker.ready = false; worker.pid = null;
   if (error?.code === "ENOENT") { markUnavailable(error); return; }
   const now = Date.now();
@@ -191,7 +204,7 @@ function onWorkerExit(child, error) {
     failQueue(worker.unavailableReason);
     return;
   }
-  pump();
+  if (!worker.disposing) pump();
 }
 
 function killWorker() {

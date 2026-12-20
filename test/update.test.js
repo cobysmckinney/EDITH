@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 import { join, resolve } from "node:path";
 import { downloadBuffer } from "../src/update/transport.js";
@@ -17,6 +18,32 @@ import { activeVersionEntry, channelCommit, homeTag, installRoot, lockStaging, r
 import { runningPointerText } from "../src/update/running-folder.js";
 import { createUpdateController } from "../src/desktop/updates.js";
 import { zipFiles } from "../scripts/zip.js";
+
+test("desktop startup reads a checkout's commit and date with a single Git call", t => {
+  const root = temporaryFolder("orion-checkout-", t);
+  mkdirSync(join(root, ".git"));
+  const calls = [];
+  const git = t.mock.method(childProcess, "execFileSync", (exe, args, options) => {
+    calls.push({ exe, args, cwd: options.cwd });
+    return "abc1234\n2026-12-01T12:34:56+00:00\n";
+  });
+  syncBuiltinESMExports();
+  try {
+    const controller = createUpdateController({ packageRoot: root, env: {}, platform: "linux" });
+    const { current, blocker } = controller.view();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].exe, "git");
+    assert.equal(calls[0].cwd, root);
+    assert.ok(calls[0].args.includes("--format=%h%n%cI"));
+    assert.equal(current.commit, "abc1234");
+    assert.equal(current.releasedAt, "2026-12-01T12:34:56+00:00");
+    assert.match(blocker, /git checkout/);
+    controller.dispose();
+  } finally {
+    git.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 test("HTTP downloads stream with limits, report missing files, and never downgrade HTTPS", async (t) => {
   const payload = Buffer.alloc(200_000, 7);

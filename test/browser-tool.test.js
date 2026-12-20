@@ -210,6 +210,27 @@ test("the feature exists only where the browser does, and says so elsewhere", as
   assert.throws(() => setBrowserHost({}), /run function/);
 });
 
+test("a dialog approval follows only its own arguments when the handler gets a fresh context", async () => {
+  const { ownToolArgs } = await import("../src/features/index.js");
+  const args = { operation: "dialog", tab: "t1", accept: true, batch_link: "handled separately" };
+  const sent = [];
+  let id = 34;
+  setBrowserHost({
+    describe(_operation, _args, { rememberDialog }) { rememberDialog(id); return "Accept the question"; },
+    run(_operation, _args, { dialogId }) { sent.push(dialogId); return { ok: true }; },
+  });
+  try {
+    const next = { ...args };
+    await definition.approvalDetail(ownToolArgs("browser", args), {});
+    id = 35;
+    await definition.approvalDetail(ownToolArgs("browser", next), {});
+    await browserTool(ownToolArgs("browser", next), {});
+    await browserTool(ownToolArgs("browser", args), {});
+    await browserTool(ownToolArgs("browser", { ...args }), {});
+    assert.deepEqual(sent, [35, 34, undefined]);
+  } finally { setBrowserHost(null); }
+});
+
 test("the tool validates, then hands the call to the host", async () => {
   const calls = [];
   setBrowserHost({

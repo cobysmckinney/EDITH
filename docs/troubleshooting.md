@@ -29,7 +29,9 @@ When a process of the desktop app crashes in native code (the window, the graphi
 
 ## The event log
 
-`~/.orion/logs` holds a metadata-only event log, one JSON line per event and one file per day: request start and finish (duration, rounds, tool calls, outcome), each model reply (duration, size, token counts), each tool call (name, operation, duration, result size, failure category), approvals, compactions, subagents, scheduled runs and incidents. It follows the same exclusions as debug packs. Files older than 30 days, or beyond 50 MB in total, are removed. A write that fails (antivirus or the indexer holding the file) is tried again after 30 seconds, then after longer waits up to 5 minutes; the lines wait meanwhile, at most 1,000 of them.
+`~/.orion/logs` holds one file per UTC day, with one JSON line per event. It records request start and finish, durations, token counts, tool names and operations, result sizes, failure categories, approvals, compactions, subagents, scheduled runs and incidents. It follows the same exclusions as debug packs.
+
+Orion removes the oldest files to keep at most 30 days and about 50 MB of logs. If today's log alone fills the allowance, Orion keeps it and resumes writing the next day. Debug packs include recent events from the running process and a count of dropped lines. If a write fails, Orion holds up to 1,000 lines and retries after 30 seconds, then at longer intervals up to 5 minutes.
 
 The desktop app, the background scheduler and each scheduled run keep a watchdog: a moment the process could not respond for a second or more is recorded as `main_stall` (how long, the processor time used and the name of the tool running then), and every 10 minutes `process_health` records memory, event-loop delay, open chats, running PowerShell sessions and, in the desktop, the totals of all its processes. Time the computer slept is not a stall. Test runs do not write logs unless `ORION_LOG=1`; `ORION_LOG=0` turns logging off.
 

@@ -335,6 +335,34 @@ test("the gate waits longer for the worker's first start, then keeps its short d
   }, { ...CORE, readyDelayMs: 600, gateTimeoutMs: 100, startGateTimeoutMs: 10_000 });
 });
 
+test("a worker that never becomes ready is replaced independently of short request timeouts", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await withFakeWorker(async () => {
+    const first = parsePowerShell("Get-Date", { timeoutMs: 100 });
+    const { pid } = parseWorkerInfo();
+    t.mock.timers.tick(100);
+    assert.equal((await first).timeout, true);
+    assert.equal(parseWorkerInfo().pid, pid, "a short request cannot cut off a slow startup");
+    t.mock.timers.tick(60_000);
+    assert.equal(parseWorkerInfo().running, false);
+    const next = parsePowerShell("Get-Date", { timeoutMs: 100 });
+    assert.ok(parseWorkerInfo().running);
+    assert.notEqual(parseWorkerInfo().pid, pid);
+    t.mock.timers.tick(100);
+    assert.equal((await next).timeout, true);
+  }, { readyDelayMs: 120_000 });
+});
+
+test("disposing a worker while a parse is queued does not start a replacement", async () => {
+  await withFakeWorker(async () => {
+    const queued = parsePowerShell("Get-Date");
+    assert.equal(parseWorkerInfo().queued, 1);
+    disposeScriptCheck();
+    assert.equal((await queued).available, false);
+    assert.equal(parseWorkerInfo().running, false);
+  }, { readyDelayMs: 120_000 });
+});
+
 test("the host decides the default target; #Requires decides what a script needs", () => {
   assert.equal(targetForEdition("core"), "7");
   assert.equal(targetForEdition("desktop"), "5.1");

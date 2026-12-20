@@ -95,12 +95,13 @@ export function installTurnLoop(ctx) {
         // frame's policy asks for a wrap-up instead of more tool calls. A
         // child frame shares its parent's deadline, so its first reply can
         // already be the last one.
-        if ((round > 0 || turn.depth > 0) &&!turn.lastRoundOptions && (round === turn.maxRounds() || current.deadline?.expired)) {
+        if ((round > 0 || turn.depth > 0) && !turn.lastRoundOptions && (round === turn.maxRounds() || current.deadline?.expired)) {
           turn.finalRound = round === turn.maxRounds() ? "rounds" : "deadline";
           if (turn.finalRound === "deadline") sink.activity(`The request used its ${current.deadline.minutes}-minute time budget (REQUEST_DEADLINE_MS); asking for a wrap-up.`, "warning");
           turn.lastRoundOptions = policy.onLastRound?.(turn, turn.finalRound) ?? {};
         }
         let request = await ctx.buildTurnRequest(turn);
+        const recordUsage = usage.forRequest({ prices: turn.tunables.prices, model: turn.modelName ?? ctx.currentModel() });
         const requestedAt = Date.now();
         try {
           reply = await requestReply(turn, request.messages, request.providerTools, view, thinking);
@@ -112,11 +113,17 @@ export function installTurnLoop(ctx) {
           request = await ctx.buildTurnRequest(turn);
           reply = await requestReply(turn, request.messages, request.providerTools, view, thinking);
         }
-        recordReplyUsage(turn, reply, request.textChars);
+        // A subagent on another model must not calibrate the chat model's
+        // characters-per-token ratio.
+        const recorded = recordUsage(reply.usage, turn.modelName ? null : request.textChars);
+        if (recorded) {
+          ctx.recordPromptTokens(turn, recorded);
+          publishUsage();
+        }
         turn.onReply?.(reply);
 
         checkTurn(turn);
-        if (policy.interrupt?.(turn, round, "reply")) {
+        if (policy.interrupt?.(turn, round)) {
           view.discard();
           continue;
         }
@@ -130,7 +137,7 @@ export function installTurnLoop(ctx) {
         }
         if (tools.length) await yieldToEventLoop();
         checkTurn(turn);
-        if (policy.interrupt?.(turn, round, "calls")) {
+        if (policy.interrupt?.(turn, round)) {
           view.discard();
           continue;
         }
@@ -172,13 +179,13 @@ export function installTurnLoop(ctx) {
       } catch (caught) {
         let err = caught;
         if (err instanceof BridgeProtocolError && turn.mode === "bridge" && isCurrent(current) && !committed && reply) {
-          if (retryAfterProtocolError(turn, err, reply, round)) continue;
-          err = round >= turn.maxRounds()
-            ? policy.roundLimitError(turn)
-            : new Error(
-                `${err.message}\nStopped after ${MAX_PROTOCOL_RETRIES} consecutive malformed host requests. ` +
-                "Send another message to continue.",
-              );
+          if (turn.finalRound === "deadline") err = budgetError(turn);
+          else if (round >= turn.maxRounds()) err = policy.roundLimitError(turn);
+          else if (retryAfterProtocolError(turn, err, reply)) continue;
+          else err = new Error(
+            `${err.message}\nStopped after ${MAX_PROTOCOL_RETRIES} consecutive malformed host requests. ` +
+            "Send another message to continue.",
+          );
         }
         if (!committed && isCurrent(current)) {
           view.discard();
@@ -187,16 +194,6 @@ export function installTurnLoop(ctx) {
       }
     }
     return undefined;
-  }
-
-  function recordReplyUsage(turn, reply, textChars) {
-    // A subagent on its own model must not calibrate the chat model's
-    // characters-per-token ratio.
-    const model = turn.modelName ?? ctx.currentModel();
-    const recorded = usage.record(reply.usage, { prices: turn.tunables.prices, requestChars: turn.modelName ? null : textChars, model });
-    if (!recorded) return;
-    ctx.recordPromptTokens(turn, recorded);
-    publishUsage();
   }
 
   // Native calls with malformed JSON or schema violations: the reply is kept
@@ -280,10 +277,10 @@ export function installTurnLoop(ctx) {
   }
 
   // Feeds a malformed bridge request back to the model for correction.
-  // Returns false once the retry budget or the tool-round limit is used up.
-  function retryAfterProtocolError(turn, err, reply, round) {
+  // Called only when another round is allowed.
+  function retryAfterProtocolError(turn, err, reply) {
     turn.protocolRetries++;
-    if (turn.protocolRetries > MAX_PROTOCOL_RETRIES || round >= turn.maxRounds()) return false;
+    if (turn.protocolRetries > MAX_PROTOCOL_RETRIES) return false;
     // Not discarded: the malformed reply and a corrective note are saved to
     // history, so any prose already shown for it is accurate, not incomplete.
     turn.history.push(reply.message);

@@ -6,7 +6,7 @@ import { botLook, COLORS, SHAPES, MAIN_BOT, colorHex, facePaint } from "../src/d
 import { fromHex, readHex, toHex, wheelKey, wheelPick } from "../src/desktop/renderer/color-wheel.js";
 import { shapeSettings, faceShape, SHAPE_CONTROLS } from "../src/desktop/renderer/bot-shape.js";
 import { BOT_STARTERS, DEFAULT_MISSION, briefingTask, editorForm, randomLook, starterProfiles } from "../src/desktop/renderer/bot-editor.js";
-import { botChatStarters, botForShortcut, botForSummary, botPresence, botRoster, findBots, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
+import { botChatStarters, botForShortcut, botForSummary, botPresence, botRoster, findBots, libraryOwnerProps, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
 import { scheduleFrom } from "../src/desktop/renderer/schedule-view.js";
 import { panelLayout, sidebarForPanel } from "../src/desktop/renderer/panel-view.js";
 import { COMPACT_SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } from "../src/desktop/renderer/browser-panel-view.js";
@@ -16,6 +16,19 @@ const bots = [scout, { ...scout, id: "d4350aef", name: "Ledger" }];
 const regular = { id: "chat-a", lastActivity: 100, status: "idle", createdAt: 1 };
 const newer = { ...regular, id: "chat-b", lastActivity: 110, createdAt: 2 };
 const specialist = { ...regular, id: "chat-c", botId: scout.id, lastActivity: 200 };
+
+test("the bot's library uses its own id and only Orion refreshes the main overview", () => {
+  let calls = 0;
+  const changed = () => { calls++; };
+  const main = libraryOwnerProps(MAIN_BOT, changed);
+  const specialist = libraryOwnerProps(scout.id, changed);
+  assert.equal(main.botId, null);
+  assert.equal(specialist.botId, scout.id);
+  specialist.onChanged();
+  assert.equal(calls, 0);
+  main.onChanged();
+  assert.equal(calls, 1);
+});
 
 test("Orion keeps the last general conversation while a specialist is selected", () => {
   const list = [newer, regular, specialist];

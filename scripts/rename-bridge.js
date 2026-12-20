@@ -23,7 +23,7 @@ const OLD = '(?:edith|wingman)';
 const NEW = 'orion';
 
 // Folders that hold build output, dependencies or other people's files.
-const SKIPPED_FOLDERS = new Set(['.git', 'node_modules', 'src/desktop/dist', 'site/public', 'vendor', 'eval/results', 'test/fixtures/wingman-6.4']);
+const SKIPPED_FOLDERS = new Set(['.git', 'node_modules', 'src/desktop/dist', 'site/public', 'release', 'vendor', 'eval/results', 'test/fixtures/wingman-6.4']);
 // The list of names kept on purpose, and the rename's own files.
 const SKIPPED_FILES = new Set(['src/legacy-names.js', 'scripts/rename-bridge.js', 'test/bridge-names.test.js']);
 const TEXT = /\.(?:js|mjs|cjs|jsx|ts|tsx|json|md|html|css|yml|yaml|ps1|sh|cmd|txt)$/;

@@ -49,8 +49,20 @@ function elapsed(token, serial) {
   return { unit: letters[0], text: pad(whole, letters.length) };
 }
 
-function formatDate(serial, code, date1904) {
-  if (!Number.isFinite(serial) || serial < 0 || serial >= (date1904 ? 2_957_004 : 2_958_466)) return String(serial);
+// A time is shown rounded to the smallest second it shows (1 s, or 0.1 s for
+// "ss.0"), as Excel shows it: 10:30:59.6 is 10:31:00, and as h:mm it is
+// 10:31, not 10:30. Minutes and hours are cut, not rounded. A code without
+// time parts keeps the whole milliseconds.
+function roundedToShown(serial, code) {
+  const bare = bareCode(code).replace(/AM\/PM|A\/P/gi, "");
+  if (!/[hs]/i.test(bare)) return serial;
+  const perDay = 86_400 * 10 ** Math.min(3, /s+\.(0+)/i.exec(bare)?.[1].length ?? 0);
+  return Math.round(serial * perDay) / perDay;
+}
+
+function formatDate(value, code, date1904) {
+  if (!Number.isFinite(value) || value < 0 || value >= (date1904 ? 2_957_004 : 2_958_466)) return String(value);
+  const serial = roundedToShown(value, code);
   const { date, day, weekday } = calendarDate(serial, date1904);
   const twelveHour = /AM\/PM|A\/P/i.test(code);
   const hours = date.getUTCHours();

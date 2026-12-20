@@ -90,6 +90,15 @@ test("rate-limit headers rest a provider before it returns 429", () => {
   assert.equal(exhaustedFor(null, time), 0);
 });
 
+test("a fractional reset timestamp is an instant, and a missing capacity reading is not zero", () => {
+  const time = Date.parse("2026-11-24T12:00:00Z");
+  const reset = String(time / 1000 + 1.5);
+  const remaining = (value) => exhaustedFor(new Headers({ "x-ratelimit-remaining": value, "x-ratelimit-reset": reset }), time);
+  assert.equal(remaining("0"), 1_500);
+  assert.equal(remaining(""), 0);
+  assert.equal(remaining("unknown"), 0);
+});
+
 let previousFetch;
 beforeEach(() => { previousFetch = globalThis.fetch; });
 afterEach(() => { globalThis.fetch = previousFetch; });
@@ -349,4 +358,95 @@ test("a request built for a runtime reaches the API provider in its place withou
   assert.equal(JSON.stringify(bodies[0].body).includes(TURN_TAIL), false);
   assert.deepEqual(bodies[0].body.messages[1].content, [{ type: "text", text: "Read notes.txt" }, { type: "text", text: "TURN CONTEXT" }]);
   assert.equal(messages[1].content[1][TURN_TAIL], true, "the caller's messages are not changed");
+});
+
+// A gateway that answers 200 and then reports the provider's usage limit as
+// a stream error event, before any text.
+const usageLimitEvent = () => new Response(`data: ${JSON.stringify({ error: { message: "You exceeded your current quota", code: "insufficient_quota" } })}\n\n`,
+  { headers: { "content-type": "text/event-stream" } });
+
+test("a usage limit sent as a stream error event moves the request to another provider and switches the first off", async () => {
+  const asked = [], limited = [];
+  const balancer = createBalancer();
+  balancer.responded(routes[0], 1); // A looks fast, so it is asked first
+  balancer.responded(routes[1], 50);
+  globalThis.fetch = async (url) => {
+    const host = new URL(url).host;
+    asked.push(host);
+    return host === "a.invalid" ? usageLimitEvent() : sse("From B");
+  };
+  const retries = [];
+  const reply = await executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, routes, balancer,
+    onUsageLimit: (target) => limited.push(target?.id), onRetry: (retry) => retries.push(retry) });
+  assert.equal(reply.text, "From B");
+  assert.match(retries[0].reason, /^Usage limit from A; trying B$/);
+  assert.deepEqual(asked, ["a.invalid", "b.invalid"]);
+  assert.deepEqual(limited, ["a"], "A's usage limit is reported, so it is switched off");
+  assert.equal(balancer.restCause(routes[0]), "provider");
+});
+
+test("a usage limit sent as a stream error event by the only provider fails as a usage limit", async () => {
+  const limited = [];
+  globalThis.fetch = async () => usageLimitEvent();
+  await assert.rejects(executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 2, timeoutMs: 1000,
+    endpoint: { ...routes[0] }, onUsageLimit: (target) => limited.push(target?.id) }),
+  (error) => error.usageLimit === true && error.failureKind === "usage_limit");
+  assert.deepEqual(limited, ["a"]);
+});
+
+test("a transient error on the next provider cannot send the request back to one already out of quota", async () => {
+  let time = 0;
+  const balancer = createBalancer({ now: () => time });
+  const asked = [], retries = [];
+  globalThis.fetch = async (url) => {
+    asked.push(new URL(url).host);
+    const headers = { "retry-after": "0.01" };
+    if (asked.length === 1) return Response.json({ error: { code: "insufficient_quota", message: "Daily limit reached" } }, { status: 429, headers });
+    time += 100; // A's short rate-limit window ended, but the daily limit still applies.
+    if (asked.length === 2) return Response.json({ error: { message: "busy" } }, { status: 503, headers });
+    return sse("ok");
+  };
+  await executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 1, timeoutMs: 1000, routes, balancer,
+    onRetry: (info) => retries.push(info) });
+  assert.deepEqual(asked, ["a.invalid", "b.invalid", "b.invalid"]);
+  assert.equal(retries[1].delay, 10);
+  assert.match(retries[1].reason, /retrying B/);
+});
+
+test("a short Retry-After cannot make an exhausted provider available to another chat", async () => {
+  let time = 0;
+  const balancer = createBalancer({ now: () => time });
+  globalThis.fetch = async (url) => new URL(url).host === "a.invalid"
+    ? Response.json({ error: { code: "insufficient_quota", message: "Daily limit reached" } },
+      { status: 429, headers: { "retry-after": "1" } })
+    : sse("ok");
+  await executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, routes, balancer });
+  time += 2_000;
+  assert.equal(balancer.restCause(routes[0]), "provider");
+  assert.equal(balancer.isAvailable(routes[1]), true);
+  balancer.clear(routes[0].id);
+  assert.equal(balancer.isAvailable(routes[0]), true, "it can still be re-enabled early");
+});
+
+test("retrying the only provider after a server error waits a backoff, not the rest that error earned", async () => {
+  const retries = [];
+  let calls = 0;
+  globalThis.fetch = async () => (calls++ ? sse("ok") : Response.json({ error: { message: "boom" } }, { status: 500 }));
+  const balancer = createBalancer();
+  const reply = await executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 1, timeoutMs: 1000, routes: [routes[0]], balancer,
+    onRetry: (retry) => retries.push(retry) });
+  assert.equal(reply.text, "ok");
+  assert.equal(retries.length, 1);
+  assert.ok(retries[0].delay <= 750, `a backoff, not the ${retries[0].delay} ms server-error rest`);
+});
+
+test("retrying the only provider still honours its retry-after", async () => {
+  const retries = [];
+  let calls = 0;
+  globalThis.fetch = async () => (calls++ ? sse("ok")
+    : Response.json({ error: { message: "slow down" } }, { status: 503, headers: { "retry-after": "0.05" } }));
+  const reply = await executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 1, timeoutMs: 1000, routes: [routes[0]], balancer: createBalancer(),
+    onRetry: (retry) => retries.push(retry) });
+  assert.equal(reply.text, "ok");
+  assert.equal(retries[0].delay, 50);
 });

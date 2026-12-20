@@ -325,7 +325,9 @@ export function installSubagents(ctx) {
       stats: { rounds: 0, tool_calls: 0 },
       // Its changes refused because a matching earlier one has an unknown effect.
       blockedRetries: 0,
-      maxRounds: () => profile.maxRounds,
+      // The loop's last round is inclusive and starts at zero. A profile
+      // budgets replies, including the one that submits the report.
+      maxRounds: () => profile.maxRounds - 1,
       // Before a child dispatches, the conversation's recovery record is
       // saved again: there the delegate_task call is already marked in
       // flight (outcome unknown), and the task's record now holds the
