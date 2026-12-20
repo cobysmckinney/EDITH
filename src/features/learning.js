@@ -1,7 +1,7 @@
 // Feature module: Orion's learning loop (src/learning/). Adds the read-only
 // session_search tool, a per-chat learner that reflects on finished tasks in
 // the background, and an occasional memory note in the turn context.
-import { allowsAutomaticUse } from "../built-in-skills.js";
+import { allowsAutomaticUse, mentionsSkill } from "../built-in-skills.js";
 import { createLearner } from "../learning/learner.js";
 import { searchSessions, readSessionExcerpt } from "../learning/session-index.js";
 import { listMemories, rankMemories, scopeLabel } from "../memory.js";
@@ -41,8 +41,14 @@ export function recalledMemoriesNote(userText) {
 const HINT_COUNT = 3;
 
 function whenToUse(content) {
-  const section = /^## When to use\s*\n([\s\S]*?)(?=\n## |$)/m.exec(String(content ?? ""));
-  return (section ? section[1] : String(content ?? "").slice(0, 600)).slice(0, 1_500);
+  const text = String(content ?? "");
+  const heading = /^## When to use[ \t]*(?:\r?\n|$)/im.exec(text);
+  if (!heading) return text.slice(0, 600);
+  const start = heading.index + heading[0].length;
+  // /learn ends this section with exclusions. These are not search terms
+  // for suggesting the skill.
+  const body = text.slice(start, start + 1_500);
+  return body.split(/^(?:##[ \t]|[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(?:don['’]t|do not) use for\b)/im, 1)[0];
 }
 
 function reliability(learned) {
@@ -55,8 +61,7 @@ function reliability(learned) {
 export function skillHintsNote(userText, skills = []) {
   const terms = new Set(tokenize(userText));
   if (!terms.size) return "";
-  const text = String(userText).toLowerCase();
-  const candidates = skills.filter((skill) => !skill.builtIn && skill.name && allowsAutomaticUse(skill) && !text.includes(skill.name.toLowerCase()));
+  const candidates = skills.filter((skill) => !skill.builtIn && skill.name && allowsAutomaticUse(skill) && !mentionsSkill(userText, skill.name));
   const documents = candidates.map((skill) => ({ item: skill,
     head: new Set(tokenize(`${skill.name.replace(/[-_]/g, " ")} ${skill.description ?? ""}`)), body: tokenize(whenToUse(skill.content)) }));
   const needed = Math.min(2, terms.size);

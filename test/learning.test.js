@@ -389,6 +389,28 @@ test("learned memories see the memory index and never overwrite a memory they do
   assert.deepEqual(parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "x", description: "d", type: "fact", content: "c", project: "/home/me" } })), { action: "none" });
 });
 
+test("Undo keeps a learned memory edited by hand without a new timestamp", async () => {
+  const { rememberLearnedMemory, undoLearnedMemory, undoLearnedMemoryAsync } = await import("../src/learning/memory-undo.js");
+  const saved = saveMemory({ name: "office-floor", description: "Office floor", content: "Floor 3" });
+  const stamp = rememberLearnedMemory(saved);
+  writeFileSync(saved.path, readFileSync(saved.path, "utf8").replace("Floor 3", "Floor 14"));
+  assert.equal(readMemory(saved.name).updated, saved.updated);
+  assert.throws(() => undoLearnedMemory(saved.name, stamp), /changed after Orion saved it/);
+  await assert.rejects(undoLearnedMemoryAsync(saved.name, stamp), /changed after Orion saved it/);
+  assert.equal(readMemory(saved.name).content, "Floor 14");
+});
+
+test("a memory notice saved by an older Orion can still undo its unchanged record", async () => {
+  const { undoLearnedMemoryAsync } = await import("../src/learning/memory-undo.js");
+  const saved = saveMemory({ name: "office-desk", description: "Desk location", content: "Desk 5" });
+  const stamp = Date.parse(saved.updated);
+  const folder = join(CONFIG_DIR, "learning");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "memory-undo.json"), JSON.stringify([{ name: saved.name, stamp }]));
+  assert.equal((await undoLearnedMemoryAsync(saved.name, stamp)).action, "memory_deleted");
+  assert.equal(readMemory(saved.name), null);
+});
+
 test("a learned memory records its conversation, and its notice can undo it while it is unchanged", async () => {
   const { undoLearnedMemory } = await import("../src/learning/memory-undo.js");
   const guess = (fields = {}) => ({ action: "save_memory", memory: { name: "uses-helix", description: "Uses the Helix editor", type: "preference", content: "Edits in Helix.", ...fields } });
@@ -398,7 +420,7 @@ test("a learned memory records its conversation, and its notice can undo it whil
   assert.deepEqual([stored.provenance, stored.learned_from], ["inferred", "conv-42"]);
   assert.equal(created.version, Date.parse(stored.updated), "the notice carries the stamp Undo is checked against");
   assert.match(readFileSync(join(CONFIG_DIR, "memory", "uses-helix.md"), "utf8"), /^learned_from: conv-42$/m);
-  // The record of what can be undone holds names and times, never the memory's text.
+  // The record of what can be undone never holds the memory's text.
   assert.doesNotMatch(readFileSync(join(CONFIG_DIR, "learning", "memory-undo.json"), "utf8"), /Helix/);
   assert.throws(() => undoLearnedMemory("uses-helix", created.version + 1), /changed after Orion saved it/);
   assert.deepEqual(undoLearnedMemory("uses-helix", created.version), { action: "memory_deleted", name: "uses-helix", reactivated: null });
@@ -692,6 +714,63 @@ test("a damaged suggestion queue is set aside, never replaced, and queueing from
 
 // --- Curator ------------------------------------------------------------------------------------
 
+async function suggestMerge(from = ["printer-repair"]) {
+  for (const name of ["printer-help", ...from]) {
+    applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto", skills: [] });
+  }
+  const { callModel } = curatorModel({ merges: [{ into: "printer-help", from }],
+    skill: { description: "Fix printer problems.", steps: "1. Check the print queue.\n2. Restart the spooler." } });
+  await runCurator({ skills: readUserSkills(), mode: "suggest", callModel });
+  return listSuggestions().find(item => item.kind === "merge");
+}
+
+test("a suggested merge checks every original before changing any skill, even for edited approvals", async () => {
+  const { approveEditedSuggestion } = await import("../src/learning/skill-edit.js");
+  const merge = await suggestMerge();
+  for (const name of [merge.into, ...merge.from]) {
+    const current = readSkillFile(name);
+    const edited = current.raw + "\nA correction from a colleague.\n";
+    writeFileSync(current.path, edited);
+    assert.deepEqual(approveSuggestion(merge.id).reasons, ["stale"]);
+    assert.throws(() => approveEditedSuggestion(merge.id, "# Printer help\n\nCheck the queue.\n"), error => error.reasons?.[0] === "stale");
+    assert.equal(readFileSync(current.path, "utf8"), edited);
+    assert.equal(listSuggestions().length, 1);
+    writeFileSync(current.path, current.raw);
+  }
+  recordSkillUse(merge.into, true);
+  assert.equal(approveSuggestion(merge.id).status, "applied", "using a skill is not a correction to its text");
+});
+
+test("a saved merge reports an archive failure without reoffering a merge that already happened", async () => {
+  const merge = await suggestMerge(["printer-repair", "printer-check"]);
+  mkdirSync(join(HISTORY_DIR, "printer-check", "1.md"), { recursive: true });
+  const result = approveSuggestion(merge.id);
+  assert.equal(result.status, "applied");
+  assert.deepEqual(result.archived, ["printer-repair"]);
+  assert.match(result.warning, /printer-check/);
+  assert.equal(listSuggestions().length, 0);
+  assert.match(readSkillFile(merge.into).body, /Check the print queue/);
+  assert.equal(readSkillFile("printer-repair"), null);
+  assert.ok(readSkillFile("printer-check"));
+});
+
+test("a suggested archive leaves a corrected or recently used skill active", async () => {
+  const name = "old-report";
+  applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto", skills: [] });
+  const file = readSkillFile(name);
+  const old = new Date(Date.now() - 90 * 86_400_000).toISOString();
+  const raw = file.raw.replace(/created: .*/, `created: ${old}`).replace(/updated: .*/, `updated: ${old}`);
+  writeFileSync(file.path, raw);
+  await runCurator({ skills: readUserSkills(), mode: "suggest" });
+  const [archive] = listSuggestions();
+  writeFileSync(file.path, raw + "\nA new step.\n");
+  assert.deepEqual(approveSuggestion(archive.id).reasons, ["stale"]);
+  writeFileSync(file.path, raw);
+  recordSkillUse(name, true);
+  assert.deepEqual(approveSuggestion(archive.id).reasons, ["stale"]);
+  assert.ok(readSkillFile(name));
+});
+
 test("the curator merges near-duplicates and archives unused skills; nothing is deleted", async () => {
   for (const [name, description] of [["clear-print-queue", "Clear a stuck print queue."], ["flush-print-jobs", "Flush stuck print jobs."], ["old-report", "Build the old weekly report."]]) {
     applyProposal({ action: "create_skill", skill: skill({ name, description }) }, { mode: "auto", skills: [] });
@@ -903,6 +982,17 @@ test("session_search builds an index, updates it incrementally and ranks by rele
   assert.equal(refreshSessionIndex().changed, 1);
   assert.deepEqual(searchSessions("zebra").results, []);
   assert.throws(() => searchSessions(""), /query/);
+});
+
+test("session_search snippets show indexed words even after normalization, not substrings", () => {
+  saveSession({ messages: [
+    { role: "user", content: "Start here." },
+    { role: "assistant", content: "The cart is empty." },
+    { role: "user", content: "Departure time?" },
+    { role: "assistant", content: "The ＡＲＴ gallery is open." },
+  ] });
+  const [result] = searchSessions("art").results;
+  assert.deepEqual(result.snippets, [{ role: "assistant", text: "The ＡＲＴ gallery is open." }]);
 });
 
 test("session_search marks sessions with unfinished task actions and reindexes a large history in bounded steps", () => {
@@ -1180,6 +1270,25 @@ test("relevant memories are recalled into the turn notes, bounded, and kept out 
   assert.match(text(request.at(-1)), /RECALLED MEMORIES[\s\S]*room 214/);
   assert.doesNotMatch(text(request[0]).split("ORION TURN CONTEXT")[0], /room 214/);
   await agent.quit();
+});
+
+test("skill hints cover the whole When to use section and stop at the next heading", () => {
+  for (const newline of ["\n", "\r\n"]) {
+    const content = ["# Checklist", "", "## When to use", "", "Routine maintenance.",
+      "Also for jammed printers.", "", "Don't use for: quarterly payroll.", "",
+      "## Procedure", "Find replacement toner."].join(newline);
+    const skills = [{ name: "office-checklist", content }];
+    assert.match(skillHintsNote("jammed printers", skills), /office-checklist/);
+    assert.equal(skillHintsNote("quarterly payroll", skills), "");
+    assert.equal(skillHintsNote("replacement toner", skills), "");
+    assert.equal(skillHintsNote("replacement toner", [{ ...skills[0], content: content.replace("Don't use for:", "") }]), "");
+  }
+});
+
+test("skill hints skip exactly the skills the user named", () => {
+  const content = "Approve expenses and send receipts.";
+  assert.equal(skillHintsNote("approve expenses with travel claims", [{ name: "travel-claims", content }]), "");
+  assert.match(skillHintsNote("approve expenses", [{ name: "prove", content }]), /: prove$/);
 });
 
 test("personal skills matching the message are hinted in the turn notes with their track record", async () => {

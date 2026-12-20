@@ -11,9 +11,14 @@
 // decided(): true once the window is gone, closing, or a quit must stop
 // everything.
 export function createQuitTeardown({ app, decided }) {
-  return (teardown) => {
-    app.on("before-quit", () => { if (decided()) teardown(); });
-  };
+  // All services share the same decision. A cancelled quit leaves every
+  // callback in place for the next attempt, in registration order.
+  const callbacks = [];
+  app.on("before-quit", () => {
+    if (!decided()) return;
+    for (const teardown of callbacks.slice()) teardown();
+  });
+  return teardown => { callbacks.push(teardown); };
 }
 
 // Whether a quit was asked for from outside the window (the macOS Dock's

@@ -406,7 +406,7 @@ test("a chat out of view whose browser needs the user is listed as waiting, the 
     assert.throws(() => browser.user.takeOver(tabB), /not open for this bot/);
     assert.throws(() => browser.user.handBack(tabB, ""), /not open for this bot/);
     assert.throws(() => browser.user.chooseCertificate(tabB, "c1", 0), /not open for this bot/);
-    await assert.rejects(browser.user.answerDialog(tabB, true), /not open for this bot/);
+    await assert.rejects(browser.user.answerDialog(tabB, 1, true), /not open for this bot/);
     assert.equal(answered, null, "no certificate was chosen for the user");
     // The user views chat B: its tab is the panel's, with the request; they answer there.
     browser.showChat(b.chat);

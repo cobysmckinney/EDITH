@@ -772,6 +772,25 @@ try {
     await fill(task + ' .when-fields select', 'weekdays');
     await clickBot(task + ' [type=submit]');
     await until("!document.querySelector('.task-dialog[open]') && document.querySelectorAll('.bots-page .row').length === 3");
+    // Use the actual desktop bridge to save from the tabbed editor. The
+    // specialist owns the memory and the unsaved profile stays in place.
+    const libraryTab = async label => {
+      await js(`[...document.querySelectorAll('.bot-sections button')].find(button => button.textContent === '${label}').click()`);
+      await until(`document.querySelector('.bots-page section[aria-label="${label}"]')?.offsetWidth > 0`);
+    };
+    await libraryTab('Skills');
+    await until("!!document.querySelector('.bots-page [data-skill-name]')");
+    await libraryTab('Memory');
+    await clickBot('.bots-page section[aria-label=Memory] .page-header .primary-button');
+    const memoryForm = '.bots-page form[aria-label="Add a memory"]';
+    await until(`!!document.querySelector('${memoryForm}')`);
+    await fill(memoryForm + ' input', 'Library smoke preference');
+    await fill(memoryForm + ' textarea', 'Group reports by month.');
+    await clickBot(memoryForm + ' [type=submit]');
+    await until(`!document.querySelector('${memoryForm}') && document.querySelector('.bots-page section[aria-label=Memory] .row')?.textContent.includes('Library smoke preference')`);
+    const ownsMemory = owner => js(`window.orion.memories(${JSON.stringify(owner)}).then(items => items.some(item => item.description === 'Library smoke preference'))`);
+    assert.equal(await ownsMemory(id), true);
+    assert.equal(await ownsMemory(null), false);
     await clickBot('.bot-sections button:first-child');
     assert.equal(await js("!!document.getElementById('bot-approval-mode')"), false);
     assert.equal(await js("document.querySelector('.bot-editor input').value"), 'Updated form bot');
@@ -978,6 +997,32 @@ try {
     throw new Error(`Timed out: ${check}`);
   }
   const debugPacks = kind => { try { return readdirSync(join(fixture, '.edith/debug')).filter(name => name.endsWith(`incident-${kind}.txt`)); } catch { return []; } };
+
+  // Hold the first pack's reply until the user has opened another one.
+  async function checkPackReplies() {
+    const { savedDebugPackText } = await import('../src/debug.js');
+    const first = Promise.withResolvers();
+    let calls = 0;
+    const row = index => `document.querySelectorAll('#debug-packs .pack-row [aria-pressed]')[${index}]`;
+    ipcMain.removeHandler('orion:debug-pack');
+    ipcMain.handle('orion:debug-pack', () => ++calls === 1 ? first.promise : 'Second pack');
+    try {
+      await until(`!!${row(1)}`);
+      await js(`${row(0)}.click()`);
+      await waitFor(() => calls === 1);
+      await js(`${row(1)}.click()`);
+      await until("document.querySelector('.pack-contents')?.textContent === 'Second pack'");
+      first.resolve('First pack');
+      await js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+      assert.equal(await js("document.querySelector('.pack-contents')?.textContent"), 'Second pack');
+      await js(`${row(1)}.click()`);
+      await until("!document.querySelector('.pack-contents')");
+    } finally {
+      first.resolve('First pack');
+      ipcMain.removeHandler('orion:debug-pack');
+      ipcMain.handle('orion:debug-pack', (_event, name, view) => savedDebugPackText(name, view));
+    }
+  }
 
   // One part of the window fails on its own (#771): the activity drawer
   // throws while it renders (ErrorBoundary.jsx's test hook). The chat and its
@@ -1420,7 +1465,15 @@ try {
     page.executeJavaScript("document.getElementById('del').click()").catch(() => {});
     await until("document.querySelector('.browser-dialog .browser-dialog-message')?.textContent === 'Delete order 1042?'");
     assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
-    assert.equal((await browserState()).tabs[0].dialog.type, 'confirm');
+    const firstPromptTab = (await browserState()).tabs[0];
+    assert.equal(firstPromptTab.dialog.type, 'confirm');
+    const { default: browserFeature } = await import('../src/features/browser.js');
+    const { bindFeatureHandlers } = await import('../src/features/index.js');
+    const { browser: browserTool } = bindFeatureHandlers({}, 'dialog-smoke');
+    const approvalContext = { chatId: await selectedChat() };
+    const acceptDialog = { operation: 'dialog', tab: firstPromptTab.id, accept: true };
+    const dialogApproval = await browserFeature.definitions[0].approvalDetail(acceptDialog, approvalContext);
+    assert.match(dialogApproval.approval_text, /Delete order 1042/);
     // The message box had focus, so it keeps it: no key meant for it answers the page (#463).
     assert.equal(await js("document.activeElement?.id"), 'input', 'a page dialog does not take focus from a field');
     await shot('browser-dialog');
@@ -1430,6 +1483,28 @@ try {
     await until("!document.querySelector('.browser-dialog')");
     for (let i = 0; i < 80 && await page.executeJavaScript("document.getElementById('out').textContent") !== 'Deleted'; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(await page.executeJavaScript("document.getElementById('out').textContent"), 'Deleted', 'OK answers the confirm');
+
+    // The same question asked again must ignore a late click on the first one.
+    const repeatedPrompt = page.executeJavaScript("confirm('Delete order 1042?')");
+    await until("!!document.querySelector('.browser-dialog')");
+    const nextPromptTab = (await browserState()).tabs[0];
+    assert.notEqual(nextPromptTab.dialog.id, firstPromptTab.dialog.id);
+    assert.equal(await js(`window.orion.browser.answerDialog('${firstPromptTab.id}', ${firstPromptTab.dialog.id}, true)`), false);
+    // Another call learns about the new question. The approval of the old
+    // one must still be bound to the question its prompt described.
+    const observed = await browserTool({ operation: 'snapshot', tab: firstPromptTab.id }, { chatId: approvalContext.chatId });
+    assert.match(observed.error, /Delete order 1042/);
+    const delayed = await browserTool(acceptDialog, approvalContext);
+    assert.equal(delayed.not_executed, true);
+    assert.match(delayed.error, /dialog changed/i);
+    assert.equal((await browserState()).tabs[0].dialog.id, nextPromptTab.dialog.id);
+    const freshContext = { chatId: approvalContext.chatId };
+    const dismissDialog = { ...acceptDialog, accept: false };
+    await browserFeature.definitions[0].approvalDetail(dismissDialog, freshContext);
+    const dismissed = await browserTool(dismissDialog, freshContext);
+    assert.deepEqual(dismissed.answered, { type: 'confirm', accepted: false });
+    assert.equal(await repeatedPrompt, false, 'the second question received only its own answer');
+    await until("!document.querySelector('.browser-dialog')");
 
     // A site asks for a client certificate (a smart card): the user chooses
     // it in the panel. Electron's request is stood in for here; the choice
@@ -2375,6 +2450,15 @@ try {
   // read the providers again.
   await until("!!document.getElementById('input') && !document.querySelector('#composer .model-picker')");
 
+  // Keyboard dismissal of the rename field returns focus to its menu button.
+  for (const end of ['Escape', 'Enter']) {
+    await chooseInMenu('rename-chat');
+    await until("document.activeElement?.matches('.header-rename')");
+    await key({ key: end }, 'document.activeElement');
+    await until("!document.querySelector('.header-rename')");
+    assert.equal(await js("document.activeElement?.id"), 'chat-menu-toggle', end);
+  }
+
   // Pinned work survives a fresh chat and can be recalled through the bot.
   await chooseInMenu('keep-conversation');
   await until("window.orion.chats.list().then(view => view.chats.some(item => item.kept))");
@@ -2994,6 +3078,10 @@ try {
   // a chat of its own before it).
   await openEarlier(firstChat);
   await until("!!document.getElementById('chat-menu-toggle')");
+  const { buildDebugPack, saveDebugPack } = await import('../src/debug.js');
+  const pack = buildDebugPack();
+  saveDebugPack({ ...pack, run: 'first' });
+  saveDebugPack({ ...pack, run: 'second' });
   await chooseInMenu('activity-toggle');
   await until("!document.getElementById('activity').hidden && !!document.querySelector('.usage-table')");
   // The context meter: the chat has had requests, so it shows how full it is.
@@ -3016,6 +3104,7 @@ try {
   await js("document.querySelector('.drawer-foot [aria-controls=debug-packs]').click()");
   await until("!!document.getElementById('debug-packs')");
   await shot('activity-packs');
+  await checkPackReplies();
   await chooseInMenu('activity-toggle');
   await until("document.getElementById('activity').hidden");
   await checkPanelFault();

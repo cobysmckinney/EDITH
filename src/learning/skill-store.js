@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { jsonObjectParser, writeWholeFile } from "../core/store.js";
+import { fileRevision } from "../file-writes.js";
 import { libraryStore } from "./library-store.js";
 import { SKILLS_DIR, CONFIG_DIR } from "../constants.js";
 import { botKnowledge, knowledgeDirectory, knowledgeFile } from "../bot-knowledge.js";
@@ -117,10 +118,21 @@ export function saveLearnedSkill({ skill, sessionId = "", mode = "create", text 
   return saveSkillText({ name: skill.name, description: skill.description, body: text ?? renderSkillBody(skill), sessionId, mode, expected });
 }
 
-// The procedure a writer read. Usage counters may advance while a review
-// is in flight, and a hand edit may change the body without a new version.
+// A hand edit can leave the version number alone. Usage counters may
+// advance while an editor is open and do not change the procedure.
+export function skillRevision({ meta, body }) {
+  return fileRevision(JSON.stringify([meta?.version ?? 1, body.replace(/\r\n?/g, "\n"),
+    meta?.description ?? "", meta?.source ?? ""]));
+}
+
+export function skillSnapshot(file) {
+  return { version: file.meta?.version ?? 1, revision: skillRevision(file) };
+}
+
+// The procedure a writer read, checked under the active file's lock.
 export function skillMatches(current, expected) {
   return Boolean(current && (current.meta?.version ?? 1) === expected.version &&
+    (expected.revision === undefined || skillRevision(current) === expected.revision) &&
     (expected.body === undefined || current.body.replace(/\r\n?/g, "\n") === expected.body.replace(/\r\n?/g, "\n")) &&
     (expected.source === undefined || (current.meta?.source ?? "") === expected.source));
 }
@@ -279,6 +291,9 @@ function moveToArchive(name, current) {
   if (!current) throw new Error(`No skill named ${name}.`);
   mkdirSync(knowledgeDirectory(archiveDir()), { recursive: true, mode: 0o700 });
   const archivedAs = freeArchiveId(name);
+  // Reserve this version before moving the active file. An old Undo notice
+  // must never match a new skill that reuses the same name.
+  keepInHistory(name, current.meta?.version ?? 1, current.raw);
   renameSync(current.path, archivePath(archivedAs));
   // The copies kept of the active file go with it: the archive holds the skill.
   removeSkillFile(current.path);

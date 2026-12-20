@@ -63,7 +63,7 @@ The model picker beside Send switches provider and model for the next message (i
 
 Attach files with the paperclip's Attach files…, by dropping them on the composer, or by pasting an image. Text files up to 20,000 characters are included in the message; images are shown to the model with it; every file is copied to `~/.orion/attachments` (day folders older than 90 days are removed).
 
-The microphone under the message box dictates on this computer once you have downloaded the dictation model; audio and transcripts never leave the machine.
+The microphone under the message box turns your speech into a draft on this computer once you download the dictation model. Review or edit the draft before sending it. Your model provider receives the message you send.
 
 Orion works on its own. For steps that need your approval, a card appears above the message box. You can review [how approvals work](approvals.md) or open **Settings → Rules** to set limits.
 

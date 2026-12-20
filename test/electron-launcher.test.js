@@ -14,6 +14,7 @@ import { asNodeEnvironment, insideElectronMain, isElectronExecutable, samePath }
 import { terminalInput, releaseTerminalInput } from "../src/console-input.js";
 import { desktopEnvironment, preparedDesktopRuntime, relaunchCommand } from "../src/desktop/launch.js";
 import { LAUNCHED_AT_ENV } from "../src/desktop/launch-timings.js";
+import { warmMachineFolders } from "../src/windows-system.js";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const electron = join("C:", "Users", "me", "AppData", "Local", "edith-electron", "win32-x64-v44.4.5-8ea7670d94e5", "electron.exe");
@@ -63,6 +64,22 @@ test("in the runtime it was started with, the desktop starts in this process", a
   assert.equal(env[LAUNCHED_AT_ENV], "1234");
   assert.equal(env.EDITH_NODE, electron, "the desktop starts the launcher with this runtime again");
   assert.equal(env.ELECTRON_RUN_AS_NODE, undefined);
+});
+
+test("the warm-up starts just before the main module and never holds it up", async () => {
+  const options = { runtime: electron, execPath: electron, spawnChild: () => { throw new Error("nothing is spawned"); } };
+  for (const warmup of [() => new Promise(() => {}), () => Promise.reject(new Error("no reg.exe")), () => { throw new Error("broken"); }]) {
+    const order = [];
+    const result = await startDesktop([electron, launcher, "desktop"], { ...options, env: {},
+      warmup: () => { order.push("warmup"); return warmup(); }, importMain: async () => { order.push("main"); } });
+    assert.equal(result, "here");
+    assert.deepEqual(order, ["warmup", "main"]);
+  }
+  // Handed over to another runtime: this process starts nothing more.
+  let warmed = 0;
+  await startDesktop([electron, launcher, "desktop"], { ...options, runtime: null, env: {}, spawnChild: recordingSpawn([]),
+    warmup: () => { warmed++; }, importMain: async () => assert.fail("not here") });
+  assert.equal(warmed, 0);
 });
 
 test("another runtime, or one not unpacked yet, is left to the launcher run as Node", async () => {
@@ -167,4 +184,14 @@ test("the terminal reads the console's own input where the runtime's stdin is no
   releaseTerminalInput(stream);
   assert.equal(stream.destroyed, true);
   assert.equal(terminalInput({ ...options, stdin: notTty, open: () => { throw new Error("no console"); } }), notTty);
+});
+
+// Last in this file: it uses up this process's one warm-up.
+test("a stand-in main module starts no warm-up of its own", async () => {
+  await startDesktop([electron, launcher, "desktop"], { runtime: electron, execPath: electron, env: {}, importMain: async () => {} });
+  // Had the launcher started the real one, this would not ask again.
+  const asked = [];
+  const runAsync = (program, args, options, done) => { asked.push(args[1]); done(new Error("not this time")); };
+  assert.equal(await warmMachineFolders({ runAsync, platform: "win32", windows: "C:\\Windows" }), false);
+  assert.equal(asked.length, 2);
 });

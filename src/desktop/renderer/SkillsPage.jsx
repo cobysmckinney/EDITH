@@ -3,7 +3,7 @@ import { MAIN_BOT } from './bot-appearance.js';
 import { Markdown } from './Markdown.jsx';
 import { EditorDialog, useSubmission } from './EditorForm.jsx';
 import { LoadError } from './LoadError.jsx';
-import { Button, FormError, PageHeader, Empty, ExpandableRow, SearchField, SettingsLink, useLoader, LineDiff } from './ui.jsx';
+import { Button, FormError, LibraryPanel, PageHeader, Empty, ExpandableRow, SearchField, SettingsLink, useLoader, LineDiff } from './ui.jsx';
 import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS,
   skillTitle, skillIdText, skillSummaryText } from './learning-view.js';
 
@@ -32,7 +32,7 @@ function SkillEditor({ botId, name, onSaved, onCancel }) {
   if (!data) return <LoadError request={source} label="this skill" loading />;
   return <SkillTextEditor initial={data.text} label={`Edit the skill ${name}`} saveLabel="Save as new version"
     note="Saving keeps the current version in Versions, and Undo brings it back."
-    onSave={text => api.learning.edit(botId, name, text, data.version).then(onSaved)} onCancel={onCancel} />;
+    onSave={text => api.learning.edit(botId, name, text, data.version, data.revision).then(onSaved)} onCancel={onCancel} />;
 }
 
 // Versions of a learned skill, each with a plain-text diff against the one
@@ -63,8 +63,8 @@ function SkillRow({ botId, skill, onUse, onChanged, onError }) {
   const badge = skillBadge(skill);
   const stats = skillStatsText(skill);
   const source = skillSourceText(skill);
-  const undo = () => api.learning.undo(botId, skill.name).then(onChanged).catch(onError);
-  const archive = () => api.learning.archive(botId, skill.name).then(onChanged).catch(onError);
+  const undo = () => api.learning.undo(botId, skill.name, skill.learned.version).then(onChanged).catch(onError);
+  const archive = () => api.learning.archive(botId, skill.name, skill.learned.version).then(onChanged).catch(onError);
   // The title and summary are for people (#753); the id is what /skills run
   // and the model use, shown when the title does not already say it.
   const id = skillIdText(skill);
@@ -93,9 +93,11 @@ function SkillRow({ botId, skill, onUse, onChanged, onError }) {
 // A queued suggestion. An update or merge shows the lines it adds and removes
 // against the current skill; a suggested skill can be edited before approval.
 function Suggestion({ item, onDecide, onError }) {
-  const [editing, setEditing] = useState(false);
+  // Keep the revision the editor opened, even if the list reloads while
+  // the user is correcting the suggested procedure.
+  const [editing, setEditing] = useState(null);
   const changes = suggestionChanges(item);
-  const decide = decision => onDecide(item.id, decision).catch(onError);
+  const decide = decision => onDecide(item, decision).catch(onError);
   return <ExpandableRow
     title={<><span>{item.name}</span><span className="tag tag-brass">{item.kind === 'skill' ? (item.mode === 'update' ? 'Update' : 'New skill') : item.kind}</span></>}
     sub={<>
@@ -103,12 +105,12 @@ function Suggestion({ item, onDecide, onError }) {
       {item.reason && <div className="row-sub">{item.reason}</div>}
     </>}
     footer={editing
-      ? <SkillTextEditor initial={item.preview} label={`Edit the suggestion for ${item.name}`} saveLabel="Approve edited"
+      ? <SkillTextEditor initial={editing.preview} label={`Edit the suggestion for ${item.name}`} saveLabel="Approve edited"
         note="Your text is saved instead of the suggested one."
-        onSave={text => onDecide(item.id, 'approve', text)} onCancel={() => setEditing(false)} />
+        onSave={text => onDecide(editing, 'approve', text)} onCancel={() => setEditing(null)} />
       : <div className="row-actions">
         <Button variant="primary" small onClick={() => decide('approve')}>Approve</Button>
-        {item.editable && <Button small onClick={() => setEditing(true)}>Edit, then approve</Button>}
+        {item.editable && <Button small onClick={() => setEditing(item)}>Edit, then approve</Button>}
         <Button variant="text" small onClick={() => decide('reject')}>Reject</Button>
       </div>}>
     {!editing && changes.text && (changes.isDiff
@@ -131,7 +133,11 @@ function LearningMode({ mode }) {
 // Learning's suggestions waiting for a decision, and the archived skills.
 function Learning({ botId, view, onChanged, onError }) {
   // Resolves when the decision was applied; the caller shows a refusal.
-  const decide = (id, decision, text = null) => api.learning.decide(botId, id, decision, text).then(onChanged);
+  const decide = async (item, decision, text = null) => {
+    const result = await api.learning.decide(botId, item.id, decision, text, item.revision);
+    onChanged();
+    if (result.warning) onError(new Error(result.warning));
+  };
   const unarchive = name => api.learning.unarchive(botId, name).then(onChanged).catch(onError);
   if (!view.suggestions.length && !view.archived.length) return null;
   return <>
@@ -196,7 +202,7 @@ function PstackDialog({ botId, onClose, onChanged }) {
   </EditorDialog>;
 }
 
-export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, onCompose, onChanged }) {
+export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, onCompose, onChanged, embedded }) {
   const [pstack, setPstack] = useState(false);
   const [version, setVersion] = useState(0);
   const revision = `${refresh}:${version}`;
@@ -212,7 +218,7 @@ export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, on
   const builtIn = shown.filter(skill => skill.builtIn);
   const compose = text => onCompose(botId ?? MAIN_BOT, text);
   const use = skill => compose(`/skills run ${skill.name} `);
-  return <main className="page" aria-label="Skills">
+  return <LibraryPanel label="Skills" embedded={embedded}>
     <PageHeader description="Orion can pick a matching skill. Start pstack skills here or ask for one by name.">
       <Button icon="download" iconSize={15} onClick={() => setPstack(true)}> Add from pstack</Button>
       <Button icon="folder" iconSize={15} onClick={() => api.openFolder('skills', botId).catch(onError)}> Open folder</Button>
@@ -240,5 +246,5 @@ export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, on
       <h2 className="section-title">Built in</h2>
       <div className="rows">{builtIn.map(skill => <SkillRow botId={botId} key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
     </>}
-  </main>;
+  </LibraryPanel>;
 });

@@ -1,6 +1,6 @@
 // Undo for a memory the learning loop saved, offered on its chat notice
 // ("Orion saved a memory: X"). Only a memory the loop created can be undone:
-// the list below names those (name and saved time, never their text), and a
+// the list names those (name, saved time and revision, never their text), and a
 // memory that changed since is left alone.
 import { join } from "node:path";
 import { readMemory, memoryRevision, deleteMemory, deleteMemoryAsync } from "../memory.js";
@@ -38,43 +38,40 @@ async function changeUndoableAsync(change) {
 // Records a memory the loop just created. Returns its stamp (the saved time
 // in milliseconds), which the notice carries back to undoLearnedMemory.
 export function rememberLearnedMemory(saved) {
-  const entry = { name: saved.name, stamp: Date.parse(saved.updated) };
+  const entry = { name: saved.name, stamp: Date.parse(saved.updated), revision: memoryRevision(saved) };
   changeUndoable((list) => [...list.filter((item) => item.name !== entry.name), entry].slice(-MAX_UNDOABLE));
   return entry.stamp;
 }
 
-// The stamp to undo `memory` with, or null when it cannot be undone (it was
-// not created by the loop, or it changed since).
-function learnedMemoryStamp(memory, list = undoable()) {
-  const stamp = Date.parse(memory?.updated ?? "");
-  return list.some((item) => item.name === memory?.name && item.stamp === stamp) ? stamp : null;
-}
+const withoutEntry = (name, stamp) => list => list.filter(item => item.name !== name || item.stamp !== stamp);
 
 // Deletes the memory the loop created. If it had replaced another memory,
 // that one is current again (`reactivated`, see deleteMemory).
 export function undoLearnedMemory(name, stamp) {
-  checkUndoable(name, stamp);
-  const { reactivated } = deleteMemory(name);
-  changeUndoable((list) => list.filter((item) => item.name !== name));
+  const revision = checkUndoable(name, stamp);
+  const { reactivated } = deleteMemory(name, revision);
+  changeUndoable(withoutEntry(name, stamp));
   return { action: "memory_deleted", name, reactivated: reactivated ?? null };
 }
 
 // The same for the desktop's main process: waiting for another process's
 // lock on the memory or the list never holds up the window (#915).
 export async function undoLearnedMemoryAsync(name, stamp) {
-  const memory = checkUndoable(name, stamp);
-  const { reactivated } = await deleteMemoryAsync(name, memoryRevision(memory));
-  await changeUndoableAsync((list) => list.filter((item) => item.name !== name || item.stamp !== stamp));
+  const revision = checkUndoable(name, stamp);
+  const { reactivated } = await deleteMemoryAsync(name, revision);
+  await changeUndoableAsync(withoutEntry(name, stamp));
   return { action: "memory_deleted", name, reactivated: reactivated ?? null };
 }
 
-// Throws unless the memory is the one the loop saved with that stamp.
+// Older entries carry just the stamp. For both formats pass the revision we
+// checked to the delete so an edit while waiting for the lock is caught too.
 function checkUndoable(name, stamp) {
   const memory = readMemory(name);
   if (!memory) throw new Error("That memory is already gone.");
-  const current = learnedMemoryStamp(memory);
-  if (current === null || current !== stamp) {
+  const entry = undoable().find(item => item.name === name && item.stamp === stamp);
+  const revision = memoryRevision(memory);
+  if (!entry || Date.parse(memory.updated) !== stamp || (entry.revision !== undefined && entry.revision !== revision)) {
     throw new Error("This memory changed after Orion saved it. Edit or forget it on the Memory page.");
   }
-  return memory;
+  return revision;
 }

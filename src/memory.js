@@ -269,8 +269,8 @@ function memoryToSave({ name, description, type = "fact", content, provenance, p
 // retired. Deleting the current end of a chain does make the memory it
 // replaced current again; the result names it (`reactivated`) so the caller
 // can say so, or delete that one too.
-export function deleteMemory(name) {
-  const deletion = memoryDeletion(name);
+export function deleteMemory(name, expectedRevision) {
+  const deletion = memoryDeletion(name, expectedRevision);
   memoryStore(name).update(deletion.change);
   return deletion.result();
 }

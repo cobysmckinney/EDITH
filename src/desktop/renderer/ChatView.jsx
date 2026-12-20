@@ -239,13 +239,21 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
   const settled = summary?.settled === true;
   const { showUsage } = usePreferences();
   const [renaming, setRenaming] = useState(false);
+  // Rename is opened from the "⋯" menu. Ended by Enter or Escape, the field
+  // gives the keyboard back to that menu's button before it goes, or focus
+  // would fall to the page; ended by a click elsewhere, focus stays there.
+  const renamed = (value, byKey) => {
+    if (byKey) document.getElementById('chat-menu-toggle')?.focus();
+    setRenaming(false);
+    if (value) onRename(value);
+  };
   return <header className="chat-header hstack">
     <SidebarOpener />
     <div className="chat-heading hstack">
       <button type="button" className="bot-identity" onClick={() => actions.manageBot(profile.id, 'appearance')}
         title="Change appearance" aria-label={`Change ${profile.name}’s appearance`}><BotAvatar id={profile.id} size={38} state={presence.state} /></button>
       {renaming
-        ? <RenameField className="chat-rename header-rename" label="Conversation title" title={title} onDone={value => { setRenaming(false); if (value) onRename(value); }} />
+        ? <RenameField className="chat-rename header-rename" label="Conversation title" title={title} onDone={renamed} />
         : <div className="bot-title"><h1 id="chat-title" title={profile.qualifiedName ?? profile.name}><BotOwner bot={profile} /></h1>
           {!status.label && subtitle && <span title={subtitle}>{subtitle}</span>}</div>}
       {status.label && <span className={`status-pill tone-${status.tone}`}>{status.label}</span>}

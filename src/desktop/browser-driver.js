@@ -12,7 +12,7 @@
 // Takes the tab's webContents and nothing else from Electron, so it can be
 // exercised with a stand-in.
 import { randomBytes } from "node:crypto";
-import { abortableSleep as sleep } from "../abortable-sleep.js";
+import { abortableSleep as sleep, waitOrAbort } from "../abortable-sleep.js";
 import { pageAgentCall, PAGE_AGENT_INSTALL, PAGE_AGENT_MISSING } from "../browser/page-agent.js";
 import { pageDialogScript, frameWindowScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN, PRINT_REQUEST, COLOR_REQUEST } from "../browser/page-dialogs.js";
 import { parseKey } from "../browser/operations.js";
@@ -65,6 +65,9 @@ const MAX_PNG_BYTES = 3_500_000;
 const MODIFIER_BITS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 // Page dialogs one tab may hold at once; a page asking for more is declined.
 export const MAX_HELD_DIALOGS = 20;
+// A sleeping tab gets a new driver when it wakes. A late answer from the
+// old page must not match the new driver's first dialog.
+let nextDialogId = 1;
 // The longest page address a result gives (a page can make its own any length).
 const URL_CHARS = 2_000;
 // The outline returned with an action's result (snapshot: true): smaller than
@@ -161,7 +164,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   // thing twice asks anew (the panel's card starts over, #997).
   let heldDialogs = [];
   let dialog = null;
-  let dialogsHeld = 0;
+  let reportedDialogId = 0;
   let dialogWaiters = [];
 
   function dialogsChanged() {
@@ -256,7 +259,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
         debug.sendCommand("Fetch.fulfillRequest", { requestId: params.requestId, ...dialogResponse(false) }).catch(() => {});
         return;
       }
-      heldDialogs.push({ id: ++dialogsHeld, requestId: params.requestId, ...asked });
+      heldDialogs.push({ id: nextDialogId++, requestId: params.requestId, ...asked });
       dialogsChanged();
     } else if (method === "Page.frameNavigated" && !params.frame?.parentId) {
       pageReplaced();
@@ -308,10 +311,11 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     await debug.sendCommand("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }).catch(() => {});
   }
 
-  // Answers the oldest waiting dialog; false when none is waiting.
-  async function answerDialog(accept, text) {
+  // Match and remove the question before yielding, so a second click cannot
+  // answer the next one even if it has the same wording.
+  async function answerDialog(id, accept, text) {
+    if (!heldDialogs.length || heldDialogs[0].id !== id) return false;
     const held = heldDialogs.shift();
-    if (!held) return false;
     dialogsChanged();
     try { await debug.sendCommand("Fetch.fulfillRequest", { requestId: held.requestId, ...dialogResponse(accept, text) }); }
     catch { /* the page that asked went away */ }
@@ -348,8 +352,12 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     return frame;
   }
 
-  const dialogRefusal = () => new PageRefusal(
-    `The page is showing a ${dialog.type} dialog: ${JSON.stringify(dialog.message)}. Answer it first with operation dialog (accept true or false).`);
+  function dialogRefusal(reason = "") {
+    const error = new PageRefusal(
+      `${reason}The page is showing a ${dialog.type} dialog: ${JSON.stringify(dialog.message)}. Answer it first with operation dialog (accept true or false).`);
+    error.dialogId = heldDialogs[0].id;
+    return error;
+  }
 
   // Runs a page-agent method, in the frame of args.ref unless frame names
   // one (null: the page's own document). handle: true returns the result's
@@ -554,6 +562,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     const loading = await settle(signal);
     if (tabClosed()) return { ok: true, ...extra, ...closedTab() };
     const now = location();
+    if (dialog) reportedDialogId = heldDialogs[0].id;
     return {
       ok: true, ...extra, ...now,
       ...(now.url !== before.url ? { navigated: true } : {}),
@@ -907,8 +916,10 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       const started = Date.now();
       let previous = null, state = null;
       for (;;) {
-        await nudge();
-        state = await evaluate("waitState", { text: text ?? textGone, settled: settled === true });
+        await waitOrAbort(nudge(), signal);
+        // A stop ends the wait at once, also while a busy page has not answered.
+        state = await waitOrAbort(evaluate("waitState", { text: text ?? textGone, settled: settled === true }), signal);
+        signal?.throwIfAborted();
         const satisfied = text !== undefined ? state.found === true
           : textGone !== undefined ? state.found === false
           : urlContains !== undefined ? state.url.includes(urlContains)
@@ -922,12 +933,13 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
         note: "Not seen within the time limit. That does not mean it will not appear: take a snapshot to see the page." };
     },
 
-    async dialog({ accept, text }, signal) {
+    async dialog({ accept, text, dialogId = reportedDialogId }, signal) {
       if (!dialog) throw new PageRefusal("No page dialog is open.");
+      if (heldDialogs[0].id !== dialogId) throw dialogRefusal("The page dialog changed. Nothing was answered. ");
       const answered = { ...dialog };
       const before = location();
       dispatched = true;
-      await answerDialog(accept, text);
+      await answerDialog(dialogId, accept, text);
       return afterAction(before, signal, { answered: { type: answered.type, accepted: accept } });
     },
   };
@@ -1007,6 +1019,9 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     catch (error) {
       if (signal?.aborted) throw error;
       if (!tabClosed()) {
+        // Only a refusal returned to Orion counts. A lookup for an activity
+        // label or an approval can meet the dialog without reporting it.
+        if (error instanceof PageRefusal && error.dialogId) reportedDialogId = error.dialogId;
         // A failure once input was on its way (a timeout between a mouse
         // press and its release): whether the page took it is not known.
         // A refusal is the page agent's and changed nothing.
@@ -1021,6 +1036,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
 
   return {
     describeRef, describeFill, answerDialog,
+    reportedDialogId: () => reportedDialogId,
     // Connects to the page (once it has a document) so its dialogs are held
     // from the start, also in tabs only the user browses.
     prepare: () => attach(),

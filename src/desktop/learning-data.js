@@ -31,7 +31,7 @@ const checkText = text => {
 function proposalFields(item) {
   let proposal = null;
   try { proposal = suggestionProposal(item); } catch { /* listed without a diff */ }
-  return proposal ? { preview: proposal.text, diff: proposal.diff, editable: true } : {};
+  return proposal ? { preview: proposal.text, diff: proposal.diff, revision: proposal.revision, editable: true } : {};
 }
 
 function suggestionView(item) {
@@ -80,39 +80,40 @@ export function restoreVersionFromDesktop(name, version) {
 
 // The Markdown the Skills page editor opens. version is what an edit replaces.
 export function sourceFromDesktop(name) {
-  const { version, text } = skillSource(checkName(name));
-  return { name, version, text };
+  const { version, text, revision } = skillSource(checkName(name));
+  return { name, version, text, revision };
 }
 
 // Saves an edit from the Skills page as the skill's next version. version is
 // the one the editor opened: an edit never silently replaces a newer one.
-export function editFromDesktop(name, text, version) {
-  const result = editSkill({ name: checkName(name), text: checkText(text), version: checkVersion(version) });
+export function editFromDesktop(name, text, version, revision) {
+  const result = editSkill({ name: checkName(name), text: checkText(text), version: checkVersion(version), revision });
   recordDiagnostic('learning_edit', { action: result.action });
   return result;
 }
 
-export function archiveFromDesktop(name) { return archiveSkill(checkName(name)); }
+export function archiveFromDesktop(name, version) {
+  if (version === undefined) return archiveSkill(checkName(name));
+  const expected = checkVersion(version);
+  const result = archiveSkill(checkName(name), { when: current => current?.meta?.version === expected });
+  if (result.action === 'skipped') throw new Error(`${name} changed since then. Reopen Skills to review it.`);
+  return result;
+}
 export function unarchiveFromDesktop(id) {
   if (typeof id !== 'string' || !ARCHIVED_SKILL_ID.test(id)) throw new Error('Invalid skill name.');
   return restoreArchivedSkill(id);
 }
 
 // text: the suggested skill as the user edited it ("Edit, then approve").
-export function suggestionFromDesktop(id, decision, text = null) {
+export function suggestionFromDesktop(id, decision, text = null, revision) {
   if (typeof id !== 'string' || !SUGGESTION_ID.test(id)) throw new Error('Invalid suggestion.');
   if (decision === 'reject') { rejectSuggestion(id); return learningView(); }
   if (decision !== 'approve') throw new Error('Choose approve or reject.');
-  if (text !== null) {
-    const edited = approveEditedSuggestion(id, checkText(text));
-    recordDiagnostic('learning_suggestion', { decision: 'approve_edited', outcome: edited.status });
-    return learningView();
-  }
-  const result = approveSuggestion(id);
-  recordDiagnostic('learning_suggestion', { decision, outcome: result.status });
+  const result = text === null ? approveSuggestion(id, revision) : approveEditedSuggestion(id, checkText(text), revision);
+  recordDiagnostic('learning_suggestion', { decision: text === null ? decision : 'approve_edited', outcome: result.status });
   // Not applied: the suggestion is kept, so say what stands in the way.
   if (result.status !== 'applied') {
     throw new Error(`Orion could not apply it (${(result.reasons ?? []).join(', ')}). The suggestion is still listed.${result.error ? ` ${result.error}` : ''}`);
   }
-  return learningView();
+  return result.warning ? { ...learningView(), warning: result.warning } : learningView();
 }

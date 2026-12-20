@@ -60,7 +60,7 @@ export default [
     notes: 'An earlier version\'s text becomes a new version. Version numbers are never reused and no history file is written over.',
   }),
   learning('archive', 'learning-archive', {
-    params: [bot, arg('name', v.string())],
+    params: [bot, arg('name', v.string()), arg('version', v.integer({ min: 1 }), { optional: true })],
     invalid: 'Invalid skill.',
     returns: '`{ action, name }`',
     notes: 'Moves to or from `.archive` in this bot\'s skills folder; never deletes. `unarchive` takes a `name` from the view\'s `archived` list: the skill\'s name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`).',
@@ -72,22 +72,24 @@ export default [
   }),
   // text: a suggested skill as the user edited it before approving.
   learning('decide', 'learning-suggestion', {
-    params: [bot, arg('suggestionId', v.string()), arg('decision', v.oneOf('approve', 'reject')), arg('text', v.nullOr(v.string()), { default: null })],
+    params: [bot, arg('suggestionId', v.string()), arg('decision', v.oneOf('approve', 'reject')), arg('text', v.nullOr(v.string()), { default: null }),
+      arg('revision', v.string({ min: 64, max: 64 }), { optional: true })],
     invalid: 'Invalid suggestion.',
     rules: [['nullUnless', 'text', 'decision', 'approve']],
     returns: 'view',
-    notes: '`decision`: `approve` or `reject` (suggest-mode review queue). With `approve`, `text` is a suggested skill as the user edited it ("Edit, then approve"): it is checked like a learned skill before the suggestion leaves the queue, so a refusal leaves it pending, and it is saved instead of the suggested text. Only suggestions with `editable: true` take it.',
-    signature: 'decide(botId, suggestionId, decision, text?)',
+    notes: 'Use `approve` or `reject` for a queued suggestion. With `approve`, pass the `revision` from the skill comparison. If the skill changed, approval is refused and stays pending. An optional `text` for an editable suggestion replaces the proposal after the usual checks. Check `warning` in the returned view for an incomplete archive.',
+    signature: 'decide(botId, suggestionId, decision, text?, revision?)',
   }),
   // A personal skill's Markdown for the editor, and saving an edit of it as a new version.
   learning('source', 'learning-source', {
     params: [bot, arg('name', v.string())],
     invalid: 'Invalid skill.',
-    returns: '`{ name, version, text }`',
+    returns: '`{ name, version, text, revision }`',
     notes: 'A personal skill\'s Markdown for the editor, without the learning front matter. Rejects for built-in skills.',
   }),
   learning('edit', 'learning-edit', {
-    params: [bot, arg('name', v.string()), arg('text', v.string()), arg('version', v.integer())],
+    params: [bot, arg('name', v.string()), arg('text', v.string()), arg('version', v.integer()),
+      arg('revision', v.string({ min: 64, max: 64 }), { optional: true })],
     invalid: 'Invalid skill edit.',
     returns: '`{ action, name, version, previousVersion }`',
     notes: 'Saves the edited Markdown as the skill\'s next version (Versions and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion\'s settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files.',

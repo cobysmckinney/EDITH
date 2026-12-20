@@ -56,7 +56,9 @@ export const windowsCommandLine = (command) => command.map((part) => (/[\s"]/.te
 function runReg(args) {
   const reg = windowsSystemTool("reg.exe");
   return new Promise((resolve) => {
-    execFile(reg, args, { windowsHide: true, timeout: 15_000 }, (error, stdout) => resolve({ ok: !error, stdout: String(stdout ?? "") }));
+    execFile(reg, args, { windowsHide: true, timeout: 15_000 }, (error, stdout) => resolve({
+      ok: !error, code: error?.killed ? "interrupted" : error?.code, stdout: String(stdout ?? ""),
+    }));
   });
 }
 
@@ -78,7 +80,15 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, root }) {
   // Only the installer writes HKLM. A desktop repair can change its own
   // user's entries, including ones written before the rename to Orion.
   const names = name === ENTRY_NAME ? [name, ...EARLIER_ENTRIES] : [name];
-  const read = async (key, valueName) => registryValue((await reg(["query", key, "/v", valueName])).stdout, valueName);
+  async function read(key, valueName) {
+    const { ok, code, stdout } = await reg(["query", key, "/v", valueName]);
+    // reg query exits with 1 for a missing value. An interrupted command
+    // or an unreadable answer must never look like a missing disable.
+    if (!ok && code === 1) return null;
+    const value = ok && registryValue(stdout, valueName);
+    if (!value) throw new Error("Orion could not read the Windows sign-in settings.");
+    return value;
+  }
   async function userEntry(valueName) {
     const value = await read(RUN_KEY, valueName);
     if (!value) return null;
@@ -91,6 +101,15 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, root }) {
   async function installedForEveryone(expected) {
     const value = await read(MACHINE_RUN_KEY, name);
     return Boolean(value && expected && value.data.toLowerCase() === expected.toLowerCase());
+  }
+  // The first sidebar status and startup repair often run together. Share
+  // just the outstanding scan. Drop it before repair can change a value.
+  let inspecting = null;
+  async function scanForRepair(expected) {
+    const scan = { machine: installedForEveryone(expected), users: names.map(userEntry) };
+    inspecting = scan;
+    try { return await Promise.all([scan.machine, ...scan.users]); }
+    finally { if (inspecting === scan) inspecting = null; }
   }
   // A disabled legacy entry must stay disabled after a rename or when the
   // machine install replaces it. Never overwrite an existing disable with an
@@ -113,12 +132,13 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, root }) {
       return machine && isStartupDisabled(await read(MACHINE_APPROVED_KEY, name));
     },
     async read(expected) {
-      if (await installedForEveryone(expected)) {
+      const scan = inspecting;
+      if (await (scan?.machine ?? installedForEveryone(expected))) {
         const approvals = await Promise.all([read(MACHINE_APPROVED_KEY, name), read(APPROVED_KEY, name)]);
         return { command: expected, switchedOffElsewhere: approvals.some(isStartupDisabled) };
       }
-      for (const valueName of names) {
-        const found = await userEntry(valueName);
+      for (const [index, valueName] of names.entries()) {
+        const found = await (scan?.users[index] ?? userEntry(valueName));
         if (found) return found;
       }
       return null;
@@ -127,7 +147,7 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, root }) {
       const expected = windowsCommandLine(command);
       // The installer can already have written the new name before the
       // desktop first opens. Fold every matching older name into it.
-      const [machine, current, ...previous] = await Promise.all([installedForEveryone(expected), ...names.map(userEntry)]);
+      const [machine, current, ...previous] = await scanForRepair(expected);
       const duplicates = (machine ? [current, ...previous] : previous).filter(belongsHere);
       const disabled = duplicates.find(found => found.switchedOffElsewhere);
       if (disabled && !current?.switchedOffElsewhere && !await keepDisabled(disabled)) return false;
@@ -291,7 +311,8 @@ export function createSignInStart({ platform = process.platform, node = readEnv(
   // restart is a continuation of an already running app.
   async function shouldSkipSignIn(argv = process.argv) {
     if (platform !== "win32" || !command || !startsHidden(argv) || argv.includes(HIDDEN_RESTART_FLAG)) return false;
-    return entry.disabledAtSignIn(entry.expected(command));
+    try { return await entry.disabledAtSignIn(entry.expected(command)); }
+    catch { return true; } // A manual launch can still retry the repair.
   }
 
   return { status, startNow, repair, shouldSkipSignIn };

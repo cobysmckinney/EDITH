@@ -24,6 +24,21 @@ test("a quit that may still be cancelled tears nothing down; the decided quit do
   assert.equal(torn, 1);
 });
 
+test("quit cleanup uses one listener and keeps registration order across a cancelled quit", () => {
+  const app = new EventEmitter();
+  const calls = [];
+  let decided = false;
+  const onQuit = createQuitTeardown({ app, decided: () => decided });
+  const ids = Array.from({ length: 18 }, (_, i) => i);
+  for (const id of ids) onQuit(() => calls.push(id));
+  assert.equal(app.listenerCount("before-quit"), 1);
+  app.emit("before-quit");
+  assert.deepEqual(calls, []);
+  decided = true;
+  app.emit("before-quit");
+  assert.deepEqual(calls, ids);
+});
+
 test("main.js registers no before-quit teardown outside the guard (#499)", () => {
   assert.doesNotMatch(mainSource, /app\.on\('before-quit'/);
   for (const teardown of ["scheduler.stop()", "browser.dispose()", "artifacts.dispose()", "power.dispose()", "startFeatureBackground()"]) {

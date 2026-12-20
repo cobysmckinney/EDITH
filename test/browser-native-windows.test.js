@@ -251,7 +251,8 @@ test("each held dialog has an id of its own, so the same question asked twice is
   const first = driver.pendingDialog();
   assert.deepEqual(first, { type: "confirm", message: "Delete order 1042?", id: first.id });
   assert.ok(Number.isSafeInteger(first.id) && first.id > 0);
-  assert.equal(await driver.answerDialog(true), true);
+  await assert.rejects(driver.run("snapshot", {}), /Delete order 1042/);
+  assert.equal(await driver.answerDialog(first.id, true), true);
   assert.equal(driver.pendingDialog(), null);
   // The page asks exactly the same again: another dialog, another id.
   tab.emit("Fetch.requestPaused", { requestId: "r2", request: confirm });
@@ -259,10 +260,15 @@ test("each held dialog has an id of its own, so the same question asked twice is
   const second = driver.pendingDialog();
   assert.equal(second.message, first.message);
   assert.notEqual(second.id, first.id);
+  assert.equal(await driver.answerDialog(first.id, true), false, "a late answer cannot accept another prompt");
+  await assert.rejects(driver.run("dialog", { accept: true }), /dialog changed.*Delete order 1042/i);
+  assert.deepEqual(driver.pendingDialog(), second);
   // The panel's view carries the id through; the model's words never have it.
   assert.equal(browserViewOf({ tabs: [{ id: "t1", url: "https://shop.example/", dialog: second }] }).tabs[0].dialog.id, second.id);
   assert.equal(browserViewOf({ tabs: [{ id: "t1", url: "https://shop.example/", dialog: { type: "alert", message: "Hi", id: "<x>" } }] }).tabs[0].dialog.id, 0);
   const answered = await driver.run("dialog", { accept: false });
+  assert.deepEqual(answered.answered, { type: "confirm", accepted: false });
+  assert.equal(driver.pendingDialog(), null);
   assert.doesNotMatch(JSON.stringify(answered), /"id"/);
 });
 

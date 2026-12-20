@@ -8,7 +8,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { elevatedPowerShellHost, knownMachineFolders, machineFolders, powerShellHost, powerShellPath, powerShell7, readMachineFolders, readWindowsFolder, standardMachineFolders,
+import { elevatedPowerShellHost, knownMachineFolders, machineFolders, powerShellHost, powerShellPath, powerShell7, readMachineFolders, readMachineFoldersAsync, readWindowsFolder, standardMachineFolders,
   windowsFolder, windowsPowerShell, windowsSystemTool } from "../src/windows-system.js";
 import { windowsSystemTool as installerSystemTool } from "../site/public/install.mjs";
 
@@ -187,6 +187,94 @@ test("on Windows the folders read from the registry are the system's own, whatev
     env: { ...process.env, ProgramFiles: planted, ProgramW6432: planted, ProgramData: planted, ALLUSERSPROFILE: planted, SystemDrive: "Z:" } });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout.trim()), read);
+});
+
+// --- The desktop launcher's warm-up of those reads (warmMachineFolders) ------
+
+// regAnswer as execFile answers: a non-zero exit is an error.
+const regAnswerAsync = (values, { asked = [], held = null } = {}) => (program, args, options, done) => {
+  asked.push({ program, args, options });
+  const answer = () => {
+    const result = regAnswer(values)(program, args);
+    done(result.status === 0 ? null : Object.assign(new Error(result.stderr), { code: result.status }), result.stdout, result.stderr);
+  };
+  if (held) held.push(answer); else setImmediate(answer);
+};
+const REG_VALUES = { ProgramFilesDir: ["REG_SZ", "D:\\Program Files"], ProgramData: ["REG_EXPAND_SZ", "%SystemDrive%\\ProgramData"] };
+
+test("the folders are also read without blocking: the same reg.exe, values and checks, both at once", async () => {
+  const asked = [], held = [];
+  const reading = readMachineFoldersAsync({ runAsync: regAnswerAsync(REG_VALUES, { asked, held }), platform: "win32", windows: "D:\\WinNT" });
+  const sync = [];
+  readMachineFolders({ run: (program, args, options) => { sync.push({ program, args, options }); return regAnswer(REG_VALUES)(program, args); },
+    platform: "win32", windows: "D:\\WinNT" });
+  assert.equal(held.length, 2, "both started before either answers");
+  held.forEach((answer) => answer());
+  assert.deepEqual(await reading, { programFiles: "D:\\Program Files", programData: "D:\\ProgramData" });
+  assert.deepEqual(asked, sync);
+});
+
+test("a read without blocking that is not complete and plain is no answer, and elsewhere nothing is asked", async () => {
+  const read = (runAsync) => readMachineFoldersAsync({ runAsync, platform: "win32", windows: "C:\\Windows" });
+  assert.equal(await read(regAnswerAsync({ ProgramFilesDir: REG_VALUES.ProgramFilesDir })), null, "one missing");
+  assert.equal(await read(regAnswerAsync({ ...REG_VALUES, ProgramData: ["REG_SZ", "%USERPROFILE%\\Data"] })), null, "not plain");
+  assert.equal(await read((program, args, options, done) => done(null, "unexpected\r\n")), null, "unexpected output");
+  assert.equal(await read(() => { throw new Error("reg.exe missing"); }), null);
+  assert.equal(await read((program, args, options, done) => done(new Error("timed out"))), null);
+  assert.equal(await readMachineFoldersAsync({ runAsync: () => assert.fail("must not be asked"), platform: "linux" }), null);
+});
+
+// Each case in a process of its own: the warm-up runs once per process.
+function warmupCase(body) {
+  const script = `
+    const system = await import(${JSON.stringify(pathToFileURL(join(ROOT, "src", "windows-system.js")).href)});
+    const regAnswer = ${regAnswer.toString()};
+    const regAnswerAsync = ${regAnswerAsync.toString()};
+    const REG_VALUES = ${JSON.stringify(REG_VALUES)};
+    ${body}`;
+  const guard = pathToFileURL(join(ROOT, "test", "helpers", "machine-guard.js")).href;
+  const result = spawnSync(process.execPath, ["--import", guard, "--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout.trim());
+}
+
+test("a complete warm-up fills machineFolders() once, and only once a process", () => {
+  const out = warmupCase(`
+    const asked = [];
+    const options = { runAsync: regAnswerAsync(REG_VALUES, { asked }), platform: "win32", windows: "D:\\\\WinNT" };
+    const first = system.warmMachineFolders(options);
+    const again = system.warmMachineFolders(options);
+    const filled = await first;
+    console.log(JSON.stringify({ filled, same: first === again, folders: system.machineFolders(), frozen: Object.isFrozen(system.machineFolders()),
+      asked: asked.length, later: await system.warmMachineFolders(options), askedLater: asked.length }));`);
+  assert.deepEqual(out, { filled: true, same: true, folders: { programFiles: "D:\\Program Files", programData: "D:\\ProgramData" }, frozen: true,
+    asked: 2, later: true, askedLater: 2 });
+});
+
+test("off Windows the warm-up starts nothing, and a failed one fills nothing", () => {
+  const out = warmupCase(`
+    const asked = [];
+    const elsewhere = await system.warmMachineFolders({ runAsync: regAnswerAsync(REG_VALUES, { asked }), platform: "linux" });
+    const after = await system.warmMachineFolders({ runAsync: regAnswerAsync(REG_VALUES, { asked }), platform: "win32", windows: "C:\\\\Windows" });
+    console.log(JSON.stringify({ elsewhere, after, asked: asked.length }));`);
+  assert.deepEqual(out, { elsewhere: false, after: false, asked: 0 });
+  // Wrong or missing answers leave machineFolders() to read for itself.
+  for (const values of [{}, { ...REG_VALUES, ProgramFilesDir: ["REG_SZ", "\\\\server\\share"] }]) {
+    assert.deepEqual(warmupCase(`
+      const filled = await system.warmMachineFolders({ runAsync: regAnswerAsync(${JSON.stringify(values)}), platform: "win32", windows: "C:\\\\Windows" });
+      console.log(JSON.stringify({ filled }));`), { filled: false });
+  }
+});
+
+test("a warm-up that answers after machineFolders() read for itself changes nothing", { skip: process.platform !== "win32" }, () => {
+  const out = warmupCase(`
+    const held = [];
+    const warming = system.warmMachineFolders({ runAsync: regAnswerAsync(REG_VALUES, { held }), platform: "win32", windows: "D:\\\\WinNT" });
+    const read = system.machineFolders();
+    held.forEach((answer) => answer());
+    console.log(JSON.stringify({ filled: await warming, kept: system.machineFolders() === read }));`);
+  assert.equal(out.filled, false);
+  assert.equal(out.kept, true);
 });
 
 // Code that may run as an administrator or SYSTEM (the update path, what the

@@ -122,7 +122,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
   updateTask = machineUpdateTask(root, env, platform), taskPollMs = TASK_POLL_MS, taskStartMs = TASK_START_MS, taskLimitMs = TASK_LIMIT_MS,
   readyPollMs = READY_POLL_MS, platformKey = `${process.platform}-${process.arch}` } = {}) {
   const current = currentRelease(packageRoot);
-  const blocker = installBlocker(currentRelease(root), env);
+  const blocker = installBlocker(resolve(root) === resolve(packageRoot) ? current : currentRelease(root), env);
   const records = bootRecords ? { dataDir: bootRecords } : {};
   // The notice shows in this window only: the decision records it as shown.
   const fallbackAtStart = fallbackInEffect(packageRoot, records);

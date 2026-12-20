@@ -878,7 +878,7 @@ function installBrowserHandlers() {
   handle('browser:bounds', value => user.setBounds(panelBounds(value, 'browser')));
   handle('browser:find', (id, text, forward, next) => user.find(id, text, { forward, next }));
   handle('browser:find-stop', user.stopFind);
-  handle('browser:dialog', (id, accept, text) => user.answerDialog(id, accept, text ?? undefined));
+  handle('browser:dialog', (id, dialogId, accept, text) => user.answerDialog(id, dialogId, accept, text ?? undefined));
   handle('browser:certificate', user.chooseCertificate);
   handle('browser:take-over', user.takeOver);
   handle('browser:hand-back', user.handBack);
@@ -1486,9 +1486,11 @@ app.whenReady().then(async () => {
   await loaded;
   // Shortcuts and taskbar identity: file reads that need not hold up the page.
   installAppIdentity();
-  // The model SDK loads now that the window is up, ahead of the first
-  // request; a failure is reported by the request that needs it.
-  loadModelSdk().catch(() => {});
+  // Leave the first renderer and chat requests a clear path through main.
+  // An earlier request can still load the same SDK immediately on demand.
+  const warmSdk = setTimeout(() => { loadModelSdk().catch(() => {}); }, 1000);
+  warmSdk.unref?.();
+  onQuit(() => clearTimeout(warmSdk));
   updates.start();
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
   onQuit(startFeatureBackground());

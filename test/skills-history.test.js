@@ -224,6 +224,21 @@ test("restoring a version records what it replaced and never writes over history
 
 // --- #42: more than one archived skill with the same name -----------------------------------
 
+test("Undo from an archived skill cannot remove a new skill of the same name", () => {
+  for (const name of ["original", "revised"]) {
+    const first = create("1. First procedure", name);
+    const archived = name === "revised" ? update("1. Revised procedure", name) : first;
+    archiveSkill(name);
+    const replacement = create("1. Different procedure", name);
+    assert.throws(() => undoSkillChange(name, archived.version), /changed since then/);
+    assert.ok(replacement.version > archived.version);
+    assert.match(readSkillFile(name).body, /Different procedure/);
+    assert.equal(undoSkillChange(name, replacement.version).action, "removed");
+    restoreArchivedSkill(name);
+    assert.equal(readSkillFile(name).meta.version, archived.version);
+  }
+});
+
 test("a second archived skill with the same name is listed and can be restored", () => {
   create("1. the first demo");
   archiveSkill("demo");
@@ -249,6 +264,7 @@ test("a second archived skill with the same name is listed and can be restored",
   assert.equal(archiveSkill("demo").archivedAs, "demo.3");
   assert.equal(restoreArchivedSkill("demo").name, "demo");
   assert.match(readSkillFile("demo").body, /the first demo/);
+  assert.equal(update("1. the first demo, revised").version, 4, "the other archived copies still own versions 2 and 3");
 });
 
 test("copies archived under the old timestamp names are listed and restorable", () => {

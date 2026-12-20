@@ -4,11 +4,13 @@ import { Button, FormError, Empty, whenLabel } from './ui.jsx';
 import { BotAvatar, BotBadge, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor } from './AvatarPicker.jsx';
 import { BotEditor, Computer, DeleteBotDialog, TaskEditor } from './BotEditor.jsx';
+import { MemoryPage } from './MemoryPage.jsx';
+import { SkillsPage } from './SkillsPage.jsx';
 import { EditorDialog, useSubmission } from './EditorForm.jsx';
 import { SchedulerLine, NotebookDiff, useNotebookVersions, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { ScheduleRow } from './ScheduleRow.jsx';
 import { isHealthJob } from './schedule-view.js';
-import { notebookAuthorText, diffCountText, orion, botChatAfterSave } from './bots-view.js';
+import { notebookAuthorText, diffCountText, orion, botChatAfterSave, libraryOwnerProps } from './bots-view.js';
 
 const api = window.orion;
 
@@ -81,10 +83,15 @@ function Notebook({ bot, limits, onAction }) {
   </section>;
 }
 
-function BotDetails({ bot, section, profile, notebook, onComputer, onLibrary, onEditTask, children }) {
+function BotDetails({ bot, section, profile, notebook, skills, memory, onComputer, onEditTask, children }) {
   const [tab, setTab] = useState(section);
+  const [visited, setVisited] = useState([section]);
   const primary = bot.id === orion.id;
   const sections = ['Profile', 'Tasks', ...(primary ? [] : ['Notebook']), 'Skills', 'Memory', 'Computer'];
+  function select(next) {
+    setTab(next);
+    if (!visited.includes(next)) setVisited([...visited, next]);
+  }
   return <>
     <div className="bot-section-head profile-header">
       <h2><BotAvatar id={bot.id} size={40} />{bot.name}<BotBadge bot={bot} /></h2>
@@ -94,11 +101,14 @@ function BotDetails({ bot, section, profile, notebook, onComputer, onLibrary, on
     </div>
     <div className="segmented bot-sections" role="group" aria-label="Manage bot">
       {sections.map(label => <button key={label} type="button" aria-pressed={tab === label.toLowerCase()}
-        onClick={() => ['Skills', 'Memory'].includes(label) ? onLibrary(bot.id, label.toLowerCase()) : setTab(label.toLowerCase())}>{label}</button>)}
+        onClick={() => select(label.toLowerCase())}>{label}</button>)}
     </div>
     {/* Keep each editor and any pending save with this bot across tabs. */}
     <div hidden={tab !== 'profile'}>{profile}</div>
     <div hidden={tab !== 'notebook'}>{notebook}</div>
+    {/* Fetch each library only on its first visit, then keep its drafts and pending saves. */}
+    {visited.includes('skills') && <div hidden={tab !== 'skills'}>{skills}</div>}
+    {visited.includes('memory') && <div hidden={tab !== 'memory'}>{memory}</div>}
     <div hidden={tab !== 'computer'}><Computer bot={bot} onSave={onComputer} /></div>
     {tab === 'tasks' && <>
       {children}
@@ -110,7 +120,7 @@ function BotDetails({ bot, section, profile, notebook, onComputer, onLibrary, on
 
 // The directory and the sidebar share their data. A save updates both at once.
 export const BotsPage = memo(function BotsPage({ bots, tasks, focus, onEdit,
-  onCancel, onError, onChat, onOpenSession }) {
+  onCancel, onError, onChat, onOpenSession, refresh, onLibraryChanged, onCompose }) {
   const { saveLook, lookFor } = useBotProfiles();
   const { section, nonce, taskId } = focus ?? {};
   const { entries, profiles } = bots;
@@ -209,7 +219,10 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, focus, onEdit,
       : <BotEditor entry={entry} draft={focus.draft} profiles={profiles} duplicate={section === 'duplicate'} limits={limits} onSave={save} onCancel={onCancel}
           onDuplicate={() => onEdit(target, 'duplicate')} onRemove={() => setRemoving(target)} />;
     if (target === 'new' || ['duplicate', 'appearance'].includes(section)) return form;
-    return <BotDetails bot={profile} section={section} profile={form} onComputer={act} onEditTask={editTask} onLibrary={onEdit}
+    const library = libraryOwnerProps(profile.id, onLibraryChanged);
+    return <BotDetails key={profile.id} bot={profile} section={section} profile={form} onComputer={act} onEditTask={editTask}
+      skills={<SkillsPage embedded {...library} refresh={refresh} onError={onError} onCompose={onCompose} />}
+      memory={<MemoryPage embedded {...library} refresh={refresh} onError={onError} onOpenSession={onOpenSession} />}
       notebook={!main && <Notebook bot={profile} limits={limits} onAction={act} />}>
       {taskList()}
       {data && <SchedulerLine scheduler={data.scheduler} background={data.background}

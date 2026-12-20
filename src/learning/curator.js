@@ -4,7 +4,7 @@
 // unused for 60 days are flagged. In auto mode merges and archival are
 // applied (history kept, nothing deleted); in suggest mode they are queued
 // for review.
-import { archiveSkill, readSkillFile, skillMatches, lastActivity, SKILL_FILE_NAME } from "./skill-store.js";
+import { archiveSkill, readSkillFile, skillMatches, skillSnapshot, lastActivity, SKILL_FILE_NAME } from "./skill-store.js";
 import { extractJson } from "./reflect.js";
 import { applyMerge } from "./apply.js";
 import { queueSuggestion } from "./state.js";
@@ -46,8 +46,7 @@ export function unusedSkills(records, now = Date.now()) {
 }
 
 function sameProcedure(before, current) {
-  return current?.meta?.origin === "learned" &&
-    skillMatches(current, { version: before.meta.version, body: before.body, source: "" });
+  return current?.meta?.origin === "learned" && !current.meta.source && skillMatches(current, skillSnapshot(before));
 }
 
 // The first call: which skills describe the same procedure. It sees only how
@@ -148,7 +147,10 @@ async function writeMerge(group, callModel, signal) {
   // replace or one of those it would archive.
   if (files.some((file) => !sameProcedure(file, readSkillFile(file.name)))) return { held: true };
   const reason = sources.complete ? group.reason : `${PARTIAL_REASON} ${group.reason}`.trim();
-  return { held: true, complete: sources.complete, merge: { into: group.into, from: group.from, skill, reason } };
+  // Both immediate merges and ones approved days later must refer to the
+  // exact procedures the model read. Never store their text in the queue.
+  const expected = Object.fromEntries(files.map(file => [file.name, skillSnapshot(file)]));
+  return { held: true, complete: sources.complete, merge: { into: group.into, from: group.from, skill, reason, expected } };
 }
 
 // callModel(prompt, signal) -> { text }. Returns a summary of what happened.
@@ -178,15 +180,22 @@ export async function runCurator({ skills, callModel, signal, mode = "auto", rea
     // A merge written from part of the text is the user's to check.
     if (currentMode === "suggest" || !written.complete) { queueSuggestion({ kind: "merge", ...written.merge }); results.suggested++; continue; }
     const result = applyMerge(written.merge);
-    if (result.status === "applied") results.merged.push(`${group.from.join(", ")} -> ${group.into}`);
-    else results.rejected++;
+    if (result.status === "applied") {
+      results.merged.push(`${group.from.join(", ")} -> ${group.into}`);
+      if (result.warning) (results.warnings ??= []).push(result.warning);
+    } else results.rejected++;
   }
   for (const name of unused.filter((name) => !held.has(name))) {
     const before = records.find((record) => record.name === name);
     const stillUnused = (current) => sameProcedure(before, current) && unusedSkills([current], now).length > 0;
     if (!stillUnused(readSkillFile(name))) continue;
     results.unused.push(name);
-    if (currentMode === "suggest") { queueSuggestion({ kind: "archive", name, reason: `Not used for ${UNUSED_DAYS} days.` }); results.suggested++; continue; }
+    if (currentMode === "suggest") {
+      queueSuggestion({ kind: "archive", name, expected: skillSnapshot(before), lastUsed: before.meta.last_used ?? "",
+        reason: `Not used for ${UNUSED_DAYS} days.` });
+      results.suggested++;
+      continue;
+    }
     if (currentMode === "auto" && archiveSkill(name, { when: stillUnused }).action === "archived") results.archived.push(name);
   }
   results.text = curatorSummary(results, records.length);
@@ -196,6 +205,7 @@ export async function runCurator({ skills, callModel, signal, mode = "auto", rea
 function curatorSummary(results, total) {
   const parts = [`Reviewed ${total} learned ${total === 1 ? "skill" : "skills"}.`];
   if (results.merged.length) parts.push(`Merged: ${results.merged.join("; ")}.`);
+  if (results.warnings) parts.push(...results.warnings);
   if (results.archived.length) parts.push(`Archived (unused ${UNUSED_DAYS} days): ${results.archived.join(", ")}.`);
   if (results.suggested) parts.push(`${results.suggested} ${results.suggested === 1 ? "change" : "changes"} queued for review on the Skills page.`);
   if (results.rejected) parts.push(`${results.rejected} proposed ${results.rejected === 1 ? "merge was" : "merges were"} rejected by the safety checks.`);
