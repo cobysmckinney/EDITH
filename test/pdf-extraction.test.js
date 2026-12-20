@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { pdfFixture } from './fixtures/pdf-package.js';
 import { temporaryFolder } from './helpers/fixture-home.js';
-import { runPdfWorker } from '../src/pdf-extraction.js';
+import { runPdfWorker, withPdfSlot } from '../src/pdf-extraction.js';
 
 const root = temporaryFolder('orion-pdf-');
 const source = (name, bytes) => { const path = join(root, name); writeFileSync(path, bytes); return path; };
@@ -105,6 +105,52 @@ test('PDF asynchronous parse observes in-flight cancellation', async () => {
   assert.match(result.error, /cancelled/i);
   assert.equal(result.handle, undefined);
   assert(!JSON.stringify(result).includes('PRIVATE PAGE'));
+});
+
+test('a PDF batch admits two reads at a time and hands failed slots to the oldest waiter', async () => {
+  const gates = Array.from({ length: 8 }, () => Promise.withResolvers());
+  const started = [];
+  const reads = gates.map((gate, i) => withPdfSlot(undefined, () => {
+    started.push(i);
+    return gate.promise;
+  }));
+  assert.deepEqual(started, [0, 1]);
+  gates[1].reject(new Error('Failed read'));
+  await assert.rejects(reads[1], /Failed read/);
+  // Leave the first read running throughout. Only the other slot turns over.
+  for (let i = 2; i < gates.length; i++) {
+    assert.equal(started.length, i + 1);
+    assert.equal(started[i], i);
+    gates[i].resolve(i);
+    assert.equal(await reads[i], i);
+  }
+  gates[0].resolve(0);
+  assert.equal(await reads[0], 0);
+});
+
+test('queued PDF tools can cancel immediately and get their full deadline after a slot opens', async t => {
+  const path = source('queued.pdf', pdfFixture({ pages: ['Queued text'] }));
+  const first = await TOOL_REGISTRY.extract_document({ path });
+  assert.ok(first.handle);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const active = new AbortController();
+  const busy = [1, 2].map(i => TOOL_REGISTRY.extract_document({
+    path: source(`busy-${i}.pdf`, pdfFixture({ pages: [`Busy ${i}`] })),
+  }, { signal: active.signal }));
+  const cancelled = new AbortController();
+  const waiting = TOOL_REGISTRY.extract_document({ path }, { signal: cancelled.signal });
+  const excerpt = TOOL_REGISTRY.read_document_excerpt({ handle: first.handle });
+  const next = TOOL_REGISTRY.extract_document({ path });
+  cancelled.abort();
+  assert.match((await waiting).error, /cancelled/i);
+  // Both slots are still occupied. An excerpt must recheck the file when
+  // admitted, and the time spent waiting must not exhaust the next read.
+  t.mock.timers.tick(20_000);
+  writeFileSync(path, pdfFixture({ pages: ['New text'] }));
+  active.abort();
+  for (const result of await Promise.all(busy)) assert.match(result.error, /cancelled/i);
+  assert.match((await excerpt).error, /Source changed/);
+  assert.deepEqual((await next).items, [{ page: 1, text: 'New text' }]);
 });
 
 test('PDF noncooperative decode is terminated by hard wall-clock deadline', async () => {
