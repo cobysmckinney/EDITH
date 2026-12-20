@@ -542,6 +542,14 @@ function pickTarget(targets, tried, balancer) {
 
 const REST_CAUSES = { rateLimit: "rate limited", server: "server error", network: "connection error" };
 
+function retryReason(error, failed, next, balanced) {
+  const status = error.status ? `HTTP ${error.status}` : "";
+  const reason = error.usageLimit ? (status ? `Usage limit (${status})` : "Usage limit") : status || "Connection error";
+  if (!balanced) return reason;
+  const action = next.target === failed ? "retrying" : next.waitMs ? "every provider is busy, waiting for" : "trying";
+  return `${reason} from ${failed.name}; ${action} ${next.target.name}`;
+}
+
 // How a failure counts for the balancer's rest period; null when it says
 // nothing about the provider (a request it rejects as malformed, an error
 // raised before anything was sent), so the provider is not rested for it.
@@ -607,6 +615,21 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   const failedTargets = new WeakMap();
   const balancer = routed ? options.balancer : null;
   const balanced = targets.length > 1;
+  // A short Retry-After can run out before the next provider replies.
+  // Remember every quota failure for this request, including a hedge's.
+  const exhausted = new Set();
+  function recordFailure(error, target) {
+    if (!emitted && isUsageLimitError(error)) {
+      exhausted.add(target);
+      usageLimitReached(error, target, options);
+      // Other chats may already have picked their routes. Keep the normal
+      // provider rest even when the gateway also sent a short Retry-After.
+      balancer?.failed(target, { kind: "provider" });
+      return;
+    }
+    const kind = failureKind(error);
+    if (kind) balancer?.failed(target, { kind, retryAfterMs: parseRetryAfter(error.headers?.get?.("retry-after")), headers: error.headers });
+  }
   const clients = new Map();
   const clientFor = (target) => {
     if (!clients.has(target)) clients.set(target, createClient(target.apiUrl, target.apiKey, timeoutMs, dialect));
@@ -652,9 +675,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
         release();
         if (deadline.cancelled || signal?.aborted) throw deadline.signal.reason;
         const failure = deadline.signal.aborted ? deadline.signal.reason : error;
-        if (!emitted && isUsageLimitError(failure)) usageLimitReached(failure, target, options);
-        const kind = failureKind(failure);
-        if (kind) balancer?.failed(target, { retryAfterMs: parseRetryAfter(failure.headers?.get?.("retry-after")), headers: failure.headers, kind });
+        recordFailure(failure, target);
         failedTargets.set(failure, target);
         throw failure;
       }
@@ -730,25 +751,27 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       if (google && handle && isSdkError(error, "APIError") && !error.status && Number.isInteger(error.error?.code)) {
         error.status = error.error.code;
       }
-      // A failure after the response opened was not recorded by open().
-      const lateKind = handle ? failureKind(error) : null;
-      if (lateKind) balancer?.failed(failed, { kind: lateKind });
+      // A gateway can also send a quota error in the stream after an HTTP 200.
+      if (handle) recordFailure(error, failed);
       // A usage limit will not clear soon: never retried on the same provider.
       const limited = !emitted && error.usageLimit === true;
       const transientStatus = envision ? error.status === 429 || (error.status >= 500 && error.status <= 599) : isRetryableStatus(error.status);
       const retryable = !limited && (transientStatus || isRetryableNetworkError(error));
-      const untried = targets.some((other) => !tried.has(other));
-      const movable = !envision && balanced && (limited || isProviderSpecificStatus(error.status)) && untried;
+      const choices = targets.filter((other) => !exhausted.has(other));
+      const untried = choices.filter((other) => !tried.has(other));
+      const movable = !envision && balanced && (limited || isProviderSpecificStatus(error.status)) && untried.length > 0;
       if ((!retryable && !movable) || emitted || (attempt >= maxRetries && !(limited && movable))) {
         throw limited ? Object.assign(apiError(error, mode, failed, { usageLimit: true }), { usageLimit: true }) : apiError(error, mode, failed);
       }
-      const next = pickTarget(targets, tried, balancer);
-      if (!(limited && movable)) attempt++;
-      let reason = limited ? `Usage limit (HTTP ${error.status})` : error.status ? `HTTP ${error.status}` : "Connection error";
-      if (balanced) reason += ` from ${failed.name}; ${next.waitMs ? `every provider is busy, waiting for ${next.target.name}` : `trying ${next.target.name}`}`;
-      // A provider not yet tried, or another free one, is asked at once;
-      // the same provider again waits a backoff (or its retry-after).
-      const delay = next.waitMs || (next.target !== failed && balanced ? 0 : retryDelay(attempt - 1, parseRetryAfter(error.headers?.get?.("retry-after"))));
+      // Only a move to a new provider is free of the retry budget.
+      const next = pickTarget(limited ? untried : choices, tried, balancer);
+      if (!limited) attempt++;
+      const reason = retryReason(error, failed, next, balanced);
+      // A retry on the same provider follows its Retry-After or our backoff.
+      // The balancer's longer rest governs other requests.
+      const delay = next.target === failed
+        ? retryDelay(attempt - 1, parseRetryAfter(error.headers?.get?.("retry-after")))
+        : next.waitMs;
       onRetry({ attempt: Math.max(attempt, 1), maxRetries, delay, reason });
       await abortableSleep(delay, signal);
       target = next.target;

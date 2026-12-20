@@ -14,6 +14,7 @@ export const PROCESS_LANE = Object.freeze([
   "elevated-node-options.test.js",
   "elevated-temp.test.js",
   "elevation.test.js",
+  "eval-harness.test.js",
   "health.test.js",
   "install-shortcut.test.js",
   "installer-update.test.js",

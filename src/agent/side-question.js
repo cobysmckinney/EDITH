@@ -4,7 +4,7 @@
 // running request is never interrupted. The answer goes to the UI's side
 // panel (ui.sideAnswer) or, in a UI without one, a BTW message.
 import { readTunables } from "../config.js";
-import { fitRequestHistory, measureRequest } from "../context.js";
+import { fitRequestHistory } from "../context.js";
 import { readOnlyCheck } from "../tool-definitions.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { createResponseView } from "../ui-helpers.js";
@@ -43,8 +43,7 @@ export function installSideQuestion(ctx) {
     const fitted = fitRequestHistory(history, build, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages, null,
       readOnlyCheck(frame.toolset.definitions));
     if (fitted) history = fitted.history;
-    const messages = build(history);
-    return { mode, messages, tools, chars: measureRequest(messages, measuredTools).chars };
+    return { mode, messages: build(history), tools };
   }
 
   // Where the answer is shown: the UI's side panel, or one BTW message.
@@ -96,13 +95,14 @@ export function installSideQuestion(ctx) {
       const { tunables } = readTunables();
       ctx.applyContextBudget(tunables);
       const request = buildRequest(question, controller, tunables);
+      const recordUsage = usage.forRequest({ prices: tunables.prices, model: ctx.currentModel() });
       // No shared runtime session: stopping this call must never end the
       // local runtime process the running task's request is using.
       const reply = await callApi(request.messages, (delta) => { if (live()) view.write(delta); }, controller.signal, {
         mode: request.mode, tools: request.tools, ...(request.mode === "native" ? { toolChoice: "none" } : {}),
         tuning: tunables, timeoutMs: tunables.requestTimeoutMs, retries: tunables.requestRetries, affinity: side,
       });
-      if (usage.record(reply?.usage, { prices: tunables.prices, model: ctx.currentModel() })) publishUsage();
+      if (recordUsage(reply?.usage)) publishUsage();
       if (!live()) { outcome = "dismissed"; return; }
       if (!view.finish(reply?.text ?? "")) outcome = "empty";
     } catch (error) {

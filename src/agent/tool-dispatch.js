@@ -222,7 +222,7 @@ export function installToolDispatch(ctx) {
   }
 
   async function dispatchTool(tool, turn, onDispatch = () => {}) {
-    const { current, tunables, sink, toolset } = turn;
+    const { current, sink, toolset } = turn;
     checkTurn(turn);
     const proposalRevision = current.steeringRevision;
     // A follow-up or a correction can supersede the proposal at any

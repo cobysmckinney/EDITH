@@ -286,6 +286,23 @@ test("an eval waits for worker shutdown before removing its fixture and catches 
   }
 });
 
+test("an eval distinguishes a force-closed host from a task that timed out", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const child = new EventEmitter();
+  const pending = workerReply(child, 120_000);
+  const reply = { type: "result", result: { pass: true, rounds: 3 } };
+  child.emit("message", reply);
+  t.mock.timers.tick(31_000);
+  assert.deepEqual(await pending, { ...reply, exitForced: true });
+
+  const stalled = new EventEmitter();
+  const stopped = workerReply(stalled, 100);
+  t.mock.timers.tick(100);
+  stalled.emit("message", reply);
+  t.mock.timers.tick(31_000);
+  assert.deepEqual(await stopped, { ...reply, exitForced: true, timedOut: true });
+});
+
 test("an eval keeps the timeout flag and the counts a worker reports while stopping", async () => {
   const child = new EventEmitter();
   const result = { rounds: 2 };

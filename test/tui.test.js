@@ -159,6 +159,80 @@ test("ask_user takes a number, an arrow choice, free text or nothing", async () 
   assert.equal(await answer, null);
 });
 
+test("a question arriving in the middle of a draft never takes it as the answer", async () => {
+  const t = harness();
+  t.ui.setState("Working", true);
+  t.type("1");
+  const answer = t.ui.askUser({ question: "Which?", options: ["red", "blue"] });
+  t.press("return");
+  assert.deepEqual(t.snapshot().queued, ["1"]);
+  assert.equal(t.snapshot().composer.label, "Answer");
+  t.type("2");
+  t.press("return");
+  assert.equal(await answer, "blue");
+  assert.equal(await t.ui.readLine(), "1");
+});
+
+test("steering, status and stop stay commands while a question waits", async () => {
+  const t = harness();
+  const submitted = [], cancelled = [];
+  t.ui.onSubmit = line => submitted.push(line);
+  t.ui.onCancel = (...args) => cancelled.push(args);
+  t.ui.setState("Working", true);
+  t.type("/update check");
+  const answer = t.ui.askUser({ question: "Which folder?" });
+  t.type(" receipts");
+  t.press("return");
+  assert.deepEqual(submitted, ["/update check receipts"]);
+  t.type("/status");
+  t.press("return");
+  assert.equal(t.snapshot().card.kind, "question");
+  t.type("/stop");
+  t.press("return");
+  assert.deepEqual(cancelled, [[false, "/stop"]]);
+  t.ui.cancelModal();
+  assert.equal(await answer, null);
+  assert.equal(t.ui.pendingInput(), 0);
+});
+
+test("cancelling a question keeps a prior draft and clears an unfinished answer", async () => {
+  const t = harness();
+  t.ui.setState("Working", true);
+  t.type("unfinished draft");
+  const approval = t.ui.confirmTool({ name: "example", args: {} });
+  const next = t.ui.askUser({ question: "Which file?" });
+  t.press("escape");
+  assert.equal(await approval, false);
+  t.press("escape");
+  assert.equal(await next, null);
+  assert.equal(t.snapshot().composer.text, "unfinished draft");
+  t.press("return");
+  const first = t.ui.askUser({ question: "First?" });
+  const second = t.ui.askUser({ question: "Second?" });
+  t.type("partial answer");
+  t.press("escape");
+  assert.equal(await first, null);
+  assert.equal(t.snapshot().composer.text, "");
+  t.type("right answer");
+  t.press("return");
+  assert.equal(await second, "right answer");
+});
+
+test("an aborted question cannot leave an answer behind a hidden prompt", async () => {
+  const t = harness();
+  const controller = new AbortController();
+  const answer = t.ui.askUser({ question: "Folder?", signal: controller.signal });
+  t.type("part of an answer");
+  const hidden = t.ui.ask("Secret", true);
+  t.type("hidden-input");
+  controller.abort();
+  assert.equal(await answer, null);
+  assert.doesNotMatch(JSON.stringify(t.snapshot()), /hidden-input/);
+  t.press("return");
+  assert.equal(await hidden, "hidden-input");
+  assert.equal(t.snapshot().composer.text, "");
+});
+
 test("secret questions are masked, kept out of history and restore the draft", async () => {
   const t = harness();
   t.type("my draft");

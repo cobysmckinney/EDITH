@@ -31,6 +31,11 @@ The exit code is 1 when a run could not finish (a timeout, a crash); a failed
 check is a finding, not an error, except in a dry run, where every scripted
 task must pass.
 
+When a task reports its result but its host hangs during shutdown, the
+harness stops the host after 30 seconds and records `exit_forced: true`.
+The task keeps its original verdict and counts. A task that exceeded its
+own deadline still counts as a timeout.
+
 ## What a run is
 
 Each run of each task is its own process (`eval/worker.js`) with a new

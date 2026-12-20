@@ -146,48 +146,25 @@ function addReplies(stored, replies) {
   return ledger;
 }
 
-// Replies that could not be written yet go back to the front of the queue,
-// for the next flush.
-function requeue(path, replies) {
-  pendingReplies.set(path, [...replies, ...(pendingReplies.get(path) ?? [])]);
-  scheduleLedgerFlush();
-}
-
-// Adds replies to the ledger file. The desktop, the scheduler and a terminal
-// session record usage at the same time, so the file is read and replaced
-// under its lock (the store layer's update): no process writes over what
-// another just added. When the lock stays taken the replies wait for the
-// next flush rather than being dropped or written without the lock.
-function writeLedger(path, replies, waitMs = LEDGER_LOCK_WAIT_MS) {
-  try { ledgerStore(path).update((ledger) => addReplies(ledger, replies), { waitMs }); }
-  catch (error) {
-    if (error.code !== "ELOCKED") throw error;
-    requeue(path, replies);
+// Leave replies on the queue until the store holds the lock. A report or
+// the exit handler can flush them while the timer is still waiting. Only
+// the writer that takes this batch adds it, even if a new one has arrived.
+function pendingWrite(path) {
+  const replies = pendingReplies.get(path);
+  if (!replies) return null;
+  function take() {
+    if (pendingReplies.get(path) !== replies) return false;
+    pendingReplies.delete(path);
+    if (!pendingReplies.size) { clearTimeout(ledgerTimer); ledgerTimer = null; }
+    return true;
   }
-}
-
-// The same from the timer: waiting for another process's lock never holds
-// up this process's event loop (the desktop's main process records usage).
-async function writeLedgerAsync(path, replies) {
-  try { await ledgerStore(path).updateAsync((ledger) => addReplies(ledger, replies), { waitMs: LEDGER_LOCK_WAIT_MS }); }
-  catch (error) {
-    if (error.code !== "ELOCKED") throw error;
-    requeue(path, replies);
-  }
-}
-
-// The waiting replies of one ledger file, or of all of them, taken off the queue.
-function takePending(path) {
-  const paths = path === undefined ? [...pendingReplies.keys()] : [path];
-  const taken = [];
-  for (const target of paths) {
-    const replies = pendingReplies.get(target);
-    if (!replies) continue;
-    pendingReplies.delete(target);
-    taken.push([target, replies]);
-  }
-  if (!pendingReplies.size) { clearTimeout(ledgerTimer); ledgerTimer = null; }
-  return taken;
+  return {
+    change: (ledger) => take() ? addReplies(ledger, replies) : undefined,
+    failed(error) {
+      if (error.code !== "ELOCKED") take();
+      else if (pendingReplies.get(path) === replies) scheduleLedgerFlush();
+    },
+  };
 }
 
 // Writes the waiting replies of one ledger file, or of all of them. Failures
@@ -195,14 +172,21 @@ function takePending(path) {
 // wait for another process's lock (longer when the process is exiting, as
 // nothing can retry later).
 export function flushLedger(path, { waitMs = LEDGER_LOCK_WAIT_MS } = {}) {
-  for (const [target, replies] of takePending(path)) {
-    try { writeLedger(target, replies, waitMs); } catch {}
+  for (const target of path === undefined ? [...pendingReplies.keys()] : [path]) {
+    const write = pendingWrite(target);
+    if (!write) continue;
+    try { ledgerStore(target).update(write.change, { waitMs }); }
+    catch (error) { write.failed(error); }
   }
 }
 
+// The timer waits for another process's lock without blocking the desktop.
 async function flushLedgerAsync() {
-  for (const [target, replies] of takePending()) {
-    try { await writeLedgerAsync(target, replies); } catch {}
+  for (const target of [...pendingReplies.keys()]) {
+    const write = pendingWrite(target);
+    if (!write) continue;
+    try { await ledgerStore(target).updateAsync(write.change, { waitMs: LEDGER_LOCK_WAIT_MS }); }
+    catch (error) { write.failed(error); }
   }
 }
 
@@ -285,23 +269,33 @@ export function createUsageTracker({ ledger = true } = {}) {
   // Characters of serialized request per prompt token, from recent replies.
   let charsPerToken = null;
 
-  return {
-    startTurn() { turn = { ...EMPTY }; },
-    reset() { session = { ...EMPTY }; turn = { ...EMPTY }; },
-    record(rawUsage, { prices, requestChars, model } = {}) {
+  // Capture the model and the two totals before asking the provider. A
+  // reply can outlive a turn or even a conversation. It always belongs in
+  // the ledger, but must not appear in a new turn's or a new chat's totals.
+  function forRequest({ prices, model } = {}) {
+    const originalSession = session, originalTurn = turn;
+    return (rawUsage, requestChars) => {
       const usage = normalizeUsage(rawUsage);
       if (!usage) return null;
       const cost = estimateCost(usage, prices);
-      session = add(session, usage, cost);
-      turn = add(turn, usage, cost);
+      if (ledger) recordLedger(usage, cost, { model });
+      if (session !== originalSession) return null;
+      Object.assign(session, add(session, usage, cost));
+      if (turn === originalTurn) Object.assign(turn, add(turn, usage, cost));
       // Estimated tokens come from the characters themselves: never a measure of them.
       if (requestChars && usage.input > 100 && !usage.estimated) {
         const ratio = Math.min(8, Math.max(2, requestChars / usage.input));
         charsPerToken = charsPerToken ? charsPerToken * 0.7 + ratio * 0.3 : ratio;
       }
-      if (ledger) recordLedger(usage, cost, { model });
       return usage;
-    },
+    };
+  }
+
+  return {
+    startTurn() { turn = { ...EMPTY }; },
+    reset() { session = { ...EMPTY }; turn = { ...EMPTY }; },
+    forRequest,
+    record(rawUsage, options) { return forRequest(options)(rawUsage, options?.requestChars); },
     get charsPerToken() { return charsPerToken; },
     get turn() { return { ...turn }; },
     get session() { return { ...session }; },

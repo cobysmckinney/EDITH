@@ -40,11 +40,11 @@ export function parseDuration(text) {
 
 // A reset given as a duration, a date, or epoch seconds/milliseconds.
 function resetIn(value, time) {
-  if (value == null || value === "") return null;
-  const duration = parseDuration(value);
-  if (duration !== null && !/^\d{10,}$/.test(String(value).trim())) return duration;
+  if (value == null || !String(value).trim()) return null;
   const number = Number(value);
   if (Number.isFinite(number) && number > 1e9) return Math.max(0, (number > 1e12 ? number : number * 1000) - time);
+  const duration = parseDuration(value);
+  if (duration !== null) return duration;
   const date = Date.parse(value);
   return Number.isFinite(date) ? Math.max(0, date - time) : null;
 }
@@ -64,7 +64,7 @@ export function exhaustedFor(headers, time = Date.now()) {
   let wait = 0;
   for (const [remaining, reset] of windows) {
     const left = get(remaining);
-    if (left === null || Number(left) > 0) continue;
+    if (!String(left ?? "").trim() || !Number.isFinite(Number(left)) || Number(left) > 0) continue;
     wait = Math.max(wait, resetIn(get(reset), time) ?? 1_000);
   }
   return Math.min(wait, MAX_COOLDOWN_MS);

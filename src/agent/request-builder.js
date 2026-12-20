@@ -39,6 +39,7 @@ export function latestImageOnly(pending) {
 
 export function installRequestBuilder(ctx) {
   const { ui, callApi, activeSkills, telemetry, usage, publishUsage } = ctx;
+  const warnedImages = new WeakSet();
 
   // The memory index for this conversation's request prefix, taken once and
   // kept until the prefix changes anyway: a new or resumed conversation (a
@@ -140,45 +141,49 @@ export function installRequestBuilder(ctx) {
     return error;
   }
 
-  // Compacts history to the request budget and builds the outgoing messages,
-  // measuring each request once. Images count as a fixed allowance, never as
-  // their base64 length. A pending screenshot is added only when it fits;
-  // history is never compacted to make room for one.
+  // Measure the outgoing layout, including any merged bridge messages. Only
+  // the required text notice can affect compaction, never a screenshot or
+  // the optional paths for reopening earlier images.
   async function buildTurnRequest(turn) {
     const { history, mode, tunables } = turn;
     const { build } = turn.requestContext();
     // Loaded tool groups can change between rounds, so this is per request.
     const providerTools = turn.toolset.requestTools().provider;
     const measuredTools = mode === "native" ? providerTools : null;
-    let messages = build(history);
-    let measured = measureRequest(messages, measuredTools);
+    const pending = latestImageOnly(turn.pendingImages);
+    const note = { role: "user", content: OMITTED_IMAGE_NOTE };
+    const measure = (messages, omitted = false) => ({ messages, omitted, ...measureRequest(messages, measuredTools) });
+    function withExtras(messages, extras) {
+      const combined = addRequestExtras(messages, extras, turn.modelProfile);
+      return mode === "bridge" ? mergeConsecutiveUserMessages(combined) : combined;
+    }
+    function outgoing() {
+      const messages = build(history);
+      if (!pending.length) return measure(messages);
+      const attached = measure(withExtras(messages, pending));
+      if (attached.chars <= tunables.maxContextChars) return attached;
+      if (pending.length > 1) {
+        const earlier = measure(withExtras(messages, [...pending.slice(0, -1), note]), true);
+        if (earlier.chars <= tunables.maxContextChars) return earlier;
+      }
+      return measure(withExtras(messages, [note]), true);
+    }
+    let request = outgoing();
     // A frame whose history is saved (turn.storage) also compacts before the
     // saved conversation reaches its own limits.
-    if (measured.chars > tunables.maxContextChars || (turn.storage && exceedsStorage(history, turn.storage))) {
-      await turn.compact(build, measuredTools);
-      messages = build(history);
-      measured = measureRequest(messages, measuredTools);
+    if (request.chars > tunables.maxContextChars || (turn.storage && exceedsStorage(history, turn.storage))) {
+      const requiredText = pending.length ? items => withExtras(build(items), [note]) : build;
+      await turn.compact(requiredText, measuredTools);
+      request = outgoing();
     }
-    let images = measured.images;
-    if (turn.pendingImages.length) {
-      const pending = latestImageOnly(turn.pendingImages);
-      const extra = measureRequest(pending).chars;
-      if (measured.chars + extra <= tunables.maxContextChars) {
-        messages = addRequestExtras(messages, pending, turn.modelProfile);
-        images += 1;
-      } else {
-        // The model was told the image is attached, so the request says it is not.
-        const note = { role: "user", content: OMITTED_IMAGE_NOTE };
-        messages = addRequestExtras(messages, [note], turn.modelProfile);
-        turn.sink.activity("Screenshot omitted because the complete request exceeded MAX_CONTEXT_CHARS; text results remain available.", "warning");
-      }
-      // Keep roles alternating in the bridge, even for an omission note.
-      if (mode === "bridge") messages = mergeConsecutiveUserMessages(messages);
+    if (request.omitted && !warnedImages.has(turn.pendingImages)) {
+      warnedImages.add(turn.pendingImages);
+      turn.sink.activity("Screenshot omitted because the complete request exceeded MAX_CONTEXT_CHARS; text results remain available.", "warning");
     }
-    ctx.recordContextRequest(turn, build, measuredTools, measured.chars);
+    ctx.recordContextRequest(turn, build, measuredTools);
     // Images cost tokens unrelated to their characters, so only text-only
     // requests calibrate the characters-per-token ratio.
-    return { messages, providerTools, textChars: images ? null : measured.chars };
+    return { messages: request.messages, providerTools, textChars: request.images ? null : request.chars };
   }
 
   function applyCompaction(history, compaction) {
@@ -202,10 +207,11 @@ export function installRequestBuilder(ctx) {
     ui.setState("Summarizing earlier conversation", true);
     const { tunables } = turn;
     const options = ctx.apiOptions(turn.current, tunables);
+    const recordUsage = usage.forRequest({ prices: tunables.prices, model: ctx.currentModel() });
     const reply = await callApi([{ role: "user", content: summaryPrompt(dropped, tunables.maxContextChars) }], () => {}, turn.signal,
       { ...options, tuning: cappedTuning(options.tuning, SUMMARY_MAX_TOKENS, ctx.selection), mode: "bridge", tools: [] });
+    if (recordUsage(reply.usage)) publishUsage();
     ctx.checkCurrent(turn.current);
-    if (usage.record(reply.usage, { prices: turn.tunables.prices, model: ctx.currentModel() })) publishUsage();
     ui.setState("Waiting for response", true);
     return reply.text;
   }

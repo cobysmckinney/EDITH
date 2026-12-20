@@ -135,6 +135,7 @@ export function workerReply(child, timeoutMs) {
     let reply = null;
     let settled = false;
     let timedOut = false;
+    let forcingExit = false;
     let grace = null;
     const finish = (message) => {
       if (settled) return;
@@ -145,8 +146,11 @@ export function workerReply(child, timeoutMs) {
       else resolveRun(message.type === "result" ? { ...message, timedOut: true } : { type: "error", error_kind: "timeout" });
     };
     const stop = () => {
-      timedOut = true;
-      stopChildTree(child).finally(() => finish({ type: "error", error_kind: "timeout" }));
+      // The task clock stopped at its report. A host that takes too long
+      // to release the fixture is a separate shutdown problem. Keep the
+      // result (and any real task timeout), including when kill emits exit.
+      forcingExit = true;
+      stopChildTree(child).finally(() => finish(reply ? { ...reply, exitForced: true } : { type: "error", error_kind: "timeout" }));
     };
     const timer = setTimeout(() => {
       timedOut = true;
@@ -159,9 +163,11 @@ export function workerReply(child, timeoutMs) {
       clearTimeout(timer);
       grace ??= setTimeout(stop, STOP_GRACE_MS);
     });
-    child.on("error", () => finish({ type: "error", error_kind: "worker_failed" }));
-    child.once("exit", (code) => finish(code === 0 && reply ? reply :
-      { type: "error", error_kind: code === 0 ? "no_result" : "worker_exit" }));
+    child.on("error", () => { if (!forcingExit) finish({ type: "error", error_kind: "worker_failed" }); });
+    child.once("exit", (code) => {
+      if (!forcingExit) finish(code === 0 && reply ? reply :
+        { type: "error", error_kind: code === 0 ? "no_result" : "worker_exit" });
+    });
   });
 }
 
@@ -184,6 +190,7 @@ async function runOnce(task, runIndex, options, context) {
       approval_mode: "auto", orion: context.version, started_at: startedAt };
     let record = message.type === "result" ? { ...base, ...message.result, ...(message.timedOut ? { pass: false, error_kind: "timeout" } : {}) }
       : { ...base, pass: false, false_success: false, error_kind: message.error_kind ?? "error" };
+    if (message.exitForced) record.exit_forced = true;
     // Every request the scripted model saw came through Orion's own
     // openai SDK client: the harness adds no HTTP client of its own.
     if (model && model.stats.requests !== model.stats.sdkRequests) {
@@ -246,6 +253,7 @@ export async function runEval(options, { log = console.log, tasksDir = TASKS_DIR
       const madeUp = !record.pass && record.tool_calls === 0 && record.reply_lint?.fabricated_session === true;
       log(`  ${task.id} #${run}: ${record.error_kind ? `error (${record.error_kind})` : record.pass ? "pass" : "fail"}` +
         `${madeUp ? " (tool session written as text, nothing ran)" : ""}` +
+        `${record.exit_forced ? " (host forced to exit after reporting)" : ""}` +
         `${record.false_success ? ", false success" : ""}, ${record.rounds ?? 0} rounds, ${record.tokens?.weighted ?? 0} weighted tokens, ${record.wall_ms ?? 0} ms`);
     }
   }

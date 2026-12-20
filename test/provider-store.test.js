@@ -71,6 +71,18 @@ test("replies recorded by several processes at once are all in the ledger, with 
   assert.deepEqual(leftovers(), []);
 });
 
+test("the ledger's timed flush keeps replies available to a final synchronous flush until it owns the lock", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  usage.recordLedger(reply, 0, { path: LEDGER_PATH });
+  t.mock.timers.tick(2_000); // the timer has started the asynchronous lock wait
+  assert.equal(fs.existsSync(LEDGER_PATH), false);
+  usage.flushLedger(LEDGER_PATH); // as at exit, before another event-loop turn
+  const saved = fs.existsSync(LEDGER_PATH);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(saved, true, "the synchronous flush must see the waiting reply");
+  assert.equal(usage.usageReport("7d", { path: LEDGER_PATH }).totals.requests, 1, "the timer must not add the reply twice");
+});
+
 test("providers saved by several processes at once are all kept", async () => {
   const processes = 3, each = 4;
   await runTogether(processes, `
