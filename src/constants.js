@@ -8,6 +8,7 @@ import { DATA_DIR } from "./data-dir.js";
 export const CONFIG_DIR = DATA_DIR;
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
 export const SESSION_DIR = join(CONFIG_DIR, "sessions");
+export const FILE_UNDO_DIR = join(CONFIG_DIR, "file-undo");
 export const AGENTS_FILENAME = "AGENTS.md";
 export const LEGACY_NOTES_PATH = join(CONFIG_DIR, "notes.md");
 export const SKILLS_DIR = join(CONFIG_DIR, "skills");

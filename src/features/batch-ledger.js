@@ -20,7 +20,8 @@ import { isAbsolute, dirname, extname, parse } from "node:path";
 import { resolveAbsPath, canonicalPath, describeProtection } from "../paths.js";
 import { destinationRefusal, rememberDestination, replaceableFile, writeDocumentBytes, writeFailureMessage } from "../file-destination.js";
 import { collectCsvBatch } from "../document-extraction.js";
-import { createBatch, resumeBatch, interpretBatch, accountBatch, validateBatch, reconcileBatchEffect, bindBatchSource, LINKED_TOOLS } from "./batch-accounting.js";
+import { createBatch, resumeBatch, interpretBatch, accountBatch, reconcileBatchEffect, bindBatchSource, LINKED_TOOLS } from "./batch-accounting.js";
+import { batchField } from "./session-fields.js";
 
 const INPUT_KEYS = ['path', 'id_column', 'method_version', 'parameters', 'revision', 'results', 'max_items', 'start'];
 const SOURCE_KEYS = ['path', 'id_column', 'method_version', 'parameters'];
@@ -408,12 +409,7 @@ export default {
   },
   // Saved as the session's taskBatch field, as before this was a feature.
   session: {
-    field: "taskBatch",
-    validate(value, { taskId }) {
-      const ledger = validateBatch(value);
-      if (ledger.taskId !== taskId) throw new Error('Batch task ID does not match task evidence.');
-      return ledger;
-    },
+    ...batchField,
     save: state => state?.ledger ?? null,
     restore(state, value, { taskId }) {
       if (state) state.ledger = value != null && value.taskId === taskId ? value : null;

@@ -3,15 +3,59 @@
 // dispatch hooks that leave unrelated calls alone.
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
+import { registerHooks } from "node:module";
+import { resolve } from "node:path";
+
+// Observe a cold session import before loading the agent's feature registry.
+const loaded = new Set();
+const hooks = registerHooks({ load(url, context, next) {
+  loaded.add(url);
+  return next(url, context);
+} });
+try { await import("../src/sessions.js"); }
+finally { hooks.deregister(); }
+
+const { sessionFields } = await import("../src/features/session-fields.js");
+const {
   createFeatureStates, prepareFeatureCall, bindFeatureCall, checkFeatureCall,
+  featureList, featureSessionKeepFields,
   validateFeatureSessionFields, featureSessionFields, restoreFeatureSessionFields, pickFeatureSessionFields,
-} from "../src/features/index.js";
-import { TOOL_DEFINITIONS, isReadOnlyTool } from "../src/tool-definitions.js";
-import { toolGroupOf } from "../src/toolsets.js";
-import { createBatch } from "../src/features/batch-accounting.js";
+} = await import("../src/features/index.js");
+const { TOOL_DEFINITIONS, isReadOnlyTool } = await import("../src/tool-definitions.js");
+const { toolGroupOf } = await import("../src/toolsets.js");
+const { createBatch } = await import("../src/features/batch-accounting.js");
 
 const ledger = (taskId) => createBatch({ taskId, methodVersion: "m1", parameters: { a: "b" }, source: [{ id: "r1", content: "x" }] });
+
+test("reading and pruning sessions loads the field rules without registering tools", () => {
+  const imported = file => loaded.has(new URL("../src/features/" + file, import.meta.url).href);
+  assert.ok(imported("session-fields.js"));
+  for (const file of ["index.js", "learning.js", "remote-hosts.js", "msgraph.js"]) assert.ok(!imported(file), file);
+});
+
+test("saved field order, validators and retention rules match every active feature", () => {
+  const sessions = featureList().map(feature => feature.session).filter(Boolean);
+  assert.deepEqual(sessionFields.map(field => field.field), sessions.map(session => session.field));
+  for (const [index, session] of sessions.entries()) {
+    assert.equal(sessionFields[index].validate, session.validate, session.field);
+    assert.equal(sessionFields[index].keepNewest, session.keepNewest, session.field);
+  }
+  assert.deepEqual(featureSessionKeepFields(), ["botChat"]);
+});
+
+test("bad pointers drop out, while a remote task restriction must match on Windows", () => {
+  const artifact = { id: "a1", kind: "html", path: resolve("report.html") };
+  const remoteTarget = { taskId: "t1", target: "host" };
+  const saved = validateFeatureSessionFields({ botChat: "../bad", artifacts: [artifact, null, artifact], remoteTarget }, "t1");
+  assert.equal(saved.botChat, null);
+  assert.deepEqual(saved.artifacts.map(item => item.path), [artifact.path]);
+  if (process.platform === "win32") {
+    assert.deepEqual(saved.remoteTarget, remoteTarget);
+    assert.throws(() => validateFeatureSessionFields({ remoteTarget }, "t2"), /remote target/);
+  } else {
+    assert.equal(Object.hasOwn(saved, "remoteTarget"), false);
+  }
+});
 
 test("the batch ledger adds batch_link to edit_file and keeps its read-only tools in the batch group", () => {
   const editFile = TOOL_DEFINITIONS.find((definition) => definition.function.name === "edit_file");

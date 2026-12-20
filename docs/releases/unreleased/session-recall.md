@@ -1,0 +1,1 @@
+When a bot looks up past work, Orion masks recognized credentials in conversation titles as well as excerpts. Large histories give each bot's latest conversations priority over older copies. Search results say when more records are being checked or when older saves fall outside the search limit.

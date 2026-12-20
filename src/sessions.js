@@ -18,9 +18,8 @@ import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
 import { validOpenTask } from './agent/continuation.js';
 import { validPostId } from './agent/host-posts.js';
-// Per-task feature state (the batch ledger's taskBatch). Only used inside
-// functions: features/index.js reaches this module back through learning/.
-import { validateFeatureSessionFields, featureSessionKeepKey, featureSessionKeepFields } from './features/index.js';
+// Per-task feature state (the batch ledger's taskBatch, for example).
+import { validateFeatureSessionFields, featureSessionKeepKey, featureSessionKeepFields } from './features/session-fields.js';
 import { processAlive, PROCESS_STARTED_AT } from './process-owner.js';
 import { normalizeTaskNotes } from './task-notes.js';
 import { normalizeDirectory } from './workspace.js';
@@ -28,6 +27,7 @@ import { forgetIndexedSessions } from './learning/session-index-store.js';
 import { readStoredListing, writeStoredListing } from './session-listing-store.js';
 import { isRecord as record } from './is-record.js';
 import { removeConversationResults, sweepToolResults } from './result-store.js';
+import { pruneFileChanges } from './file-undo-store.js';
 import { jobIdsForPruning } from './schedule.js';
 import { isBotId } from "./bot-tasks.js";
 
@@ -63,14 +63,22 @@ export function ensureSessionDir() {
   return SESSION_DIR;
 }
 
-export function sessionTitle(messages) {
+function titleLine(messages) {
   for (const message of messages) {
     if (message?.role !== "user" || typeof message.content !== "string" || isInternalUserMessage(message.content)) continue;
     const line = message.content.split(/\r?\n/).find((entry) => entry.trim());
     const trimmed = line?.trim().replace(/^\/[a-z]+\s*/i, "");
-    if (trimmed) return trimmed.length > SESSION_TITLE_CHARS ? `${trimmed.slice(0, SESSION_TITLE_CHARS - 3)}...` : trimmed;
+    if (trimmed) return trimmed;
   }
   return "(no user message yet)";
+}
+
+function shortenTitle(line) {
+  return line.length > SESSION_TITLE_CHARS ? `${line.slice(0, SESSION_TITLE_CHARS - 3)}...` : line;
+}
+
+export function sessionTitle(messages) {
+  return shortenTitle(titleLine(messages));
 }
 
 // A name the user gives a conversation: one line of 1 to CUSTOM_TITLE_CHARS
@@ -481,7 +489,9 @@ function dropStoredResults(conversations) {
   if (!conversations.length) return;
   let remaining;
   try { remaining = new Set(listSessions().map((entry) => entry.conversationId || entry.id)); } catch { return; }
-  for (const id of new Set(conversations)) if (!remaining.has(id)) removeConversationResults(id);
+  const gone = new Set(conversations.filter(id => !remaining.has(id)));
+  for (const id of gone) removeConversationResults(id);
+  if (gone.size) pruneFileChanges({ conversations: gone });
 }
 
 // Interrupted runs leave checkpoints. A running process's checkpoint and
@@ -559,10 +569,6 @@ function readStoredSession(id) {
   return { raw: payload, session };
 }
 
-function readPayload(id) {
-  return readStoredSession(id).session;
-}
-
 // Changes a few top-level fields of a stored record in place (a name, Keep,
 // a released owner): the file as it was, every field a newer release wrote
 // and every message as stored, plus the change. The record was validated
@@ -574,8 +580,20 @@ function rewriteStoredSession(id, { raw, session }, change) {
   return writeSession(id, payload, writtenMetadata(id, { ...session, ...change }));
 }
 
-export function loadSession(id) {
-  return { ...readPayload(id), id, file: sessionPath(id) };
+export function loadSession(id, { redactTitle } = {}) {
+  const { raw, session } = readStoredSession(id);
+  if (redactTitle) {
+    // A cut inside a credential can hide its shape from the redactor. Use the
+    // whole source line for automatic titles and the original field for older
+    // or named records. The title shown locally stays exactly as saved.
+    const line = titleLine(session.messages);
+    if (!session.customTitle && session.title === shortenTitle(line)) session.title = shortenTitle(redactTitle(line));
+    else {
+      const source = typeof raw.title === "string" ? raw.title.trim() : session.title;
+      session.title = redactTitle(source).slice(0, session.customTitle ? CUSTOM_TITLE_CHARS : SESSION_TITLE_CHARS);
+    }
+  }
+  return { ...session, id, file: sessionPath(id) };
 }
 
 // Whether a session file with this id is on disk; its contents are not read.
@@ -636,7 +654,7 @@ export function sessionFileBytes(id) {
 
 function fileKey(file) {
   const stats = lstatSync(file, { bigint: true });
-  return `${stats.mtimeNs}:${stats.size}:${stats.ino}:${stats.isFile()}`;
+  return `${stats.mtimeNs}:${stats.size}:${stats.ino}:${stats.isFile()}:${stats.ctimeNs}`;
 }
 
 // A file this process just wrote is listed from what was written, so the
@@ -650,11 +668,20 @@ function rememberWritten(id, file, metadata) {
   catch { forgetCached(name); }
 }
 
-function sessionMetadata(name) {
+function sessionMetadata(name, uncached) {
   let key;
   try { key = fileKey(join(SESSION_DIR, name)); } catch { forgetCached(name); return null; }
   const cached = metadataCache.get(name);
-  if (cached?.key === key) return cached.metadata;
+  if (cached?.key === key && (!cached.metadata || `${cached.metadata.id}.json` === name)) return cached.metadata;
+  if (uncached) {
+    // Until the metadata is read we know only when the file last changed.
+    uncached.push({ name, key, modified: BigInt(key.split(":", 1)[0]) });
+    return null;
+  }
+  return readMetadata(name, key);
+}
+
+function readMetadata(name, key) {
   let metadata = null;
   try {
     const id = name.slice(0, -5);
@@ -662,24 +689,43 @@ function sessionMetadata(name) {
     metadata = listedMetadata(id, session, session.messages.length);
   } catch { /* A damaged file was moved to sessions/unreadable (counted there); others of another version or size are skipped. */ }
   const stored = storedInListing(metadata);
-  if (stored || cached?.stored) storedListingStale = true;
+  if (stored || metadataCache.get(name)?.stored) storedListingStale = true;
   metadataCache.set(name, { key, metadata, stored });
   return metadata;
 }
 
-export function listSessions() {
+function listing(maxReads) {
   let names;
-  try { names = sessionFileNames(); } catch { return []; }
+  try { names = sessionFileNames(); } catch { return { sessions: [], incomplete: false }; }
   loadStoredListing();
   const present = new Set(names);
   for (const name of metadataCache.keys()) if (!present.has(name)) forgetCached(name);
-  const sessions = [];
+  const sessions = [], uncached = [];
   for (const name of names) {
-    const metadata = sessionMetadata(name);
-    if (metadata) sessions.push(structuredClone(metadata));
+    const metadata = sessionMetadata(name, uncached);
+    if (metadata) sessions.push(metadata);
+  }
+  const incomplete = uncached.length > maxReads;
+  if (incomplete) uncached.sort((a, b) => Number(b.modified - a.modified));
+  for (const { name, key } of uncached.slice(0, maxReads)) {
+    const metadata = readMetadata(name, key);
+    if (metadata) sessions.push(metadata);
   }
   saveStoredListing();
-  return sessions.sort((a, b) => b.savedAt.localeCompare(a.savedAt) || b.id.localeCompare(a.id));
+  sessions.sort((a, b) => b.savedAt.localeCompare(a.savedAt) || b.id.localeCompare(a.id));
+  return { sessions, incomplete };
+}
+
+export function listSessions() {
+  return listing(Infinity).sessions.map(metadata => structuredClone(metadata));
+}
+
+// Recall needs only identity, ownership and ordering, never the raw titles
+// in History. Bound the work to fill a cold listing as well as the index.
+export function recallCandidates(maxReads) {
+  const { sessions, incomplete } = listing(maxReads);
+  return { incomplete, sessions: sessions.map(({ id, conversationId, botChat, scheduled, scheduledBot }) =>
+    ({ id, conversationId, botChat, scheduled, scheduledBot, key: metadataCache.get(`${id}.json`)?.key })) };
 }
 
 // Records written by this build carry the owner's start time, so an owner
@@ -869,6 +915,7 @@ function pruneToBudget(openChats, limits) {
 // newest ten closed conversations survived it. limits: for tests.
 export function pruneRecoverySessions({ openChats = openChatRecords(), limits = { conversations: HISTORY_MAX_CONVERSATIONS, bytes: HISTORY_MAX_BYTES } } = {}) {
   pruneAbandonedTemps();
+  pruneFileChanges();
   if (openChats === null) return;
   removeRedundantCopies(openChats);
   pruneToBudget(openChats, limits);
