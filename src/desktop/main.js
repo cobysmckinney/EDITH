@@ -933,6 +933,7 @@ function installDataHandlers(scheduler) {
   handle('overview', () => data.overviewView());
   handle('usage-report', period => data.usageReportView(period));
   handle('memories', data.forBot(data.memoriesView));
+  handle('memory-related', data.forBot(data.relatedMemories));
   handle('memory-save', data.forBot(data.saveMemoryFromDesktop));
   handle('memory-delete', data.forBot((name, revision) => data.deleteMemoryFromDesktop(name, undefined, revision)));
   handle('memory-undo', data.forBot(data.undoLearnedMemoryFromDesktop));

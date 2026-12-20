@@ -64,7 +64,11 @@ function indexedHits(hits, { head, body }, entry, lengths) {
 // documents. Returns [{ item, score, matched }] (matched: distinct query terms
 // found), best first and in input order on ties.
 export function rankDocuments(query, documents) {
-  const terms = [...new Set(tokenize(query))];
+  return rankTerms([...new Set(tokenize(query))], documents, false);
+}
+
+// Recall needs the matching words as well as their count.
+export function rankTerms(terms, documents, includeMatches = true) {
   if (!terms.length || !documents.length) return [];
   const hits = new Map(terms.map((term) => [term, []]));
   // For a long paste, scan each document once instead of once per term.
@@ -73,16 +77,18 @@ export function rankDocuments(query, documents) {
     [...new Set(terms.map(term => term.length).filter(n => n >= PREFIX_MIN))].sort((a, b) => a - b);
   const scored = documents.map(document => {
     const entry = { item: document.item, score: 0, matched: 0 };
+    if (includeMatches) entry.matches = [];
     if (lengths) indexedHits(hits, document, entry, lengths);
     else directHits(hits, document, entry);
     return entry;
   });
   // Add in query order so floating point ties still sort in input order.
-  for (const group of hits.values()) {
+  for (const [term, group] of hits) {
     const idf = Math.log(1 + (documents.length + 1) / (group.length + 0.5));
     for (const { entry, head, body } of group) {
       entry.score += idf * (head + body);
       entry.matched++;
+      if (includeMatches) entry.matches.push(term);
     }
   }
   return scored.filter(entry => entry.matched).sort((a, b) => b.score - a.score);

@@ -46,6 +46,10 @@ test("the source archive contains one application bundle, its launcher, worker e
   }
   assert.ok(!paths.some((path) => /^(?:site\/|eval\/|src\/desktop\/renderer\/|src\/agent\/|node_modules\/)/.test(path)));
   assert.ok(paths.filter((path) => /\.[mc]?js$/.test(path)).length < 30);
+  for (const file of ["embeddings.bin", "README.md", "LICENSE-bert", "LICENSE-bge", "LICENSE-model2vec"]) {
+    const asset = "vendor/potion-base-8m/" + file;
+    assert.deepEqual(readFileSync(join(copy, asset)), readFileSync(new URL("../" + asset, import.meta.url)));
+  }
   assert.match(String(app.notices), /openai [\d.]+/);
   assert.match(String(app.notices), /@anthropic-ai\/claude-agent-sdk [\d.]+/);
   assert.ok(!String(app.code).includes(root));

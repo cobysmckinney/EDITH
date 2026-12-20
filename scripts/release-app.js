@@ -180,7 +180,10 @@ export function runtimeMetadata(files) {
   return [{ path: "package.json", content: json(pkg) }, { path: "package-lock.json", content: json(lock) }];
 }
 
+const memoryModel = "vendor/potion-base-8m/";
+
 function retain(path) {
+  if (path.startsWith(memoryModel)) return true;
   if (path === "README.md" || path.startsWith("docs/") || /^scripts\/install-.*\.(ps1|cmd|sh)$/.test(path)) return true;
   if (!path.startsWith("src/")) return false;
   const name = path.slice(4);
@@ -231,7 +234,7 @@ export function distributionFiles(files, { code, notices }) {
 // exact files from git archive, including on the unprivileged build runner.
 export function workingFiles() {
   const paths = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--",
-    "src", "docs", "README.md", "package.json", "package-lock.json", "scripts/install-*", "scripts/release-app.js"],
+    "src", "docs", memoryModel, "README.md", "package.json", "package-lock.json", "scripts/install-*", "scripts/release-app.js"],
   { cwd: ROOT, encoding: "utf8" }).split("\0").filter(Boolean);
   return paths.filter((path) => existsSync(join(ROOT, path))).map((path) => ({ path, content: readFileSync(join(ROOT, path)) }));
 }

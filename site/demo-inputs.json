@@ -4,14 +4,14 @@
   "output": "site/public/demo",
   "sources": {
     "scripts/build-inputs.js": "f602dad4e8006004646e8a0ec5c7f679f3eb1a9223f2930c9e6669865b4dec7c",
-    "site/demo/backend.js": "e9032e6dd829ef6dd9d2a2d096bcb5a01ab8e98e3131df4ce6a8f3d28ad2e7a7",
+    "site/demo/backend.js": "9e22400662f5ee3e0b48729d0922acf4c47085bbdd35a1b1bf1440d94d2e8795",
     "site/demo/demo.css": "8aaf102275e3dcdeb802fa075c8d18accdf1fcc57fee1bf46581256059df8369",
     "site/demo/driver.js": "b72277f29996bee5fa65bfdc49987272561679981f0e94fb0466156b34295600",
     "site/demo/focus-gate.js": "fd533c789a61c35eb6e7a4297225c40d4cb0aec7ace7ec3118cf2855437a87d3",
     "site/demo/index.html": "92bd7f0e70bc1dbec77155afaddb1ae09638ae1997b7837db6602af0df790050",
     "site/demo/install.js": "b4ee16c7b1926b1946c1d0a47b2134d2364090ac5f3e515546df3ea90955823e",
     "site/demo/main.jsx": "002df50238db068683cd43c41fed5b4b5be6e4e2cb4fb32d3062628df6e2ca66",
-    "site/demo/recorded.json": "988b22262990395b5e466bfaa38023595cef8e53ac7ba64cea52403adc05ffbe",
+    "site/demo/recorded.json": "665c91907e9bc2177380a09e75a67c7b688f8db2159709061012227f15dc0ad1",
     "site/demo/scenarios.js": "e18e573eac10f43776bc01a7947c2316d915230c0f869bfd8752b8915883ffdb",
     "site/vite.config.js": "513145f8e26380d3af83f73b47e2770471caba1c73c25d3471d191d6b3fcbcb3",
     "src/approval-wording.js": "6fc1902f9100feac1f8ac5843299189815124df659a1129b78077995cbc42afe",
@@ -49,7 +49,7 @@
     "src/desktop/renderer/Logo.jsx": "8b946cc89069127fbff99792b06572827dc95bc2726c5780565a4dcce272bd79",
     "src/desktop/renderer/ManagedNotice.jsx": "cfd80685600a3739edf59c6939e1b9c945dd11bca852da7e7680fe984c8f1afe",
     "src/desktop/renderer/Markdown.jsx": "d8bf9ef610835783a052ad1d4c4d7beb283b920ebf7c4dd876c5f1e033dd9888",
-    "src/desktop/renderer/MemoryPage.jsx": "6bd3995102ba3abed1c50a0c71da91b485d67c37e5ea9856c809dcc5a423721b",
+    "src/desktop/renderer/MemoryPage.jsx": "a6c1dbbdce5533ba575275d5a36bbbdf5b050b64007219c9958fdf899a0791ab",
     "src/desktop/renderer/Message.jsx": "a212fe392f81e1609910279d7dc331ec1f28fc4041ef15cc7f4597dcfa183a55",
     "src/desktop/renderer/ModelPicker.jsx": "34eefe512c361cd2ccd4a9ee43341a8158b47094751a96346c0a3e6540d4905b",
     "src/desktop/renderer/PanelHead.jsx": "8478393899f7ea3a3cec1b1d707c7b64033c3cd5797a32ad03b144f2ce787df6",
@@ -100,7 +100,7 @@
     "src/desktop/renderer/latest-only.js": "2caba71e80533f427d1f17728dd67fc91d63bcf2132ae232963c2583b35fe717",
     "src/desktop/renderer/learning-view.js": "e2197f9b3ec2fd7c74a4fe5d1b741abb17550e36604dccb50058b90f535300a9",
     "src/desktop/renderer/main.jsx": "58b330b5133ee1e1603213fd97183a6870c56d1adefd97f04452ca82a1132b5f",
-    "src/desktop/renderer/memory-view.js": "6dfa7348f7fedf47e81b16d9cdfe3ee565f52716f0cce77bab1a1b125b65c1e1",
+    "src/desktop/renderer/memory-view.js": "ac24edc2aed1977c4120343fc3c505f11ae76d4036c1bae3531f7b4f18492111",
     "src/desktop/renderer/model-picker-view.js": "4c0a7db892f4e7a3bf05a078f9e3a6ed050eb2a8950a413d6797ed506dd7fcdb",
     "src/desktop/renderer/nav-view.js": "00238a36e22462290c8c34947d55adaf995c5322cebfb9bdad4114dec2b3fd52",
     "src/desktop/renderer/outcome-tags.js": "24bea28b79837ecfaaa8886fdd5c6f6a94d35f5324ade819b2bde05047b61649",
@@ -151,8 +151,8 @@
   },
   "outputs": {
     "assets/index-Bp_yxSAq.css": "e64c4e3c3cbcc5a4fde37eb67bda739b287e9da4a6e6fc7758c96acb7355fb53",
-    "assets/index-ma635uhO.js": "0be4cc548486b58adb149372fd6a68593534257780fc1d9dba568acf7a27db29",
+    "assets/index-O6ViS_Tv.js": "33034e8958e577bd3bdade95413a347939760e587477c50fc188444857ecd6e0",
     "assets/orion-mark-DKcq56kO.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
-    "index.html": "b00f25665f361e63c10e84ce4438d99eaf72eb6d06fa134e8b586c52ead464b6"
+    "index.html": "0d8ddaddf5db3298f1c1b0876efb75dd6c02a165301b5d6c972727d318830231"
   }
 }

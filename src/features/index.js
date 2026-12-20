@@ -108,6 +108,8 @@
 //   turnNotes(state, turn):    { title: text } added to ORION TURN CONTEXT, optional;
 //                turn is { userText, skills } (the current message, the chat's skills).
 //                Turn notes go at the end of the request, never in its cached prefix.
+//   memoryNotes(state, turn):  like turnNotes, with { userText, memories }.
+//                Runs again when saved memories change during the turn.
 //   parameters:  { toolName: { property: schema } }, optional. Extra optional
 //                parameters for another tool's definition (the batch
 //                ledger's batch_link on edit_file, browser, graph_request);
@@ -378,13 +380,16 @@ export function notifyRequestFinished(states = {}, agentId, event) {
   }
 }
 
-export function featureTurnNotes(states = {}, turn = {}) {
+function collectNotes(hook, states, turn) {
   const notes = {};
   for (const feature of FEATURES) {
-    try { Object.assign(notes, feature.turnNotes?.(states[feature.name], turn) ?? {}); } catch { /* best effort */ }
+    try { Object.assign(notes, feature[hook]?.(states[feature.name], turn) ?? {}); } catch { /* best effort */ }
   }
   return notes;
 }
+
+export const featureTurnNotes = (states = {}, turn = {}) => collectNotes("turnNotes", states, turn);
+export const featureMemoryNotes = (states, turn) => collectNotes("memoryNotes", states, turn);
 
 // On-demand tool group ids the features need loaded for this chat's turns.
 export function featureRequiredGroups(states = {}, turn = {}, features = FEATURES) {

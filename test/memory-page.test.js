@@ -8,7 +8,7 @@ import { markup } from "./fixtures/renderer-components.js";
 
 const {
   MEMORY_SOURCES, MEMORY_SORTS, memorySlug, splitMemories, memoryFacts,
-  filterMemories, sourcesOf, scopesOf, visibleMemories, sortMemories,
+  filterMemories, sourcesOf, scopesOf, visibleMemories, sortMemories, relatedRows,
   countInferredMemories, relatedMemory, willReactivateOnDelete,
   reactivatedAfterDelete, canConfirmMemory, confirmMemoryPayload, prepareMemorySave,
 } = await import("../src/desktop/renderer/memory-view.js");
@@ -117,6 +117,17 @@ test("memory-view: filtering by source, scope, kind, scope phrases and sorting",
   assert.deepEqual(sortMemories(null, "newest"), []);
   assert.equal(MEMORY_SOURCES.length, 3);
   assert.equal(MEMORY_SORTS.length, 3);
+});
+
+test("related memories must still be active, unchanged and inside the selected filters", () => {
+  const rows = FIXTURES.map(memory => ({ ...memory, revision: "seen" }));
+  const hits = rows.map(({ name, revision }) => ({ name, revision }));
+  assert.equal(relatedRows(rows, hits, {}).length, 3);
+  assert.deepEqual(relatedRows(rows, hits, { scope: "app:terminal" }).map(row => row.name), ["uses-helix"]);
+  assert.deepEqual(relatedRows(rows, hits, { source: "inferred", type: "fact" }), []);
+  rows.find(row => row.name === "uses-helix").revision = "changed";
+  assert.deepEqual(relatedRows(rows, hits, { scope: "app:terminal" }), []);
+  assert.deepEqual(relatedRows(rows, [], {}), []);
 });
 
 test("memory-view: save validation rejects blank/unsluggable inputs and detects duplicates", () => {
