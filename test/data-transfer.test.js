@@ -19,6 +19,17 @@ let serial = 0;
 const fresh = (name) => { const path = join(base, `${name}-${++serial}`); mkdirSync(path, { recursive: true }); return path; };
 const write = (path, text) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, text); };
 
+// Run a concurrent change or fail just as the import creates a file.
+function beforeImportCopy(t, action) {
+  const open = fs.openSync;
+  const mock = t.mock.method(fs, "openSync", (to, flags, ...rest) => {
+    if (flags === "wx") action(to);
+    return open(to, flags, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+}
+
 // Machine A's ~/.edith, with everything that must and must not move.
 function machineA() {
   const home = fresh("a");
@@ -231,10 +242,8 @@ test("imports with the same timestamp keep separate backups, including when a la
   assert.equal(readFileSync(join(first, "notes.md"), "utf8"), "first");
   assert.equal(readFileSync(join(second, "notes.md"), "utf8"), "second");
   write(notes, "third");
-  const mock = t.mock.method(fs, "copyFileSync", () => { throw new Error("disk full"); });
-  syncBuiltinESMExports();
-  try { assert.throws(() => importData(folder, options), /disk full/); }
-  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  beforeImportCopy(t, to => { if (to === notes) throw new Error("disk full"); });
+  assert.throws(() => importData(folder, options), /disk full/);
   assert.equal(readFileSync(notes, "utf8"), "third");
   assert.equal(readFileSync(join(first, "notes.md"), "utf8"), "first");
   assert.equal(readFileSync(join(second, "notes.md"), "utf8"), "second");
@@ -271,6 +280,64 @@ test("a partial or linked export cannot displace intact local categories, even w
   assert.equal(readFileSync(join(local, "memory", "mine.md"), "utf8"), "local memory");
   assert.equal(readFileSync(join(local, "skills", "mine.md"), "utf8"), "local skill");
   assert.equal(readFileSync(join(local, "providers.json"), "utf8"), '{"providers":[]}');
+});
+
+test("short copies with intact file counts cannot replace complete local data", () => {
+  const source = machineA(), home = fresh("short-import");
+  write(join(dataDir({ home: source }), "notes.md"), "an exported note");
+  const { folder } = exportData(fresh("short-copy"), { home: source });
+  const entries = ["sessions/2026-11-01-chat.json", "memory/office.md", "notes.md"];
+  for (const entry of entries) {
+    write(join(folder, DATA_FOLDER, entry), "");
+    write(join(dataDir({ home }), entry), "keep this local copy");
+  }
+  const { imported, backup, redo } = importData(folder, { home, replace: true });
+  assert.equal(backup, null, "an incomplete category never displaces the local one");
+  assert.ok(imported.some(({ id }) => id === "skills"));
+  for (const label of ["Saved and recovered conversations", "Memories", "Notes"]) {
+    assert.ok(redo.some(line => line.startsWith(label)), label);
+  }
+  for (const entry of entries) assert.equal(readFileSync(join(dataDir({ home }), entry), "utf8"), "keep this local copy");
+});
+
+test("an export that shrinks during copying rolls back even in a terminal import", (t) => {
+  const { folder } = exportData(fresh("shrinking-copy"), { home: machineA() });
+  const home = fresh("shrinking-target"), local = join(dataDir({ home }), "memory", "mine.md");
+  write(local, "my memory");
+  beforeImportCopy(t, to => {
+    if (to === join(dataDir({ home }), "memory", "office.md")) writeFileSync(join(folder, DATA_FOLDER, "memory", "office.md"), "cut");
+  });
+  assert.throws(() => importData(folder, { home, replace: true }), /incomplete for Memories.*Nothing was imported/);
+  assert.equal(readFileSync(local, "utf8"), "my memory");
+});
+
+test("a disk error after a partial import write leaves the original file in place", (t) => {
+  const source = fresh("partial-source"), home = fresh("partial-target");
+  const local = join(dataDir({ home }), "notes.md");
+  write(join(dataDir({ home: source }), "notes.md"), "from export");
+  write(local, "original");
+  const { folder } = exportData(fresh("partial-copy"), { home: source });
+  const put = fs.writeSync;
+  const mock = t.mock.method(fs, "writeSync", (fd, buffer, offset) => {
+    if (offset) throw new Error("disk full");
+    return put(fd, buffer, offset, 2);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => importData(folder, { home, replace: true }), /disk full.*Nothing was imported/); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(local, "utf8"), "original");
+  assert.deepEqual(readdirSync(dataDir({ home })), ["notes.md"]);
+});
+
+test("earlier exports can omit sizes or report sizes from before settings were transformed", () => {
+  const { folder, manifest } = exportData(fresh("earlier-sizes"), { home: machineA() });
+  for (const entry of manifest.categories) {
+    if (["providers", "config", "preferences", "browser-history"].includes(entry.id)) entry.bytes += 500;
+    else delete entry.bytes;
+  }
+  writeFileSync(join(folder, MANIFEST_NAME), JSON.stringify(manifest));
+  const { imported } = importData(folder, { home: fresh("earlier-target") });
+  assert.deepEqual(imported.map(({ id }) => id), manifest.categories.map(({ id }) => id));
 });
 
 test("transfer accepts the same UTF-8 byte-order mark as the settings stores", () => {
@@ -522,18 +589,14 @@ test("a failed import removes only its own files, including inside a folder it c
   write(join(source, ".edith", "notes.md"), "notes");
   const { folder } = exportData(fresh("concurrent-copy"), { home: source });
   const local = join(home, ".edith");
-  const copy = fs.copyFileSync;
-  const mock = t.mock.method(fs, "copyFileSync", (from, to, ...rest) => {
+  beforeImportCopy(t, to => {
     if (to === join(local, "notes.md")) {
       write(join(local, "memory", "first.md"), "local edit made during import");
       write(join(local, "memory", "third.md"), "new note");
       write(to, "existing notes");
     }
-    return copy(from, to, ...rest);
   });
-  syncBuiltinESMExports();
-  try { assert.throws(() => importData(folder, { home }), /import/i); }
-  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.throws(() => importData(folder, { home }), /import/i);
   assert.equal(readFileSync(join(local, "notes.md"), "utf8"), "existing notes");
   assert.equal(readFileSync(join(local, "memory", "first.md"), "utf8"), "local edit made during import");
   assert.equal(readFileSync(join(local, "memory", "third.md"), "utf8"), "new note");
@@ -546,44 +609,35 @@ test("rollback leaves a late arrival in place and identifies the backup that cou
   const notes = join(home, ".edith", "notes.md");
   write(notes, "original");
   const { folder } = exportData(fresh("late-copy"), { home: source });
-  const copy = fs.copyFileSync;
-  const mock = t.mock.method(fs, "copyFileSync", (from, to, ...rest) => {
-    write(to, "new file");
-    return copy(from, to, ...rest);
-  });
-  syncBuiltinESMExports();
+  beforeImportCopy(t, to => { if (to === notes) write(to, "new file"); });
   let failure;
   try { importData(folder, { home, replace: true }); }
   catch (error) { failure = error; }
-  finally { mock.mock.restore(); syncBuiltinESMExports(); }
   assert.equal(readFileSync(notes, "utf8"), "new file");
   assert.ok(failure.backup && failure.message.includes(failure.backup));
   assert.equal(readFileSync(join(failure.backup, "notes.md"), "utf8"), "original");
 });
 
-test("an import that fails partway puts the data back as it was", () => {
+test("an import that fails partway puts the data back as it was", (t) => {
   const { folder } = exportData(join(base, "export-fail"), { home: machineA(), version: "5.4.0" });
   const home = fresh("fail");
   write(join(home, ".edith", "memory", "local.md"), "mine\n");
   let caught;
-  const original = { copyFileSync: fs.copyFileSync };
-  fs.copyFileSync = (from, ...rest) => { if (/notebook\.md$/.test(from)) throw new Error("disk full"); return original.copyFileSync(from, ...rest); };
-  syncBuiltinESMExports();
+  beforeImportCopy(t, to => { if (/notebook\.md$/.test(to)) throw new Error("disk full"); });
   try { importData(folder, { home, replace: true }); } catch (error) { caught = error; }
-  finally { Object.assign(fs, original); syncBuiltinESMExports(); }
   assert.match(caught?.message ?? "", /The import failed \(disk full\)\. Nothing was imported; your data here is as it was\./);
   assert.deepEqual(readdirSync(join(home, ".edith")), ["memory"]);
   assert.deepEqual(readdirSync(join(home, ".edith", "memory")), ["local.md"]);
 });
 
-test("when a failed import cannot be undone, the message names the backup folder", () => {
+test("when a failed import cannot be undone, the message names the backup folder", (t) => {
   const { folder } = exportData(join(base, "export-fail-backup"), { home: machineA(), version: "5.4.0" });
   const home = fresh("fail-backup");
   write(join(home, ".edith", "memory", "local.md"), "mine\n");
   const messages = [];
-  const original = { copyFileSync: fs.copyFileSync, renameSync: fs.renameSync };
+  const original = { renameSync: fs.renameSync };
   let failed = false;
-  fs.copyFileSync = (from, ...rest) => { if (/notebook\.md$/.test(from)) { failed = true; throw new Error("disk full"); } return original.copyFileSync(from, ...rest); };
+  beforeImportCopy(t, to => { if (/notebook\.md$/.test(to)) { failed = true; throw new Error("disk full"); } });
   fs.renameSync = (...args) => { if (failed) throw new Error("busy"); return original.renameSync(...args); };
   syncBuiltinESMExports();
   let code;

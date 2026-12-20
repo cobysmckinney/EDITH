@@ -4,10 +4,12 @@
 // so its links are checked through the same feature hooks the dispatcher calls.
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
+import fs, { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 import { approvingUi } from "./helpers/agent-ui.js";
+import { askBefore } from "./helpers/approval-rules.js";
 
 const { workspace } = agentFixture("batch-ledger");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
@@ -24,9 +26,9 @@ beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
 
 // Runs one turn whose model makes the calls `next(state)` returns, one per
 // round, until it returns null. Returns the agent and every tool result.
-async function scripted(next) {
+async function scripted(next, ui = approvingUi()) {
   let step = 0, agent;
-  agent = createAgent(approvingUi(), { executeLlmCall: async () => {
+  agent = createAgent(ui, { executeLlmCall: async () => {
     const call = next(agent.sessionSnapshot().taskBatch, step);
     if (!call) return final();
     step++;
@@ -152,6 +154,93 @@ function proposedLedger(name) {
   assert.equal(interpreted.action, "batch_interpreted", JSON.stringify(interpreted));
   return { states, handlers, context, revision, source };
 }
+
+for (const existing of [true, false]) {
+  test(`batch_export preserves a file changed or created during approval (existing: ${existing})`, async () => {
+    const path = join(workspace, `approval-input-${existing}.csv`);
+    const output = join(workspace, `approval-output-${existing}.csv`);
+    writeFileSync(path, "id,item\na1,Printer\n");
+    if (existing) writeFileSync(output, "original");
+    await askBefore("batch_export");
+    const ui = approvingUi();
+    let request;
+    ui.confirmTool = async tool => {
+      if (tool.name === "batch_export") {
+        request = tool;
+        writeFileSync(output, "my edits");
+      }
+      return true;
+    };
+    const { agent, results } = await scripted((ledger, step) => [
+      ["batch_begin", { path, id_column: "id", method_version: "list-v1", parameters: "{}" }],
+      ["batch_export", { revision: ledger?.inputRevision, output_path: output, overwrite: true }],
+    ][step], ui);
+    await agent.quit();
+    assert.ok(request, "the save was reviewed");
+    assert.equal(readFileSync(output, "utf8"), "my edits");
+    assert.match(request.approval_text, existing ? /replace/i : /new CSV/i);
+    assert.equal(request.effect.undoable, existing ? "no" : "yes");
+    assert.equal(results[1].not_executed, true);
+    assert.match(results[1].error, /changed.*approval/);
+  });
+}
+
+test("batch_export refuses a competing writer without reporting a partial export", async t => {
+  const { handlers, revision, context } = proposedLedger("appeared");
+  const output = join(workspace, "concurrent.csv");
+  const conflict = t.mock.method(fs, "linkSync", () => {
+    writeFileSync(output, "other writer");
+    throw Object.assign(new Error("File exists"), { code: "EEXIST" });
+  });
+  syncBuiltinESMExports();
+  let result;
+  try { result = await handlers.batch_export({ revision, output_path: output }, context); }
+  finally { conflict.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /appeared/);
+  assert.equal(readFileSync(output, "utf8"), "other writer");
+});
+
+test("batch_export preserves the previous file if writing the results fails", async t => {
+  const { handlers, revision, context } = proposedLedger("no-space");
+  const output = join(workspace, "previous.csv");
+  writeFileSync(output, "previous results");
+  const write = fs.writeFileSync;
+  const failure = t.mock.method(fs, "writeFileSync", (fd, data, options) => {
+    if (!String(data).includes("ticket,decision,label,effect")) return write(fd, data, options);
+    write(fd, data.slice(0, 10), options);
+    throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+  });
+  syncBuiltinESMExports();
+  let result;
+  const args = { revision, output_path: output, overwrite: true };
+  try { result = await handlers.batch_export(args, context); }
+  finally { failure.mock.restore(); syncBuiltinESMExports(); }
+  assert.match(result.error, /Disk full/);
+  assert.equal(readFileSync(output, "utf8"), "previous results");
+  assert.equal(fs.readdirSync(workspace).some(name => name.startsWith(".previous.csv.")), false);
+  assert.equal((await handlers.batch_export(args, context)).action, "batch_exported");
+  assert.match(readFileSync(output, "utf8"), /ticket,decision,label,effect/);
+});
+
+test("batch_export checks protected targets and missing folders before approval and in the handler", async () => {
+  const { handlers, revision, context, states } = proposedLedger("protected");
+  const targets = [
+    [join(CONFIG_DIR, "sessions", "private.csv"), /private|user-managed/i],
+    [join(workspace, "does-not-exist", "report.csv"), /folder|directory/i],
+  ];
+  if (process.platform === "win32") targets.push([join(workspace, "notes.txt:report.csv"), /data stream/i]);
+  for (const [output_path, reason] of targets) {
+    const args = { revision, output_path };
+    const result = await handlers.batch_export(args, context);
+    assert.equal(result.not_executed, true);
+    assert.match(result.error, reason);
+    assert.equal(existsSync(output_path), false);
+    const before = await features.assessFeatureTool({ name: "batch_export", args }, { ...context, featureStates: states });
+    assert.equal(before.blocked.not_executed, true);
+    assert.match(before.blocked.error, reason);
+  }
+});
 
 // What the dispatcher does around one mutating call: prepare, begin the
 // task-evidence action, bind, check before the handler, record the outcome.

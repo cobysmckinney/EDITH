@@ -151,6 +151,19 @@ function walk(root, { includeDirectories = false, onFile, onDirectory, deadline,
   return outcome;
 }
 
+// Keep the match in view even on a single-line file. If the match itself
+// is wider than the excerpt, show its beginning.
+function searchExcerpt(line, match) {
+  const width = 400;
+  if (line.length <= width) return line;
+  const before = Math.max(0, Math.floor((width - match[0].length) / 2));
+  let start = Math.max(0, Math.min(match.index - before, line.length - width));
+  let end = start + width;
+  if (start > 0 && (line.charCodeAt(start) & 0xfc00) === 0xdc00) start--;
+  if ((line.charCodeAt(end - 1) & 0xfc00) === 0xd800) end++;
+  return (start ? "..." : "") + line.slice(start, end) + (end < line.length ? "..." : "");
+}
+
 export function searchFilesTool(args = {}) {
   const pattern = args.pattern;
   const rootPath = resolveAbsPath(args.path || ".");
@@ -220,22 +233,24 @@ export function searchFilesTool(args = {}) {
       return undefined;
     }
 
-    const lines = content.split(/\r?\n/);
-    for (let index = 0; index < lines.length; index++) {
+    // Walk one line at a time, including the empty line after a final LF.
+    let start = 0;
+    for (let number = 1; ; number++) {
       if (Date.now() > deadline) {
         stopReason = `Search stopped at the ${SEARCH_BUDGET_LABEL} time budget; results are partial.`;
         return false;
       }
-      if (!regex.test(lines[index])) continue;
-      matches.push({
-        file: fullPath,
-        line: index + 1,
-        text: lines[index].length > 400 ? `${lines[index].slice(0, 400)}...` : lines[index],
-      });
+      const lf = content.indexOf("\n", start);
+      const end = lf < 0 ? content.length : content[lf - 1] === "\r" ? lf - 1 : lf;
+      const line = content.slice(start, end);
+      const match = regex.exec(line);
+      if (match) matches.push({ file: fullPath, line: number, text: searchExcerpt(line, match) });
       if (matches.length >= maxResults) {
         stopReason = `Stopped at ${maxResults} matches (max_results cap).`;
         return false;
       }
+      if (lf < 0) break;
+      start = lf + 1;
     }
     return undefined;
   };

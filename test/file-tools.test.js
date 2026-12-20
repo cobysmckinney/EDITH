@@ -49,6 +49,32 @@ function failing(code) {
 }
 const leftovers = (directory) => readdirSync(directory).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name));
 
+test("replacing a document checks its revision in bounded reads, including short reads", async t => {
+  const { replaceableFile } = await import("../src/file-destination.js");
+  const target = join(folder("revision"), "original.csv");
+  const bytes = crypto.randomBytes(300_123);
+  writeFileSync(target, bytes);
+  const read = fs.readSync;
+  const readAll = fs.readFileSync;
+  const restoreAll = mockFs(t, "readFileSync", (path, ...args) => {
+    if (path === target) throw new Error("read the whole target");
+    return readAll(path, ...args);
+  });
+  let largest = 0;
+  const restoreRead = mockFs(t, "readSync", (fd, data, offset, length, position) => {
+    largest = Math.max(largest, data.byteLength);
+    return read(fd, data, offset, Math.min(length, 1987), position);
+  });
+  try {
+    const { previous } = replaceableFile(target, { protectionOf: () => "", isKind: () => true });
+    assert.equal(previous.revision, crypto.createHash("sha256").update(bytes).digest("hex"));
+    writeFileSync(target, Buffer.alloc(bytes.length, 1));
+    assert.throws(() => atomicWriteFile(target, "updated", previous), /changed during edit/);
+    assert.ok(largest > 0 && largest <= 64 * 1024);
+  } finally { restoreRead(); restoreAll(); }
+  assert.ok(readFileSync(target).equals(Buffer.alloc(bytes.length, 1)));
+});
+
 // --- New files where hard links are unavailable (exFAT, FAT32) ---------------
 
 // Windows reports a refused hard link on FAT volumes as EISDIR; other systems
@@ -266,6 +292,24 @@ test("binary files alone do not make a text search incomplete, and a clean tree 
   assert.match(withBinary.note, /1 binary file \(extract_document reads PDF and Office files\)/);
 });
 
+test("search_files shows the match on wide lines and keeps Unicode and line boundaries intact", () => {
+  const padding = "🎧".repeat(500);
+  const path = file("wide.txt", ["", "needle" + padding, padding + "needle" + padding, padding + "needle", "short needle", ""].join("\r\n"));
+  const result = searchFilesTool({ path, pattern: "NEEDLE" });
+  assert.deepEqual(result.matches.map(match => match.line), [2, 3, 4, 5]);
+  const excerpts = result.matches.map(match => match.text);
+  for (const text of excerpts) {
+    assert.ok(text.includes("needle"));
+    assert.ok(text.isWellFormed() && text.length <= 408);
+  }
+  assert.ok(excerpts[0].startsWith("needle") && excerpts[0].endsWith("..."));
+  assert.ok(excerpts[1].startsWith("...") && excerpts[1].endsWith("..."));
+  assert.ok(excerpts[2].startsWith("...") && excerpts[2].endsWith("needle"));
+  assert.equal(excerpts[3], "short needle");
+  assert.deepEqual(searchFilesTool({ path, pattern: "^$" }).matches.map(match => match.line), [1, 6]);
+  assert.deepEqual(searchFilesTool({ path: file("lone-cr.txt", "needle\r"), pattern: "\\r$" }).matches.map(match => match.text), ["needle\r"]);
+});
+
 test("search_files reads a large file that is named as the path, and says why it cannot search a file", () => {
   const root = project();
   const log = searchFilesTool({ path: join(root, "server.log"), pattern: "needle" });
@@ -436,6 +480,18 @@ test("a failed attachment removes only the new, incomplete copy", (t) => {
   assert.equal(readFileSync(existing.path, "utf8"), "kept");
 });
 
+test("a large text attachment is described without reading it all, even for a CSV", t => {
+  const short = storeAttachmentFromBytes("unicode.txt", Buffer.from("頁".repeat(20_000)));
+  assert.match(describeAttachments([short]), /Contents of unicode\.txt/);
+  const csv = storeAttachmentFromBytes("wide.csv", Buffer.from("col1,col2\n".repeat(10_000)));
+  const reads = spyOnFs(t, "readFileSync");
+  try {
+    const listing = describeAttachments([csv]);
+    assert.match(listing, /Large text file.*read_file or extract_document/);
+    assert.equal(reads.spy.mock.callCount(), 0);
+  } finally { reads.restore(); }
+});
+
 test("attachments keep names written in other scripts, so different files stay different", () => {
   const source = folder("attach");
   const originals = ["季度报告.xlsx", "预算.xlsx", "отчёт.docx", "résumé final.pdf", "re\u0301sume\u0301 (2).pdf", "दस्तावेज़.txt"];
@@ -514,6 +570,30 @@ test("read_file pages below the result budget with exact next_start, and accepts
   assert.equal(readFileTool({}).error, "read_file needs a path.");
 });
 
+test("read_file pages across index blocks with mixed line endings, trailing newlines and empty files", () => {
+  const lines = Array.from({ length: 4096 }, (_, i) => i % 3 === 0 ? "\n" : i + " 🚀\r\n");
+  for (const tail of ["", "last", "\n"]) {
+    const path = file("blocks-" + tail.length + (tail ? tail.charCodeAt(0) : 0) + ".txt", lines.join("") + tail);
+    const expected = tail ? [...lines, tail] : lines;
+    for (const start of [1, 255, 256, 257, 512, 513, 4096, 4097]) {
+      const page = readFileTool({ path, start_line: start, max_lines: 301 });
+      assert.equal(page.total_lines, expected.length);
+      if (start > expected.length) assert.match(page.error, /past the end/);
+      else {
+        assert.equal(page.content, expected.slice(start - 1, start + 300).join(""));
+        assert.equal(page.eol, "mixed");
+      }
+    }
+  }
+  const empty = readFileTool({ path: file("empty-index.txt", "") });
+  assert.deepEqual([empty.content, empty.returned_lines, empty.total_lines, empty.eol], ["", 1, 1, "none"]);
+  const huge = file("long-unicode.txt", "a".repeat(READ_MAX_CHARS - 1) + "🚀\nend");
+  const page = readFileTool({ path: huge });
+  assert.ok(page.content.isWellFormed());
+  assert.equal(page.next_start, 2);
+  assert.equal(readFileTool({ path: huge, start_line: 2 }).content, "end");
+});
+
 test("read_file reuses its line index until the file changes", (t) => {
   const path = file("cached.txt", "a\nb\n");
   readFileTool({ path });
@@ -524,6 +604,21 @@ test("read_file reuses its line index until the file changes", (t) => {
   } finally { reads.restore(); }
   writeFileSync(path, "a\nchanged and longer\n");
   assert.equal(readFileTool({ path, start_line: 2 }).content, "changed and longer\n");
+});
+
+test("read_file reuses a large file's index across pages within a shared size limit", (t) => {
+  // Four 8.1 MB files exceed the total, even though the cache normally keeps four.
+  const content = ("x".repeat(99) + "\n").repeat(81_000);
+  const paths = [0, 1, 2, 3].map(i => file(`paged-${i}.log`, content));
+  const page = path => readFileTool({ path, start_line: 60_000, max_lines: 1 });
+  for (const path of paths) assert.equal(page(path).content, content.slice(0, 100));
+  const reads = spyOnFs(t, "readFileSync");
+  try {
+    assert.equal(page(paths[1]).content, content.slice(0, 100));
+    assert.equal(reads.spy.mock.callCount(), 0, "the second large file still fits");
+    assert.equal(page(paths[0]).content, content.slice(0, 100));
+    assert.equal(reads.spy.mock.callCount(), 1, "only the oldest file was evicted");
+  } finally { reads.restore(); }
 });
 
 // 9 and 10. find_files runs in the worker; searches stop before the kill timer.
@@ -913,6 +1008,23 @@ test("atomicWriteFile reports the original failure, not a cleanup error", (t) =>
     assert.throws(() => atomicWriteFile(target, "x"), /disk full/);
   } finally { restoreUnlink(); restoreWrite(); }
   for (const name of readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name))) rmSync(join(workspace, name));
+});
+
+test("atomicWriteFile closes the temporary file once when closing it fails", (t) => {
+  const target = join(workspace, "close-fails.txt");
+  const close = fs.closeSync;
+  const closed = [];
+  // A failed close has still released the descriptor; closing the number
+  // again could close a file something else has opened since.
+  const restore = mockFs(t, "closeSync", (fd) => {
+    closed.push(fd);
+    close(fd);
+    if (closed.length === 1) { const error = new Error("network share lost"); error.code = "EIO"; throw error; }
+  });
+  try { assert.throws(() => atomicWriteFile(target, "x"), /network share lost/); } finally { restore(); }
+  assert.equal(closed.length, 1, `closeSync calls: ${closed.join(", ")}`);
+  assert.equal(existsSync(target), false);
+  assert.deepEqual(readdirSync(workspace).filter((name) => /^\.close-fails\.txt\..+\.tmp$/.test(name)), []);
 });
 
 // 16. Attachment notes point to extract_document.

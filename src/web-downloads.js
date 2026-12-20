@@ -1,10 +1,11 @@
 // Documents web_fetch cannot show as text (PDF, Office files, CSV) are saved
-// under ~/.edith/downloads so extract_document can read them. The folder is
+// in the downloads folder so extract_document can read them. The folder is
 // bounded: the oldest files are removed past a file count or total size.
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, utimesSync } from "node:fs";
 import { extname, join } from "node:path";
 import { DOWNLOADS_DIR } from "./constants.js";
+import { writeAll, writeExclusiveFile } from "./file-writes.js";
 
 const MAX_DOWNLOAD_FILES = 40;
 const MAX_DOWNLOADS_TOTAL_BYTES = 250_000_000;
@@ -53,14 +54,20 @@ export function sanitizeFilename(name, extension) {
   return `${stem || "download"}${extension}`;
 }
 
-function pruneDownloads(dir, keep) {
-  const files = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile())
-    .map((entry) => { const path = join(dir, entry.name); const stats = statSync(path); return { path, size: stats.size, mtime: stats.mtimeMs }; })
-    .sort((a, b) => b.mtime - a.mtime);
-  let total = 0;
+function pruneDownloads(dir, keep, total) {
+  // Count the new download first, even if the clock went back or several
+  // downloads have the same timestamp.
+  const files = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (path === keep || !entry.isFile()) continue;
+    const stats = lstatSync(path, { throwIfNoEntry: false });
+    if (stats?.isFile()) files.push({ path, size: stats.size, mtime: stats.mtimeMs });
+  }
+  files.sort((a, b) => b.mtime - a.mtime || a.path.localeCompare(b.path));
   files.forEach((file, index) => {
     total += file.size;
-    if (file.path !== keep && (index >= MAX_DOWNLOAD_FILES || total > MAX_DOWNLOADS_TOTAL_BYTES)) {
+    if (index + 1 >= MAX_DOWNLOAD_FILES || total > MAX_DOWNLOADS_TOTAL_BYTES) {
       try { unlinkSync(file.path); } catch {}
     }
   });
@@ -72,9 +79,20 @@ export function saveDocument(bytes, { url, disposition = "", extension, dir = DO
   mkdirSync(dir, { recursive: true });
   const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
   const name = sanitizeFilename(dispositionFilename(disposition) || urlFilename(url), extension);
-  const path = join(dir, `${digest}-${name}`);
-  if (existsSync(path)) { const now = new Date(); utimesSync(path, now, now); }
-  else writeFileSync(path, bytes, { mode: 0o600 });
-  pruneDownloads(dir, path);
-  return path;
+  for (let copy = 0; ; copy++) {
+    const path = join(dir, copy ? `${digest}-${copy}-${name}` : `${digest}-${name}`);
+    const stats = lstatSync(path, { throwIfNoEntry: false });
+    if (stats) {
+      // A previous download may have been edited or interrupted. Preserve
+      // it and use another name unless the bytes actually match.
+      if (!stats.isFile() || stats.size !== bytes.length || !readFileSync(path).equals(bytes)) continue;
+      const now = new Date();
+      utimesSync(path, now, now);
+    } else {
+      try { writeExclusiveFile(path, fd => writeAll(fd, bytes)); }
+      catch (error) { if (error.code === "EEXIST") continue; throw error; }
+    }
+    pruneDownloads(dir, path, bytes.length);
+    return path;
+  }
 }

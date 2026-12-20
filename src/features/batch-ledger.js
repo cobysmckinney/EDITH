@@ -14,10 +14,11 @@
 // Every handler either changes the ledger completely or reports a mismatch
 // with nothing changed. The ledger belongs to the conversation's task: a new
 // task starts without one and a resumed session keeps it only for its task.
-import { lstatSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { isAbsolute, dirname, extname, parse } from "node:path";
-import { resolveAbsPath, canonicalPath } from "../paths.js";
+import { resolveAbsPath, canonicalPath, describeProtection } from "../paths.js";
+import { destinationRefusal, rememberDestination, replaceableFile, writeDocumentBytes, writeFailureMessage } from "../file-destination.js";
 import { collectCsvBatch } from "../document-extraction.js";
 import { createBatch, resumeBatch, interpretBatch, accountBatch, validateBatch, reconcileBatchEffect, bindBatchSource, LINKED_TOOLS } from "./batch-accounting.js";
 
@@ -195,43 +196,85 @@ const handlers = {
   },
   // Writes the rows' results to a CSV file under the normal approval. The
   // counts in its result are batch_report's, from the same ledger.
-  batch_export(args, context) {
-    let writing = false;
+  async batch_export(args, context) {
     try {
       const { ledger } = context.state;
-      if (!ledger || !args || Object.keys(args).some(key => !EXPORT_KEYS.includes(key)) || args.revision !== ledger.inputRevision) throw new Error('Batch revision mismatch.');
-      if (args.overwrite !== undefined && typeof args.overwrite !== 'boolean') throw new Error('Invalid overwrite.');
-      const source = sourceArgs({}, ledger);
+      const { source, target, existing } = exportPlan(args, ledger);
       resumeBatch(ledger, batchInput(source, context));
-      const target = exportTarget(args.output_path, source.path, args.overwrite === true);
+      const destination = exportDestination({ target, existing });
+      const changed = destinationRefusal(args, destination);
+      if (changed) throw new Error(changed);
       context.signal.throwIfAborted();
-      writing = true;
-      writeFileSync(target, resultsCsv(ledger), { encoding: 'utf8', flag: args.overwrite === true ? 'w' : 'wx' });
+      try { await writeDocumentBytes(destination.writePath, resultsCsv(ledger), destination.previous, context.signal); }
+      catch (error) {
+        if (context.signal.aborted) throw error;
+        const message = writeFailureMessage(error, { path: target, replacing: existing,
+          busy: `Could not replace ${target}. Close it in the other program and try again.` });
+        // An exclusive install can fail during cleanup after a new file was
+        // linked. Avoid promising that nothing reached disk in that case.
+        if (!existing && !['EEXIST', 'ENOENT'].includes(error.code)) {
+          return { error: `${message} Check ${target} before trying again.`, outcome_unknown: true };
+        }
+        return { error: message, not_executed: true };
+      }
       return { action: 'batch_exported', path: target, rows: ledger.rows.length, batch_id: ledger.batchId, revision: ledger.inputRevision,
         counts: accountBatch(ledger) };
     } catch (error) {
-      const refused = refusal(error, context, 'Results not exported');
-      return writing ? { error: `${error.message} The results file may be incomplete.` } : { ...refused, not_executed: true };
+      return { ...refusal(error, context, 'Results not exported'), not_executed: true };
     }
   },
 };
 
 const EXPORT_KEYS = ['revision', 'output_path', 'overwrite'];
 
+function exportPlan(args, ledger) {
+  if (!ledger || !args || Object.keys(args).some(key => !EXPORT_KEYS.includes(key)) || args.revision !== ledger.inputRevision) throw new Error('Batch revision mismatch.');
+  const source = sourceArgs({}, ledger);
+  return { source, ...exportTarget(args, source.path) };
+}
+
 // Where batch_export may write: a .csv path that is not the source, has no
 // symbolic link on the way, and is a new file unless overwrite is given (and
 // then a plain, unshared one).
-function exportTarget(value, sourcePath, overwrite) {
+function exportTarget({ output_path: value, overwrite }, sourcePath) {
+  if (overwrite !== undefined && typeof overwrite !== 'boolean') throw new Error('Invalid overwrite.');
   if (typeof value !== 'string' || !value.trim() || value.length > 4096 || /[\x00-\x1f\x7f]/.test(value) ||
       extname(value).toLowerCase() !== '.csv') throw new Error('output_path must be a .csv file path.');
   const target = resolveAbsPath(value);
-  if (canonicalPath(target) === canonicalPath(resolveAbsPath(sourcePath))) throw new Error('output_path must not be the source CSV.');
+  const protection = describeProtection(target);
+  if (protection) throw new Error(protection);
+  if (sourcePath && canonicalPath(target) === canonicalPath(resolveAbsPath(sourcePath))) throw new Error('output_path must not be the source CSV.');
   if (pathHasSymlink(target)) throw new Error('output_path contains a symbolic link.');
   let stats = null;
   try { stats = lstatSync(target); } catch (err) { if (err.code !== 'ENOENT') throw err; }
   if (stats && (!stats.isFile() || stats.nlink !== 1)) throw new Error('output_path is not a plain file.');
   if (stats && !overwrite) throw new Error('output_path exists; pass overwrite: true to replace it.');
-  return target;
+  if (!stats && !existsSync(dirname(target))) throw new Error('The output folder does not exist.');
+  return { target, existing: Boolean(stats) };
+}
+
+function exportDestination({ target, existing }) {
+  if (!existing) return { writePath: target, previous: null };
+  return replaceableFile(target, { protectionOf: describeProtection, isKind: path => extname(path).toLowerCase() === '.csv',
+    extension: '.csv', refuse: message => { throw new Error(message); } });
+}
+
+// Check the bound source and target before asking, without reading the
+// destination twice. Only an actual prompt needs to remember its revision.
+function assessExport(args, context) {
+  try { exportPlan(args, context.featureStates?.['batch-ledger']?.ledger); return null; }
+  catch (error) { return { blocked: { ...refusal(error, context, 'Results not exported'), not_executed: true } }; }
+}
+
+function exportApproval(args) {
+  rememberDestination(args, null);
+  const plan = exportTarget(args);
+  rememberDestination(args, exportDestination(plan));
+  const action = plan.existing ? "Replace the existing file with the batch results" : "Save the batch results as a new CSV file";
+  return { approval_text: `${action} at ${plan.target}.`,
+    effect: { kind: plan.existing ? "replace_file" : "create_file", what: action, where: plan.target,
+      undo: plan.existing ? "Orion cannot restore the previous contents" : "Delete the file to undo this",
+      undoable: plan.existing ? "no" : "yes" } };
 }
 
 // A cell that a spreadsheet would read as a formula starts with a quote.
@@ -331,6 +374,8 @@ const definitions = [
   name, description, parameters: { type: 'object', properties, required, additionalProperties: false },
 }, subagents: false }));
 
+definitions.find(definition => definition.function.name === "batch_export").approvalDetail = exportApproval;
+
 // The batch_link a browser or Microsoft 365 call may carry.
 const actionLink = (what) => ({ type: "string", description: `Optional JSON {"revision","row_id"} naming one proposed batch row this ${what} carries out; its recorded outcome (applied, or unknown when it may not have happened) marks the row. Only on calls that change something. Does not grant approval.` });
 
@@ -344,6 +389,7 @@ export default {
   },
   definitions,
   readOnly: ['batch_begin', 'batch_interpret', 'batch_read', 'batch_report'],
+  assess: { batch_export: assessExport },
   handlers,
   // Read by the dispatch hooks only: the tool's own code never sees them.
   parameters: {

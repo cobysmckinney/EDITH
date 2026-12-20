@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { readEnv } from "./env-names.js";
 import { constants as fsConstants, closeSync, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { removeTreeSync } from "./core/remove-tree.js";
+import { copyFileInto, writeExclusiveFile } from "./file-writes.js";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -170,6 +171,7 @@ function localPaths(category) {
 // walk for an import preview. Never follow a link in either direction.
 function transferTree(source, destination = null, copied = null, visitFile = null) {
   let files = 0, bytes = 0, links = 0;
+  let buffer;
   function visit(from, to) {
     const stats = lstatSync(from);
     if (stats.isSymbolicLink()) { links++; return; }
@@ -192,9 +194,15 @@ function transferTree(source, destination = null, copied = null, visitFile = nul
       }
     } else if (stats.isFile()) {
       visitFile?.(from);
-      if (to) {
+      if (to && copied) {
+        // Keep the output descriptor so even a mid-copy failure can remove
+        // our partial file without touching a concurrent writer's file.
+        buffer ??= Buffer.allocUnsafe(64 * 1024);
+        writeExclusiveFile(to, fd => copyFileInto(fd, from, buffer), stats.mode & 0o777);
+        bytes += rememberCopy(to, copied);
+      } else if (to) {
         copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
-        bytes += copied ? rememberCopy(to, copied) : lstatSync(to).size;
+        bytes += lstatSync(to).size;
       } else bytes += stats.size;
       files++;
     }
@@ -334,11 +342,14 @@ export function readExport(folder) {
 }
 
 // A source can change between the preview and the copy. Check both.
-// Old manifests may not have file counts. No export contains links.
-function checkTransferred(exported, category, { files, links }) {
-  const expected = exported.manifest.categories.find((item) => item?.id === category.id)?.files;
-  if (links || !files || (Number.isSafeInteger(expected) && files < expected)) {
-    throw new Error(`The export is incomplete for ${category.label}.`);
+// Old exports can omit counts or give the original sizes of settings
+// before keys were stripped and portable values were serialized. Compare
+// sizes only for categories that have always been copied byte for byte.
+function checkTransferred(exported, category, { files, bytes, links }) {
+  const expected = exported.manifest.categories.find((item) => item?.id === category.id);
+  const short = !category.keys && !category.portable && Number.isSafeInteger(expected?.bytes) && bytes < expected.bytes;
+  if (links || !files || short || (Number.isSafeInteger(expected?.files) && files < expected.files)) {
+    throw Object.assign(new Error(`The export is incomplete for ${category.label}.`), { code: "EINCOMPLETE" });
   }
 }
 
@@ -350,6 +361,7 @@ function checkImportSource(exported, category, now, values) {
     checkTransferred(exported, category, transferTree(from));
   } else {
     if (!stats.isFile()) throw new Error("Not a file.");
+    checkTransferred(exported, category, { files: 1, bytes: stats.size });
     if (category.portable) {
       const value = category.portable(readText(from), now.getTime());
       values?.set(category.id, value);
@@ -373,8 +385,9 @@ function planImport(folder, home, now, values) {
   if (Array.isArray(omissions) && omissions.includes(KEYS_UNAVAILABLE)) unusable.push(KEYS_UNAVAILABLE);
   for (const category of exported.categories) {
     try { checkImportSource(exported, category, now, values); }
-    catch {
-      const reason = category.directory ? "the folder in the export is incomplete, unreadable or contains links" : "the file in the export could not be read";
+    catch (error) {
+      const reason = category.directory ? "the folder in the export is incomplete, unreadable or contains links"
+        : error.code === "EINCOMPLETE" ? "the file in the export is incomplete" : "the file in the export could not be read";
       unusable.push(`${category.label}: not imported (${reason}).`);
       continue;
     }
@@ -463,14 +476,15 @@ function undoImport(target, backup, copied, movedAside) {
 
 function importCategory(preview, category, target, values, copied) {
   const to = join(target, category.path);
+  const definition = CATEGORIES.find((entry) => entry.id === category.id);
   if (!values.has(category.id)) {
     const from = join(preview.folder, preview.contentFolder, category.path);
-    checkTransferred(preview, category, transferTree(from, to, copied));
+    checkTransferred(preview, definition, transferTree(from, to, copied));
     return;
   }
   const paths = localPaths(category).map((path) => join(target, path));
   if (paths.some((path) => lstatSync(path, { throwIfNoEntry: false }))) throw new Error(`${category.label} changed during import.`);
-  CATEGORIES.find((entry) => entry.id === category.id).restore(values.get(category.id), to);
+  definition.restore(values.get(category.id), to);
   for (const path of paths) if (existsSync(path)) rememberCopy(path, copied);
 }
 

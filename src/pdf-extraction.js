@@ -1,5 +1,6 @@
 // PDF.js runs in a bounded worker; the host retains source hashes and handles.
 import { Worker } from 'node:worker_threads';
+import { workerStop } from './worker-stop.js';
 
 const MAX_WORKER_RESULT = 1_000_000;
 const PDF_WORKER = new URL('./pdf-worker.js', import.meta.url);
@@ -22,14 +23,14 @@ export function runPdfWorker(bytes, signal, timeoutMs, { workerUrl = PDF_WORKER 
       reject(new Error('PDF worker unavailable.'));
       return;
     }
+    const stop = workerStop(worker);
     let settled = false;
     const finish = (error, result) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', cancel);
-      // terminate() is asynchronous; attach rejection handler so late exits never leak.
-      void worker.terminate().catch(() => {});
+      stop();
       if (error) reject(error);
       else resolve(result);
     };

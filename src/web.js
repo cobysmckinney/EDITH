@@ -487,12 +487,17 @@ export function pagePassages(text) {
     const body = text.slice(start, end);
     if (body.trim()) passages.push({ start, end, text: body, heading });
   };
-  for (const match of text.matchAll(/\S[\s\S]*?(?=\n[ \t]*\n|$)/g)) {
+  // Keep the original line endings so the offsets still address the page
+  // returned by a later fetch with start.
+  for (const match of text.matchAll(/\S[\s\S]*?(?=\r?\n[ \t]*\r?\n|$)/g)) {
     const start = match.index, end = start + match[0].length;
-    if (/^#{1,6}\s/.test(match[0]) && !match[0].includes("\n")) {
-      heading = match[0].replace(/^#+\s*/, "").trim().slice(0, 120);
-      pending ??= start;
-      continue;
+    const title = /^#{1,6}[ \t]+([^\r\n]*)/.exec(match[0]);
+    if (title) {
+      heading = title[1].trim().slice(0, 120);
+      if (title[0].length === match[0].length) {
+        pending ??= start;
+        continue;
+      }
     }
     let from = pending ?? start;
     pending = null;
@@ -522,7 +527,7 @@ export function matchingPassages(text, query, maxChars) {
   const close = ranked.filter((entry) => entry.score >= ranked[0].score * PASSAGE_MIN_SHARE).slice(0, MAX_PASSAGES);
   for (const { item } of close) {
     const part = `[characters ${item.start}-${item.end}${item.heading ? `, under "${item.heading}"` : ""}]\n${item.text.trim()}`;
-    if (used + part.length > maxChars) { if (parts.length) break; parts.push(part.slice(0, maxChars)); used = maxChars; break; }
+    if (used + part.length > maxChars) { if (parts.length) break; parts.push(part.slice(0, maxChars)); break; }
     parts.push(part);
     used += part.length + 2;
   }
