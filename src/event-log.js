@@ -1,4 +1,4 @@
-// Persistent, metadata-only event log in ~/.edith/logs. One JSON object per
+// Persistent, metadata-only event log in the data folder. One JSON object per
 // line, one file per day. Entries arrive already sanitized by
 // diagnostics.js; nothing here ever sees conversation or page content.
 import { readEnv } from "./env-names.js";
@@ -17,6 +17,8 @@ const FILE_PATTERN = /^events-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const PRUNE_EVERY_APPENDS = 1_000;
 let preparedDay = null;
 let appendsSincePrune = 0;
+let dayBytes = 0;
+let capped = false;
 
 // A failed write never turns the log off (antivirus or the indexer can hold
 // the file for a moment, for days on end in a long-running desktop). The
@@ -35,7 +37,7 @@ let retryAt = 0;
 
 // The test runner sets NODE_TEST_CONTEXT; tests opt in with ORION_LOG=1 (or
 // EDITH_LOG=1) so a
-// test run never writes into the developer's real ~/.edith.
+// test run never writes into the developer's own data folder.
 export function eventLogEnabled(env = process.env) {
   const chosen = readEnv(env, "LOG");
   if (chosen === "0") return false;
@@ -57,25 +59,34 @@ function logFiles() {
 
 // Oldest files go first: anything past the retention window, then more until
 // the directory is back under its size cap.
-function pruneEventLogs(now = Date.now()) {
+function pruneEventLogs(activeDay, incoming) {
   const files = logFiles().map((name) => {
     const path = join(LOG_DIR, name);
     let size = 0;
     try { size = statSync(path).size; } catch {}
-    return { name, path, size, day: Date.parse(FILE_PATTERN.exec(name)[1]) };
+    return { path, size, day: FILE_PATTERN.exec(name)[1] };
   });
-  let total = files.reduce((sum, file) => sum + file.size, 0);
-  const cutoff = now - RETENTION_DAYS * 86_400_000;
+  let total = files.reduce((sum, file) => sum + file.size, incoming);
+  const cutoff = Date.now() - RETENTION_DAYS * 86_400_000;
   for (const file of files) {
-    if (file.day >= cutoff && total <= MAX_TOTAL_BYTES) break;
-    try { unlinkSync(file.path); total -= file.size; } catch {}
+    if (file.day === activeDay) continue;
+    if (Date.parse(file.day) >= cutoff && total <= MAX_TOTAL_BYTES) break;
+    try { unlinkSync(file.path); }
+    catch (error) {
+      // Another process pruning the same file also made room. A busy file
+      // can wait for the next pass rather than costing a newer day's log.
+      if (error.code !== "ENOENT") break;
+    }
+    total -= file.size;
   }
+  return files.find(file => file.day === activeDay)?.size ?? 0;
 }
 
-function prepare(day) {
+function prepare(day, incoming = 0) {
   mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(LOG_DIR, 0o700);
-  pruneEventLogs();
+  dayBytes = pruneEventLogs(day, incoming);
+  capped = dayBytes >= MAX_TOTAL_BYTES;
   preparedDay = day;
   appendsSincePrune = 0;
 }
@@ -83,13 +94,13 @@ function prepare(day) {
 // Logging must never break the agent: a failure is counted and retried.
 // True while this process's diagnostic events also reach the file log.
 export function eventLogWriting() {
-  return !failing && eventLogEnabled();
+  return !failing && !capped && eventLogEnabled();
 }
 
 // Counts only: how often writing failed since this process started, how
 // many lines were dropped while it failed, and whether it fails now.
 export function eventLogHealth() {
-  return { write_failures: writeFailures, dropped_lines: droppedLines, waiting_lines: buffered.length, failing };
+  return { write_failures: writeFailures, dropped_lines: droppedLines, waiting_lines: buffered.length, failing, capped };
 }
 
 // Lines wait here briefly and are written together: one file append for the
@@ -116,8 +127,18 @@ export function flushEventLog({ retry = false } = {}) {
   // Lines that waited through a failure go to the file of the first one's day.
   const day = dayOf(bufferedAt);
   try {
-    if (day !== preparedDay || appendsSincePrune >= PRUNE_EVERY_APPENDS) prepare(day);
-    retryWhileBusy(() => appendFileSync(eventLogPath(bufferedAt), buffered.join(""), { mode: 0o600 }));
+    const text = buffered.join("");
+    const bytes = Buffer.byteLength(text);
+    if (day !== preparedDay || appendsSincePrune >= PRUNE_EVERY_APPENDS) prepare(day, bytes);
+    // A single very busy day can fill the whole allowance. Keep that day's
+    // log intact and include this process's recent events in debug packs.
+    if (capped || dayBytes + bytes > MAX_TOTAL_BYTES) {
+      capped = true;
+      droppedLines += buffered.length;
+    } else {
+      retryWhileBusy(() => appendFileSync(eventLogPath(bufferedAt), text, { mode: 0o600 }));
+      dayBytes += bytes;
+    }
   } catch {
     writeFailed();
     return;
@@ -154,8 +175,8 @@ function scheduleTimer(delay) {
 export function appendEventLine(entry) {
   if (!eventLogEnabled()) return;
   let line;
-  try { line = JSON.stringify(entry); } catch { return; }
-  if (line.length > MAX_LINE_CHARS) return;
+  try { line = JSON.stringify(entry); } catch { droppedLines++; return; }
+  if (!line || line.length > MAX_LINE_CHARS) { droppedLines++; return; }
   const now = new Date();
   // One file per day: lines from before midnight go to their own day's file.
   if (buffered.length && !failing && dayOf(now) !== dayOf(bufferedAt)) flushEventLog();
@@ -174,32 +195,41 @@ function tailLines(path, maxBytes) {
     const size = fstatSync(fd).size;
     const length = Math.min(size, maxBytes);
     const buffer = Buffer.alloc(length);
-    readSync(fd, buffer, 0, length, size - length);
-    const lines = buffer.toString("utf8").split("\n");
+    let bytes = 0;
+    while (bytes < length) {
+      const read = readSync(fd, buffer, bytes, length - bytes, size - length + bytes);
+      if (!read) break;
+      bytes += read;
+    }
+    const lines = buffer.toString("utf8", 0, bytes).split("\n");
     if (length < size) lines.shift();
-    return lines.filter(Boolean);
+    return { lines, bytes };
   } finally { closeSync(fd); }
 }
 
 // The newest `limit` events across the most recent log files. Reads only the
 // tail of each file, newest first, so a heavy day cannot exhaust memory.
-export function readRecentEvents(limit = 400) {
+export function readRecentEvents(limit = 400, { run } = {}) {
   flushEventLog();
-  const perFile = [];
-  let count = 0;
-  let budget = limit * (MAX_LINE_CHARS + 1);
+  const events = [];
+  // An unclean exit needs only ten names, but other processes can have
+  // logged hundreds of events since. Search the normal pack's byte window.
+  let budget = (run ? Math.max(limit, 400) : limit) * (MAX_LINE_CHARS + 1);
   for (const name of logFiles().reverse()) {
-    if (count >= limit || budget <= 0) break;
-    let lines;
-    try { lines = tailLines(join(LOG_DIR, name), budget); } catch { continue; }
-    budget -= lines.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
-    perFile.push(lines.slice(-(limit - count)));
-    count += perFile.at(-1).length;
+    if (events.length >= limit || budget <= 0) break;
+    let tail;
+    try { tail = tailLines(join(LOG_DIR, name), budget); } catch { continue; }
+    budget -= tail.bytes;
+    for (let i = tail.lines.length - 1; i >= 0 && events.length < limit; i--) {
+      const line = tail.lines[i];
+      if (!line || line.length > MAX_LINE_CHARS) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (typeof entry?.event === "string" && (!run || entry.run === run)) events.push(entry);
+      } catch { /* an interrupted append does not count towards the limit */ }
+    }
   }
-  const newestLast = perFile.reverse().flat();
-  return newestLast.flatMap((line) => {
-    try { return [JSON.parse(line)]; } catch { return []; }
-  });
+  return events.reverse();
 }
 
 export function eventLogSummary() {

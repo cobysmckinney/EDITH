@@ -168,6 +168,42 @@ function fakeChild() {
   return child;
 }
 
+test("run_shell does not kill a finished shell while waiting for the last output", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const child = fakeChild();
+  const calls = [];
+  const controller = new AbortController();
+  const promise = runShellTool({ command: "Write-Output example", timeout_ms: 200, cwd: fixture }, { signal: controller.signal },
+    { platform: "win32", spawn: exe => { calls.push(exe); return calls.length === 1 ? child : new EventEmitter(); } });
+  child.emit("exit", 0, null);
+  t.mock.timers.tick(300);
+  controller.abort();
+  child.stdout.write("last line");
+  child.emit("close", 0, null);
+  const result = await promise;
+  assert.equal(calls.length, 1);
+  assert.equal(result.error, undefined);
+  assert.equal(result.stdout, "last line");
+});
+
+test("run_shell closes inherited output pipes when a cancelled process never exits", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const child = fakeChild();
+  const killer = new EventEmitter();
+  const controller = new AbortController();
+  const promise = runShellTool({ command: "Write-Output example", cwd: fixture }, { signal: controller.signal },
+    { platform: "win32", spawn: exe => exe.endsWith("taskkill.exe") ? killer : child });
+  child.stdout.write("before cancellation");
+  controller.abort();
+  killer.emit("close", 0);
+  t.mock.timers.tick(5_000);
+  const result = await promise;
+  assert.equal(result.cancelled, true);
+  assert.equal(result.stdout, "before cancellation");
+  assert.equal(child.stdout.destroyed, true);
+  assert.equal(child.stderr.destroyed, true);
+});
+
 test("run_shell streams stdout and stderr to onOutput and keeps the result unchanged", async () => {
   const child = fakeChild();
   const live = [];

@@ -24,6 +24,22 @@ test('readRecentEvents reads only the tail of a heavy log file', () => {
   fs.rmSync(path);
 });
 
+test('a torn log tail does not displace complete events or hide the previous run', async () => {
+  const { reportUncleanExit } = await import('../src/desktop/unclean-exit.js');
+  fs.mkdirSync(LOG_DIR, { recursive: true });
+  const entries = (run, length) => Array.from({ length }, (_, i) => JSON.stringify({ run, event: `step_${i}` })).join('\n');
+  const path = eventLogPath();
+  fs.writeFileSync(path, entries('deadbeef', 12) + '\n' + entries('00000001', 401) + '\nnull\n{}\n' + '{broken\n'.repeat(400));
+  try {
+    assert.deepEqual(readRecentEvents(2).map(event => event.event), ['step_399', 'step_400']);
+    let names;
+    reportUncleanExit({ run: 'deadbeef', started: new Date().toISOString() }, {
+      record() {}, report(_kind, fields) { names = fields.previousRun.lastEvents; return null; }, packs: () => [],
+    });
+    assert.deepEqual(names, Array.from({ length: 10 }, (_, i) => `step_${i + 2}`));
+  } finally { fs.unlinkSync(path); }
+});
+
 test('the event log prunes old files again during a long-lived process', () => {
   appendEventLine({ event: 'first' });
   const old = join(LOG_DIR, 'events-2000-01-01.jsonl');
@@ -66,7 +82,9 @@ test('a failed write is retried after a backoff, and debug packs count the failu
   mock.timers.enable({ apis: ['Date'], now: Date.now() });
   try {
     appendEventLine({ event: 'kept', count: 1 });
-    flushEventLog();
+    const firstPack = buildDebugPack();
+    assert.equal(firstPack.event_log.write_failures, failuresBefore + 1, 'the first pack reports a failed flush it triggered');
+    assert.equal(firstPack.event_log.failing, true);
     assert.equal(writes.mock.callCount(), 5, 'busy: tried again at once a few times (retryWhileBusy)');
     assert.equal(eventLogHealth().write_failures, failuresBefore + 1);
     assert.equal(eventLogHealth().failing, true);
@@ -85,6 +103,32 @@ test('a failed write is retried after a backoff, and debug packs count the failu
   } finally { mock.timers.reset(); writes.mock.restore(); syncBuiltinESMExports(); }
   const kept = readRecentEvents(20).filter(entry => entry.event === 'kept');
   assert.deepEqual(kept.map(entry => entry.count), [1, 2], 'the lines that waited are written in order');
+});
+
+test('the size limit keeps today’s log and counts missed events until the next day', async t => {
+  const { eventLogHealth, eventLogWriting, flushEventLog } = await import('../src/event-log.js');
+  flushEventLog();
+  const previous = eventLogHealth().dropped_lines;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.mock.timers.tick(86_400_000);
+  const large = eventLogPath();
+  fs.writeFileSync(large, '{"event":"first"}\n');
+  fs.truncateSync(large, 50_000_000);
+  try {
+    appendEventLine({ event: 'too_much' });
+    flushEventLog();
+    assert.equal(fs.statSync(large).size, 50_000_000);
+    assert.equal(eventLogHealth().dropped_lines, previous + 1);
+    assert.equal(eventLogWriting(), false);
+    t.mock.timers.tick(86_400_000);
+    appendEventLine({ event: 'next_day' });
+    assert.equal(readRecentEvents(1)[0].event, 'next_day');
+    assert.equal(eventLogWriting(), true);
+    assert.equal(fs.existsSync(large), false, 'an old full log expires when the new log needs room');
+  } finally {
+    fs.rmSync(large, { force: true });
+    fs.rmSync(eventLogPath(), { force: true });
+  }
 });
 
 test('a line recorded just before a short-lived process exits is written, even with no logs folder yet (#1017)', async () => {

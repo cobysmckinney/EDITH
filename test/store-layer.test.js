@@ -621,6 +621,7 @@ const WHOLE_FILE_WRITERS = new Map([
   ["graph/token-store.js", "the sign-in's stamp"],
   ["learning/skill-store.js", "a skill version kept in history"],
   ["learning/session-index-store.js", "the search index, a cache rebuilt from the sessions"],
+  ["run-records.js", "a run's record, written once when the run ends"],
   ["session-listing-store.js", "the History listing, a cache rebuilt from the sessions"],
 ]);
 

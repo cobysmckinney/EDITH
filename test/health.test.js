@@ -86,6 +86,53 @@ test("memory, cpu, uptime and update evaluation", () => {
   assert.equal(health.evaluateWindowsUpdate({}, T, NOW).status, "warn");
 });
 
+test("missing measurements cannot be reported as healthy or saved as a clean baseline", () => {
+  const result = (name, data) => health.finishCheck(health.BUILTIN_CHECKS.find(check => check.name === name),
+    { data }, { isAdmin: true, thresholds: T, now: NOW });
+  for (const [name, field] of [["services", "services"], ["certificates", "certs"], ["local_admins", "members"], ["bitlocker", "volumes"]]) {
+    for (const missing of [null, {}, { [field]: null }]) assert.equal(result(name, missing).status, "error", name);
+    assert.equal(result(name, { [field]: [] }).status, "ok", name);
+  }
+  assert.equal(result("memory", { total_kb: 8192 }).status, "error");
+  assert.equal(result("memory", { total_kb: 8192, free_kb: 4096, commit_total_kb: 16384 }).status, "error");
+  assert.equal(result("cpu", { samples: [null, ""] }).status, "error");
+  assert.equal(result("cpu", { samples: [0, 0] }).status, "ok");
+  assert.equal(result("disk_space", { volumes: [{ drive: "C:", size: GB }] }).status, "error");
+  assert.equal(result("time_sync", {}).status, "error");
+  const unreadable = result("time_sync", { exit: 0, text: "Source: time.windows.com", last_sync: "unreadable" });
+  assert.equal(unreadable.status, "warn");
+  assert.doesNotMatch(unreadable.message, /NaN/);
+});
+
+test("a partial certificate inventory cannot imply that a certificate disappeared", () => {
+  const far = { not_after: new Date(NOW + 100 * 86400000).toISOString() };
+  const partial = health.evaluateCertificates({ certs: [far], total: 201 }, T, NOW);
+  assert.equal(partial.status, "warn");
+  assert.equal(partial.metrics.truncated, true);
+  assert.match(partial.message, /checked 1 of 201/);
+  assert.equal(partial.items, undefined);
+  const unreadable = health.evaluateCertificates({ certs: [{ not_after: "invalid" }] }, T, NOW);
+  assert.equal(unreadable.status, "warn");
+  assert.equal(unreadable.metrics.unreadable, 1);
+  const justExpired = health.evaluateCertificates({ certs: [{ not_after: new Date(NOW - 60_000).toISOString() }] }, T, NOW);
+  assert.equal(justExpired.metrics.recently_expired, 1);
+});
+
+test("an update of definitions alone does not reset the Windows Update age", () => {
+  const last = new Date(NOW - 3600000).toISOString();
+  const result = health.evaluateWindowsUpdate({ last_quality: null, last_any: last, source: "windows_update_history" }, T, NOW);
+  assert.equal(result.status, "warn");
+  assert.equal(result.metrics.last_any, last);
+});
+
+test("replication needs a complete, readable result before reporting healthy", () => {
+  const text = " DC01   05m:12s   0 /  5    0";
+  assert.equal(health.evaluateAdReplication({ exit: 0, text: "unrecognized summary" }).status, "error");
+  assert.equal(health.evaluateAdReplication({ exit: 1, text }).status, "error");
+  assert.equal(health.evaluateAdReplication({ exit: 0, text, truncated: true }).status, "error");
+  assert.equal(health.evaluateAdReplication({ exit: 1, text: " DC01   15m:03s   1 /  5    20" }).status, "fail");
+});
+
 test("stopped automatic services exclude delayed, trigger-start and noise services", () => {
   const result = health.evaluateServices({ services: [
     { name: "Spooler", display: "Print Spooler", state: "Stopped", delayed: false, trigger: false },

@@ -7,8 +7,9 @@
 // Runs recorded by earlier versions have only the .md; they are read from it
 // (parseLegacyRunRecord), so no migration is needed. This module is the one
 // writer and the one reader of run records, and removes them with their job.
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
 import { removeTreeSync } from "./core/remove-tree.js";
+import { writeWholeFile } from "./core/store.js";
 import { join } from "node:path";
 import { SCHEDULE_RUNS_DIR } from "./constants.js";
 import { JOB_APPROVAL_MODES, refusedStepsLine } from "./approval-wording.js";
@@ -238,7 +239,6 @@ export function removeRunRecords(id) {
 export function writeRunRecord(job, record) {
   if (!validJobId(job?.id)) throw new Error("Invalid job id.");
   const directory = runsDirectory(job.id);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
   const base = join(directory, runStem(record.started));
   const full = {
     started: record.started, finished: record.finished, outcome: record.outcome, sessionId: record.sessionId ?? null,
@@ -247,8 +247,11 @@ export function writeRunRecord(job, record) {
     errors: (record.errors ?? []).map(String),
   };
   const reply = String(record.reply ?? "");
-  writeFileSync(`${base}.json`, `${JSON.stringify({ format: RECORD_FORMAT, job: { id: job.id, name: job.name }, ...full, reply }, null, 2)}\n`, { mode: 0o600 });
-  writeFileSync(`${base}.md`, runMarkdown(job, full, reply || NO_REPLY), { mode: 0o600 });
+  // Each file is written beside and renamed into place: a bot's chat reads
+  // the newest record while another process writes it (unreportedRuns,
+  // src/bots.js), and a cut file would be reported as a run with no report.
+  writeWholeFile(`${base}.json`, `${JSON.stringify({ format: RECORD_FORMAT, job: { id: job.id, name: job.name }, ...full, reply }, null, 2)}\n`);
+  writeWholeFile(`${base}.md`, runMarkdown(job, full, reply || NO_REPLY));
   pruneOldRuns(job.id);
   return `${base}.md`;
 }
