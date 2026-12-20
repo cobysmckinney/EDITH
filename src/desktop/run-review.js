@@ -51,7 +51,7 @@ export async function reviewList() {
       if (run && !needsReview(run)) return;
       const preview = run && { started: run.started,
         outcome: run.outcome, refused: run.approval?.refused ?? 0, gaps: run.coverage?.gaps ?? 0,
-        summary: (run.errors[0] || run.report).replace(/\s+/g, ' ').slice(0, 240) };
+        summary: (run.errors[0] || (job.kind === 'outlook' ? run.report.split('\n\n', 1)[0] : run.report)).replace(/\s+/g, ' ').slice(0, 240) };
       rows.push({ id, jobId: job.id, stem, preview });
     }));
   }
@@ -66,7 +66,12 @@ export async function reviewList() {
     const record = recordOf(job, stem);
     if (record.id !== id) continue;
     if (!preview) { unreadable++; continue; }
-    items.push({ id, owner: record.owner, bot: current.get(record.owner)?.name ?? ORION_BOT.name, task: job.name, ...preview });
+    const item = { id, owner: record.owner, bot: current.get(record.owner)?.name ?? ORION_BOT.name, task: job.name, ...preview };
+    if (job.kind === 'outlook') {
+      // Keep the subject out of the follow-up draft (which uses task).
+      item.watch = { id: job.id, subject: String(job.outlook?.title ?? '').slice(0, 160) };
+    }
+    items.push(item);
   }
   items.sort((a, b) => b.started.localeCompare(a.started) || a.id.localeCompare(b.id));
   return { items, unreadable };

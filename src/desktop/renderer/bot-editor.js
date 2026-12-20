@@ -3,8 +3,19 @@ import { MAX_NAME_CHARS } from '../../schedule-spec.js';
 import { botNameKey } from '../../bot-mentions.js';
 import { COLORS, SHAPES, colorHex } from './bot-appearance.js';
 import { scheduleFrom, whenFromSchedule } from './schedule-view.js';
+import { BRIEF_REQUEST } from './briefing.js';
 
 const custom = { label: 'Custom', name: '', instructions: '', look: { shape: 6, color: 6 } };
+
+// Live messages show paperclips. A restored HISTORY message can include
+// the saved attachment description and inline file contents.
+export function repeatDraft(request) {
+  const text = request.text;
+  const at = text.search(/(?:^|\r?\n)(?:📎 |ATTACHED FILES \(copies saved by )/u);
+  const instructions = (at < 0 ? text : text.slice(0, at)).trim();
+  const needsContext = at >= 0 || /\b(?:this|that|these|those|attached|above|previous|earlier|same as|it|them)\b/i.test(instructions);
+  return { instructions, name: instructions.split(/\r?\n/)[0].slice(0, 64).toWellFormed(), needsContext, attached: at >= 0 };
+}
 
 export const BOT_STARTERS = [
   { label: 'Inbox', name: 'Inbox', look: { shape: 2, color: 2 },
@@ -17,7 +28,7 @@ export const BOT_STARTERS = [
     starter: { icon: 'search', label: 'Compare sources', text: 'Where do reliable sources agree or disagree on the following topic? Include links.\n\n' },
     instructions: 'Compare sources, summarize the evidence and link to what you found.' },
   { label: 'Briefing', name: 'Briefing', look: { shape: 9, color: 4 },
-    starter: { icon: 'clock', label: 'Today’s brief', text: 'Give me today’s brief using my connected sources. Flag anything you couldn’t check. Leave my calendar and messages unchanged.' },
+    starter: { icon: 'clock', label: 'Today’s brief', text: BRIEF_REQUEST },
     instructions: 'Give me a short daily brief. Lead with today’s priorities, then meetings, deadlines and messages that need a reply. Link to the sources you used and flag anything you couldn’t check.' },
   custom,
 ];
@@ -55,7 +66,7 @@ function unusedFace({ shape, color }, reserved) {
 export function briefingTask(form) {
   if (form.label !== 'Briefing' || form.daily === false) return null;
   return { name: 'Daily brief', schedule: scheduleFrom({ kind: 'daily', time: form.time }), approvalMode: 'auto',
-    prompt: 'Prepare today’s brief using my instructions and connected sources. Read and summarize only. Do not send messages or make changes.' };
+    prompt: BRIEF_REQUEST };
 }
 
 export const DEFAULT_MISSION = 'Help with requests I send here. Ask what I need before starting a task.';

@@ -256,6 +256,20 @@ function fakeProvider(request, response, body) {
   const messages = (() => { try { return JSON.parse(body).messages ?? []; } catch { return []; } })();
   const lastUser = messages.findLast(message => message.role === 'user')?.content;
   const lastText = typeof lastUser === 'string' ? lastUser : JSON.stringify(lastUser ?? '');
+  if (lastText.includes('Ask a review question')) {
+    return messages.some(message => message.tool_call_id === 'call_review_question')
+      ? say(response, 'Question closed.')
+      : toolCall(response, 'call_review_question', 'ask_user', { question: 'Which day should I check?' });
+  }
+  if (lastText.includes('Check my inbox for the day ahead')) {
+    return say(response, [
+      '## Decide today', '- Review the [quote](https://example.org/quote). Checked 08:05.',
+      '## Meeting prep', '- Vendor call moved to 14:30. Read the [agenda](https://example.org/agenda). Checked 08:06.',
+      '## Waiting on others', '- Overdue [shipping promise](https://example.org/thread). Checked 08:07.',
+      '  Draft: Could you confirm the shipping date?',
+      '## Could not check', '- The shared calendar was unavailable.',
+    ].join('\n'));
+  }
   const answeredTool = messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_risky');
   if (body.includes('Review the price with @Price-watch-bot')) {
     const text = messages.map(message => message.content).join('\n');
@@ -323,6 +337,38 @@ function fakeProvider(request, response, body) {
   // Token counts feed the Usage page and the conversation's usage line.
   sse(response, { choices: [{ index: 0, delta: { content: answeredTool ? 'The command was not run.' : REPLY } }] },
     { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 1200, completion_tokens: 300 } });
+}
+
+// Exercise selection through the real bridge and request builder without
+// signing in, sending a token anywhere or changing the test user's mail.
+async function withOutlookMailbox(check) {
+  const { sharedGraphConnection } = await import('../src/graph/connection.js');
+  const { cloudNamed } = await import('../src/graph/clouds.js');
+  const { session } = sharedGraphConnection();
+  const { status, accessToken } = session;
+  const account = { username: 'work@example.org', tenant: 'test', cloud: 'Global', signed_in_at: new Date().toISOString() };
+  const fetch = globalThis.fetch;
+  const requests = [];
+  try {
+    session.status = () => ({ signedIn: true, persistent: true, account });
+    session.accessToken = async () => ({ account, token: 'fixture', cloud: cloudNamed(), permissions: ['Mail.Read', 'User.Read'] });
+    globalThis.fetch = async (url, options) => {
+      const { pathname, hostname } = new URL(url);
+      if (hostname !== 'graph.microsoft.com') return fetch(url, options);
+      requests.push(options.method);
+      if (pathname.endsWith('/sentitems')) return Response.json({ id: 'sent' });
+      if (pathname.endsWith('/me')) return Response.json({ mail: account.username });
+      return Response.json({ value: [{ id: 'one', conversationId: 'private', isDraft: false, subject: 'Quote for delivery',
+        receivedDateTime: new Date().toISOString(), from: { emailAddress: { address: 'vendor@example.org' } },
+        parentFolderId: 'inbox', webLink: 'https://outlook.office.com/mail/inbox/id/one' }] });
+    };
+    await check();
+    assert.deepEqual(requests, ['GET', 'GET', 'GET', 'GET']);
+  } finally {
+    session.status = status;
+    session.accessToken = accessToken;
+    globalThis.fetch = fetch;
+  }
 }
 
 async function runSmoke() {
@@ -1018,6 +1064,7 @@ try {
     await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
   };
   const selectedChat = () => js("document.querySelector('[data-chat-id].selected')?.dataset.chatId ?? null");
+  const statusOf = id => js(`window.orion.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.status)`);
   // Waits for something in this (the main) process.
   async function waitFor(check, tries = 400) {
     for (let i = 0; i < tries; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 25)); }
@@ -1284,7 +1331,7 @@ try {
     };
     assert.equal(window.contentView.children.length, 0, 'no page is shown before the panel opens');
     assert.deepEqual(await browserState(), { chatId: (await js('window.orion.chats.list()')).activeChatId,
-      tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [], paused: [] });
+      tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [], waitingTabs: [], paused: [] });
     assert.match(await js("window.orion.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
     assert.match(await js("window.orion.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
     assert.match(await js("window.orion.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
@@ -1989,6 +2036,14 @@ try {
     await clickBot('#browser-attention');
     await until("!document.getElementById('browser-library') && !!document.querySelector('.browser-handoff')");
     assert.equal((await browserState()).activeTabId, handedTab);
+    // Needs review must open this exact tab even when another tab is selected.
+    await js(`window.orion.browser.activate(${JSON.stringify(breakaway)})`);
+    await until("!!document.getElementById('browser-attention')");
+    await clickBot('#nav-review');
+    await until("document.querySelector('.review-wait button')?.textContent === 'Open browser'");
+    await clickBot('.review-wait button');
+    await until("!!document.querySelector('.browser-handoff')?.offsetParent");
+    assert.equal((await browserState()).activeTabId, handedTab);
     await js(`window.orion.browser.close(${JSON.stringify(breakaway)})`);
     // Even when the chat is hidden, a size change is a polite notice
     // above the native page, and dismissing it leaves the handoff alone.
@@ -1999,6 +2054,15 @@ try {
     await until("!document.querySelector('.browser-toast-bar') && !!document.querySelector('.browser-handoff')");
     window.setSize(1100, 800);
     await until("!document.querySelector('.app-shell').classList.contains('browser-solo')");
+    // With the Browser beside Needs review, its Library can still be
+    // covering the page, even when the requested tab is already active.
+    await clickBot('#browser-library-toggle');
+    await until("!!document.getElementById('browser-library')");
+    await clickBot('#nav-review');
+    await until("document.querySelector('.review-wait button')?.textContent === 'Open browser' && !!document.getElementById('browser-library')");
+    await clickBot('.review-wait button');
+    await until("!document.getElementById('browser-library') && !!document.getElementById('browser-stage') && !!document.querySelector('.browser-handoff')");
+    assert.equal((await browserState()).activeTabId, handedTab);
     // The user signs in, then hands the tab back.
     const signedIn = `${site}/site/login?user=Ada`;
     await js(`window.orion.browser.navigate(${JSON.stringify(handedTab)}, ${JSON.stringify(signedIn)})`);
@@ -2504,6 +2568,91 @@ try {
     await click('.review-notice button');
     await until("document.querySelectorAll('.review-row').length === 3");
     await click('#place-back');
+    const before = readJobs().length;
+    const request = 'Check my inbox for the day ahead';
+    await send(request);
+    await until(`${idle} && document.querySelectorAll('.brief-item').length === 3`);
+    assert.match(await js("document.querySelector('.decision-brief').textContent"), /14:30.*shipping promise.*shared calendar was unavailable/s);
+    assert.equal(readJobs().length, before);
+    await shot('decision-brief');
+    await click('.brief-item button[aria-expanded=false]');
+    await until("document.querySelector('.brief-reply')?.textContent.includes('confirm the shipping date')");
+    assert.equal(await js("document.getElementById('input').value"), '');
+    await shot('brief-suggested-reply');
+    await click('.brief-item button[aria-expanded=true]');
+    await click('.brief-item button:last-child');
+    await until("document.querySelectorAll('.brief-item').length === 2");
+    await click('.decision-brief .subtext button');
+    await until("document.querySelectorAll('.brief-item').length === 3");
+    await click('.brief-item button:first-child');
+    await until("document.getElementById('input')?.value.includes('example.org/quote')");
+    assert.equal(await js(idle), true, 'only a draft');
+    await fill('#input', 'Keep this draft.');
+    const repeat = async () => {
+      await click('.turn .message-actions [aria-label="Reply actions"]');
+      await click('.reply-menu [role="menuitem"]');
+      await until("document.querySelectorAll('.task-dialog .schedule-preview time').length === 3");
+      assert.equal(await js("document.querySelector('.task-dialog textarea').value"), request);
+    };
+    await repeat();
+    await shot('repeat-schedule');
+    await click('.task-dialog .editor-actions [type=button]');
+    assert.equal(readJobs().length, before);
+    await click('#place-back');
+    await repeat();
+    await click('.task-dialog [type=submit]');
+    await until("!document.querySelector('.task-dialog[open]')");
+    assert.equal(readJobs().length, before + 1);
+    const saved = readJobs().find(job => job.prompt === request);
+    assert.equal(saved.schedule, '0 8 * * 1-5');
+    assert.equal(saved.runs, 0);
+    await click('.task-shortcuts button:last-child');
+    await until("document.querySelector('.task-dialog textarea')?.value.includes('Waiting on others')");
+    await click('.task-dialog .editor-actions [type=button]');
+    await click('#place-back');
+    await until("document.getElementById('input')?.value === 'Keep this draft.'");
+    await click('.brief-item button:nth-child(2)');
+    await until("document.querySelector('.task-dialog [role=alert]')?.textContent.includes('Microsoft 365')");
+    assert.match(await js("document.querySelector('.watch-context').textContent"), /quote/);
+    assert.equal(await js("document.querySelector('.task-dialog button[type=submit]').disabled"), true);
+    await shot('watch-sign-in');
+    await click('.task-dialog .editor-actions [type=button]');
+    assert.equal(readJobs().length, before + 1);
+    await withOutlookMailbox(async () => {
+      await click('.task-shortcuts button:first-child');
+      await until("document.querySelector('.task-dialog select')?.options.length === 2");
+      const choice = await js("document.querySelector('.task-dialog select').options[1].value");
+      assert.notEqual(choice, 'private');
+      await fill('.task-dialog select', choice);
+      await until("document.querySelector('.task-dialog .schedule-preview')?.textContent.includes('Up to')");
+      await fill('.task-dialog select:has([value=deadline])', 'deadline');
+      await fill('.task-dialog select:has([value="15"])', '15');
+      assert.match(await js("document.querySelector('.task-dialog').textContent"), /work@example.org.*Quote for delivery/s);
+      await shot('watch-thread');
+      await click('.task-dialog [type=submit]');
+      await until("!document.querySelector('.task-dialog[open]')");
+      const saved = readJobs().find(job => job.kind === 'outlook');
+      assert.equal(saved.outlook.mode, 'deadline');
+      assert.equal(saved.schedule, 'every 15m');
+      assert.equal(saved.runs, 0);
+      await click(`.row[data-task-id="${saved.id}"] .row-head`);
+      await until(`document.querySelector('.row[data-task-id="${saved.id}"]')?.textContent.includes('Last checked')`);
+      await shot('watch-details');
+    });
+    // The subject identifies a failed watch in review, but stays out of
+    // model-facing task names. Opening it must not acknowledge the issue.
+    const watch = readJobs().find(job => job.kind === 'outlook');
+    const started = new Date().toISOString();
+    writeRunRecord(watch, { started, finished: started, outcome: 'Partial', reply: 'The connection expired.' });
+    await click('#nav-review');
+    await until("document.querySelector('.review-row h2')?.textContent.includes('Quote for delivery')");
+    await click('.review-row .page-actions button:first-child');
+    await until(`document.querySelector('.row[data-task-id="${watch.id}"]')?.textContent.includes('Last checked')`);
+    await click('#nav-review');
+    await until("document.querySelectorAll('.review-row').length === 4");
+    await click('.review-row .page-actions button:last-child');
+    await until("document.querySelectorAll('.review-row').length === 3");
+    await click('#place-back');
     const chatId = await selectedChat();
     const realOpen = dialog.showOpenDialog;
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fixture] });
@@ -2584,6 +2733,51 @@ try {
     await shot('schedule-preview');
     await js("const info = document.querySelector('.schedule-preview details'); info.open = true; info.scrollIntoView({ block: 'start' })");
     await shot('schedule-details');
+    await click('.task-dialog .editor-actions [type=button]');
+    await click('#place-back');
+    await until("document.getElementById('input')?.value === 'Keep this unsent supplier question.'");
+    // One saved problem, one routine success, two questions and a waiting
+    // browser. Cancelling one prompt while looking must leave the rest alone.
+    const activeBeforeReview = await selectedChat();
+    const review = await js('window.orion.review.list()');
+    for (const item of review.items.slice(1)) await js(`window.orion.review.mark(${JSON.stringify(item.id)}, true)`);
+    const finished = new Date().toISOString();
+    writeRunRecord(jobs[0], { started: finished, finished, outcome: 'Finished', reply: 'Routine successful check.' });
+    async function backgroundRequest(title, text) {
+      const id = await js(`window.orion.chats.create({ title: ${JSON.stringify(title)}, activate: false }).then(item => item.id)`);
+      await until(`window.orion.chats.list().then(view => view.chats.some(chat => chat.id === '${id}' && chat.ready))`);
+      await js(`window.orion.chats.submit('${id}', ${JSON.stringify(text)})`);
+      return id;
+    }
+    const first = await backgroundRequest('Order question', 'Ask a review question about an order');
+    const second = await backgroundRequest('Delivery question', 'Ask a review question about delivery');
+    const portal = await backgroundRequest('Vendor sign-in', 'Hand the browser to me');
+    await click('#nav-review');
+    await until("document.querySelectorAll('.review-wait').length === 3 && document.querySelectorAll('.review-row').length === 4");
+    assert.equal(await js("document.querySelector('#nav-review .review-count').textContent"), '4');
+    assert.doesNotMatch(await js("document.querySelector('.review-page').textContent"), /Routine successful/);
+    await shot('waiting-and-saved');
+    await js(`window.orion.chats.cancel('${first}')`);
+    await until("document.querySelectorAll('.review-wait').length === 2");
+    assert.doesNotMatch(await js("document.querySelector('.review-page').textContent"), /Order question/);
+    assert.equal(await js("window.orion.chats.list().then(view => view.activeChatId)"), activeBeforeReview);
+    assert.equal(await statusOf(second), 'awaiting_approval');
+    await click('#place-back');
+    await until("document.getElementById('input')?.value === 'Keep this unsent supplier question.'");
+    for (const id of [portal, second, first]) await js(`window.orion.chats.close('${id}')`);
+    const fromFile = saveSession({ toolMode: 'native', messages: [
+      { role: 'user', content: 'Summarize this file.\n\nATTACHED FILES (copies saved by Orion)\nPrivate attachment content' },
+      { role: 'assistant', content: 'The delivery is on time.' },
+    ] });
+    await js(`window.orion.chats.openSession('${fromFile.id}')`);
+    await until("document.getElementById('messages')?.textContent.includes('The delivery is on time.')");
+    await click('.message-reply [aria-label="Reply actions"]');
+    await click('.reply-menu [role="menuitem"]');
+    await until("!!document.querySelector('.task-dialog input[type=checkbox][required]')");
+    assert.equal(await js("document.querySelector('.task-dialog textarea').value"), 'Summarize this file.');
+    assert.equal(await js("document.querySelector('.task-dialog form').checkValidity()"), false);
+    assert.doesNotMatch(await js("document.querySelector('.task-dialog').textContent"), /Private attachment content/);
+    await click('.task-dialog .editor-actions [type=button]');
     assert.deepEqual(errors, []);
     result = 0;
     console.log('Review, acknowledgement, action history, file restoration and schedule preview passed.');
@@ -2689,7 +2883,6 @@ try {
   await until("document.activeElement?.id === 'input'");
   await send('Hello from the second chat');
   await until(`document.querySelector('#messages .answer strong')?.textContent === 'clean' && ${idle}`);
-  const statusOf = id => js(`window.orion.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.status)`);
   assert.equal(await statusOf(firstChat), 'working');
   assert.match(await js("window.orion.useModel('fixture', 'fixture').then(() => 'changed', error => error.message)"), /all active tasks/);
   // Each chat has its own model: the second chat switches while the first is
@@ -2768,9 +2961,15 @@ try {
   await js("document.getElementById('stop').click()");
   await until(idle);
 
-  // Deny the risky command from its own chat.
-  await openEarlier(secondChat);
+  // Needs review takes us to the exact chat, without answering the prompt.
+  await clickBot('#nav-review');
+  await until("document.querySelectorAll('.review-wait').length === 1");
+  assert.match(await js("document.querySelector('.review-wait').textContent"), /Needs approval/);
+  await shot('waiting-now');
+  await clickBot('.review-wait button');
   await until("!!document.querySelector('#prompt.approval-risky')");
+  assert.equal(await selectedChat(), secondChat);
+  assert.equal(await statusOf(secondChat), 'awaiting_approval');
   await js("document.getElementById('cancel').click()");
   await until(`!document.getElementById('prompt') && ${idle} && (${answerText}).includes('not run')`);
   // The finished reply folds its work into one line above the answer.

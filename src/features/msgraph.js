@@ -15,6 +15,7 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { publicCloudName, PUBLIC_CLOUD_NAMES, DEFAULT_PERMISSIONS } from "../graph/clouds.js";
 import { SIGN_IN_METHODS, sameGraphAccount } from "../graph/session.js";
 import { sharedGraphConnection } from "../graph/connection.js";
+import { checkOutlook, watchView } from "../graph/outlook-watch.js";
 import { classifyGraphRequest, graphInspectionKey, GRAPH_METHODS, GRAPH_VERSIONS } from "../graph/policy.js";
 import { sendGraphRequest, missingPermissionFor, MAX_ATTACHMENT_BYTES, MAX_UPLOAD_BYTES } from "../graph/request.js";
 import { graphApprovalDetail, graphTargetsCurrent } from "../graph/approval.js";
@@ -227,6 +228,13 @@ export function createGraphFeature({ connection = sharedGraphConnection(), looku
 
   return {
     name: "msgraph",
+    jobKinds: { outlook: {
+      label: "Outlook reply watch", evidence: "Read-only Microsoft 365 check",
+      run: job => checkOutlook(job, { connection }), view: watchView,
+      // A process that failed to start cannot close its own watch. Pause
+      // it so a missed deadline cannot become due on every scheduler tick.
+      keep: result => ["Finished", "Partial"].includes(result.outcome) ? {} : { enabled: false, next_run_at: null },
+    } },
     present: {
       graph_status: { label: "Checking Microsoft 365 sign-in" }, graph_sign_in: { label: "Signing in to Microsoft 365" },
       graph_sign_out: { label: "Signing out of Microsoft 365" }, graph_request: { label: "Microsoft 365", target: graphTarget },

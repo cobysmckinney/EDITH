@@ -9,6 +9,7 @@ import { Greeting, Welcome } from './Welcome.jsx';
 import { BotBar } from './BotChat.jsx';
 import { Message } from './Message.jsx';
 import { Turn, Spinner } from './Turn.jsx';
+import { restoredRequest } from './turns.js';
 import { Markdown } from './Markdown.jsx';
 import { SidePanel, SIDE_CLOSE_MS } from './SidePanel.jsx';
 import { ErrorBoundary } from './ErrorBoundary.jsx';
@@ -122,6 +123,7 @@ const Conversation = memo(function Conversation({ groups, latest, turns, current
     {groups.map((group, index) => {
       if (index < first) return <div key={`earlier-${index}`} className="earlier-message" aria-hidden="true" />;
       if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} onLearnedAction={onLearnedAction} author={author}
+        request={restoredRequest(groups, index)}
         onRetry={index === groups.length - 1 ? onRetry : null} onHelp={onHelp} />;
       const turn = lastPart.get(group.turnId) !== index ? earlierPart(group, turns[group.turnId])
         : turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };

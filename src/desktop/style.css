@@ -418,6 +418,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .message-reply > .message-actions, .message-notice > .message-actions, .turn > .message-actions { padding-left: 25px; }
 .message-user > .message-actions { justify-content: flex-end; }
 .message-actions .small-button { height: 24px; padding: 0 8px; }
+.message-actions .icon-button { width: 26px; height: 24px; }
+.message-actions .reply-menu { width: min(238px, 100cqi - 92px); left: -42px; }
 @media (hover: none) { .message-actions { opacity: 1; } }
 /* The files a reply wrote, with Show in folder. */
 .reply-files { margin: 12px 0 0 33px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
@@ -991,6 +993,21 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .task-dialog { width: min(560px, 94vw); }
 .task-dialog .profile-header { margin-bottom: 22px; }
 .task-dialog .profile-header h2 { margin-bottom: 0; }
+.task-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
+.watch-search { display: flex; gap: 8px; align-items: flex-end; }
+.watch-fields { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.watch-fields .when-fields .field:first-child { flex-basis: 230px; }
+.watch-fields select { width: 100%; text-overflow: ellipsis; }
+.watch-fields .schedule-preview .page-warning { margin: 8px 0 0; }
+.watch-fields .watch-search .search-field { flex: 1; min-width: 0; order: 0; }
+.watch-context { max-height: 6em; overflow: auto; overflow-wrap: anywhere; }
+.decision-brief { min-width: 0; overflow-wrap: anywhere; }
+.decision-brief h3 { font-size: var(--t-ui); color: var(--ink); margin: 18px 0 8px; }
+.decision-brief .brief-item { padding: 10px 14px; border-left: 2px solid var(--line); margin: 8px 0; }
+.decision-brief .row-actions { flex-wrap: wrap; margin-top: 8px; }
+.brief-reply { margin-top: 10px; padding: 12px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); }
+.brief-reply p { margin: 0; white-space: pre-wrap; }
+.decision-brief .caption { color: var(--muted); margin: 6px 0 0; font-size: var(--t-small); }
 .profile-header h2 { min-width: 0; overflow-wrap: anywhere; }
 .schedule-instructions { margin-top: 16px; color: var(--muted); }
 

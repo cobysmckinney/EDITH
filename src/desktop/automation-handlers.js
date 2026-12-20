@@ -2,8 +2,15 @@
 import * as bots from './bots-data.js';
 import * as data from './data.js';
 import { reviewList, reviewDetail, setReviewed } from './run-review.js';
+import { outlookPicker } from '../graph/outlook-watch.js';
 
 export function installAutomationHandlers({ handle, chats, clearBotProfile, openWorkingFolder, withBackground }) {
+  const picker = outlookPicker();
+  handle('outlook-threads', subject => picker.threads(subject));
+  handle('outlook-watch', async (...args) => {
+    await picker.watch(...args);
+    return withBackground(data.scheduleView());
+  });
   handle('review-list', reviewList);
   handle('review-detail', reviewDetail);
   handle('review-mark', setReviewed);

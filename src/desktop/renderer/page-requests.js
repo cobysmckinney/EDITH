@@ -104,11 +104,11 @@ export function usePageRequests({ page, report, openPage, closeSidebarIfNarrow, 
   const consumeCompose = useCallback(request => setComposeRequest(current => current === request ? null : current), []);
   const requestAttach = useCallback(chatId => setAttachRequest({ chatId, nonce: Date.now() }), []);
 
-  const showBots = useStableCallback((target, section = 'profile', taskId = null) => {
+  const showBots = useStableCallback((target, section = 'profile', taskId = null, taskDraft = null) => {
     closeSidebarIfNarrow();
     if (target === 'new' && page === 'bots' && botFocus?.target === target) return;
     const draft = target === 'new' ? newBotDraft : null;
-    setBotFocus({ target, section, taskId, draft, nonce: Date.now() });
+    setBotFocus({ target, section, taskId, draft, taskDraft, nonce: Date.now() });
     openPage(['skills', 'memory'].includes(section) ? section : 'bots');
   });
   const showMemory = useCallback((botId, name) => {

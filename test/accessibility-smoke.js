@@ -971,6 +971,23 @@ async function checkBotProfiles() {
   await until("!!document.getElementById('new-task')", 'Orion’s scheduled tasks');
   await check('Orion tasks', { from: 'place-back', required: ['#new-task'] });
   await checkTaskEditor('main', 'Orion');
+  await js("document.querySelector('.task-shortcuts button').focus()");
+  await press(' ', 32);
+  await until("!!document.querySelector('.watch-fields select')", 'Outlook conversation picker');
+  await js(`(() => {
+    const field = document.querySelector('.watch-fields select');
+    field.value = 'conversation';
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await until("!!document.querySelector('.watch-fields .schedule-preview')", 'check time and maximum checks');
+  await check('Outlook reply watch', { keys: false });
+  await press('Escape', 27);
+  await until("!document.querySelector('dialog[open]') && document.activeElement.matches('.task-shortcuts button')", 'Escape returns to the watch shortcut');
+  await click('.task-shortcuts button:last-child');
+  await until("document.querySelector('.task-dialog textarea')?.value.includes('Decide today')", 'daily brief');
+  await check('daily brief schedule', { keys: false });
+  await press('Escape', 27);
+  await until("!document.querySelector('dialog[open]')", 'close brief editor');
 }
 
 async function selectOption(id, value) {
@@ -1225,6 +1242,11 @@ async function run() {
   await until("!!document.getElementById('prompt')", 'the approval');
   await check('approval', { keys: false, approval: true });
   await keyboard('approval');
+  await click('#nav-review');
+  await until("!!document.querySelector('.review-wait button')", 'the pending approval appears in Needs review');
+  await check('waiting now', { keys: false });
+  await click('.review-wait button');
+  await until("!!document.getElementById('prompt')", 'opening a waiting request leaves it unanswered');
   // Every full-width panel keeps the route to a waiting approval in view.
   const size = window.getContentSize();
   await js("document.getElementById('browser-toggle').click()");

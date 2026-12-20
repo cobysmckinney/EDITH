@@ -28,6 +28,10 @@ function wrap(value) {
   };
   const providers = value.providers;
   value.useModel = async () => providers();
+  value.outlook.threads = async () => ({ account: 'dev@example.org', rows: [{
+    choice: 'conversation', title: 'Quarterly contract and delivery details for the regional planning team',
+    from: 'vendor@example.org', received: new Date().toISOString(),
+  }] });
   return value;
 }
 

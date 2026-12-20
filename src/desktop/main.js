@@ -1292,7 +1292,7 @@ app.whenReady().then(async () => {
     // is open, otherwise when it next opens (the bot's row shows it waiting).
     // A bot deleted while it ran has no chat left to report to.
     const botId = ownerOf(job);
-    if (type === 'finished' && !removed && bots.validBotId(botId)) {
+    if (type === 'finished' && !removed && !result.quiet && bots.validBotId(botId)) {
       chats.botRunFinished(botId, { taskName: job.ownerBotId ? job.name : undefined,
         outcome: result.outcome, report: result.reply || result.error, recorded: Boolean(result.runRecord) });
     }

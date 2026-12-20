@@ -1,7 +1,8 @@
 // The pieces of the Bots page that bots and scheduled tasks share: the
 // schedule controls, the scheduler line and a run in a run list.
 import React, { useState } from 'react';
-import { Markdown } from './Markdown.jsx';
+import { Briefing } from './Briefing.jsx';
+import { MAIN_BOT } from './bot-appearance.js';
 import { Button, ConfirmButton, Field, Toggle, useLoader, useMinute, whenLabel, LineDiff, SettingsLink } from './ui.jsx';
 import { IconButton } from './Icons.jsx';
 import { MAX_INTERVAL_DAYS, MIN_INTERVAL_MINUTES, MINUTES_PER_UNIT } from '../../schedule-spec.js';
@@ -119,7 +120,7 @@ export function RunControls({ item, onAction, onEdit }) {
   return <>
     {(item.schedule || !enabled) && <Toggle hideLabel label={`Schedule for ${item.name}`} checked={enabled} disabled={runsDisabled && !enabled}
       title={enabled ? 'Pause schedule' : 'Resume schedule'} onChange={on => onAction(id, on ? 'resume' : 'pause')} />}
-    {!runsDisabled && <Button variant="text" small icon="play" onClick={() => onAction(id, 'run')} disabled={item.lastStatus === 'running'}
+    {!runsDisabled && !item.watch && <Button variant="text" small icon="play" onClick={() => onAction(id, 'run')} disabled={item.lastStatus === 'running'}
       title="Run once in the background" aria-label={`Run now · ${item.name}`}> Run now</Button>}
     {onEdit && <IconButton icon="pencil" label={`Edit ${item.name}`} onClick={onEdit} />}
   </>;
@@ -130,7 +131,7 @@ export function ScheduleReports({ bot, job, onOpenSession }) {
   const { recentRuns } = item;
   const hasRuns = Array.isArray(recentRuns) && recentRuns.length > 0;
   return <>
-    {job && <dl className="row-facts">
+    {job && !job.watch && <dl className="row-facts">
       <dt>Last run</dt><dd>{job.lastRunAt ? `${whenLabel(job.lastRunAt)}, ${job.lastStatus}` : 'Not run yet'}</dd>
       <dt>Times run</dt><dd>{job.runs}</dd>
       <dt>Workspace</dt><dd>{job.workspace}</dd>
@@ -138,9 +139,9 @@ export function ScheduleReports({ bot, job, onOpenSession }) {
     {bot || hasRuns ? <section className="bot-section">
       <h3>Recent reports</h3>
       {hasRuns
-        ? <ul className="bot-runs">{recentRuns.map((run, index) => <RunItem key={`${run.taskId ?? item.id}-${run.started ?? index}`} run={run} bot={bot} onOpenSession={onOpenSession} />)}</ul>
+        ? <ul className="bot-runs">{recentRuns.map((run, index) => <RunItem key={`${run.taskId ?? item.id}-${run.started ?? index}`} run={run} bot={bot} owner={bot?.id ?? job?.botId} onOpenSession={onOpenSession} />)}</ul>
         : <p className="row-text">No reports yet.</p>}
-    </section> : job.lastReport && <div className="report"><Markdown text={job.lastReport} /></div>}
+    </section> : job.lastReport && <div className="report"><Briefing text={job.lastReport} entry={job} owner={job.botId ?? MAIN_BOT} /></div>}
   </>;
 }
 
@@ -160,7 +161,7 @@ export function ScheduleFooter({ bot, job, onAction, onOpenSession }) {
 
 // bot: the bot whose run this is, for the notebook change it made (a
 // scheduled task's runs have none).
-export function RunItem({ run, bot = null, onOpenSession, latest = false }) {
+export function RunItem({ run, bot = null, owner = bot?.id ?? MAIN_BOT, onOpenSession, latest = false }) {
   const [open, setOpen] = useState(false);
   const [changes, setChanges] = useState(false);
   const changed = Boolean(bot) && Number.isSafeInteger(run.notebookVersion);
@@ -174,7 +175,7 @@ export function RunItem({ run, bot = null, onOpenSession, latest = false }) {
       {changed && <span className="tag tag-sage">Notebook changed</span>}
     </button>
     {open && <div className="bot-run-body">
-      {run.report && <div className="report"><Markdown text={run.report} /></div>}
+      {run.report && <div className="report"><Briefing text={run.report} entry={run} owner={owner} /></div>}
       {refused && <p className="row-text">{refused}</p>}
       {errors.length > 0 && <div className="bot-run-errors"><h4>Errors</h4><ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
       {changed && (changes
