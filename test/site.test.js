@@ -510,8 +510,8 @@ async function runRuntimeDownload(t, host, { pin = (archive) => archive, env: ex
     .replace(/\$runtimePin = @\{[\s\S]*?\n\s*\}/, `$runtimePin = @{\r\n    Version = '1.2.3'\r\n    Url = '${site}/rt/electron-v1.2.3-win32-x64.zip'\r\n    Size = ${expected.size}\r\n    Sha256 = '${expected.sha256}'\r\n  }`);
   // No test asks Windows for an administrator: the local copy's elevated
   // step fails instead of prompting, should the test's folder ever need one.
-  const runAs = /try \{ \$process = Start-Process -FilePath \$program\.Path [^\r\n]*-Verb RunAs[^\r\n]*\}/;
-  assert.match(local, runAs, "install.ps1 still asks for an administrator in Invoke-Elevated");
+  const runAs = /try \{ \$process = Start-Process -FilePath \$program\.Path [^\r\n]*@elevation[^\r\n]*\}/;
+  assert.match(local, runAs, "intercept the machine setup process whether elevated or not");
   writeFileSync(join(directory, "install.ps1"), local.replace(runAs, "try { throw 'A test may not ask Windows for an administrator.' }"));
   mkdirSync(join(directory, "Temp"));
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !["EDITH_ELECTRON_PATH", "EDITH_PER_USER"].includes(name.toUpperCase())));
