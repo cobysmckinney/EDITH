@@ -490,6 +490,10 @@ test("the update as the task runs it: only under Program Files, with the inbox, 
     seen.push({ ...options, status: readTaskStatus(root) });
     options.report.start("Downloading the release");
     seen.push({ status: readTaskStatus(root) });
+    options.report.update("complete", 1);
+    assert.equal(readTaskStatus(root).percent, 100);
+    options.report.start("Downloading the release");
+    assert.equal(readTaskStatus(root).percent, null, "a new phase with the same label clears the old percentage");
     await options.downloads.downloadFile("https://github.com/x/source.zip", join(root, "versions", "source.zip.part"), { sha256: sha(bytes), maxBytes: bytes.length });
     return { status: "updated", version: "27.1.5", from: "27.1.0", channel: "stable" };
   };

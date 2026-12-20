@@ -18,7 +18,7 @@
 // It runs only for scripts/upgrade-e2e.js, which names the home it gave it
 // in UPGRADE_E2E_HOME, so it never writes to a real data folder; elevated
 // only on GitHub Actions in the per-machine job (ORION_E2E_MACHINE=1).
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -35,7 +35,11 @@ export const STAND_IN = Object.freeze({
   signIn: { token: "graph/token.bin", account: "graph/account.json" },
 });
 
-const load = (copy, path) => import(pathToFileURL(join(resolve(copy), ...path.split("/"))).href);
+async function load(copy, path) {
+  const bundle = join(resolve(copy), "src", "orion.js");
+  if (existsSync(bundle)) return (await import(pathToFileURL(bundle).href)).modules[path.slice(4)]();
+  return import(pathToFileURL(join(resolve(copy), ...path.split("/"))).href);
+}
 
 async function seed(copy) {
   const { saveConfig } = await load(copy, "src/config.js");

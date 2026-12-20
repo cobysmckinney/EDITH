@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { removeUnusedFiles, removeUnusedModules, unusedModuleNames } from "../src/update/unused-modules.js";
+import { removeUnusedFiles, removeUnusedModules, trimPdfDistribution, unusedModuleNames } from "../src/update/unused-modules.js";
 import { installModules } from "../src/update/updater.js";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 
@@ -36,6 +36,23 @@ test("the canvas packages are removed", t => {
   const modules = join(folder, "node_modules");
   assert.deepEqual(removeUnusedModules(modules).sort(), ["@napi-rs/canvas", "@napi-rs/canvas-win32-x64-msvc"]);
   assert.ok(existsSync(join(modules, "pdfjs-dist")));
+});
+
+test("the reviewed PDF.js distribution keeps its text reader, worker and license", t => {
+  const folder = nodeModulesWith(t, ["pdfjs-dist"]);
+  const modules = join(folder, "node_modules"), pdf = join(modules, "pdfjs-dist");
+  const build = join(pdf, "legacy", "build");
+  mkdirSync(build, { recursive: true });
+  mkdirSync(join(pdf, "web"));
+  writeFileSync(join(pdf, "LICENSE"), "Apache");
+  for (const name of ["pdf.mjs", "pdf.worker.mjs", "pdf.min.mjs"]) writeFileSync(join(build, name), name);
+  trimPdfDistribution(modules);
+  assert.ok(existsSync(join(pdf, "web")), "unknown packages stay complete");
+  writeFileSync(join(pdf, "package.json"), JSON.stringify({ name: "pdfjs-dist", version: "6.5.438" }));
+  trimPdfDistribution(modules);
+  assert.ok(!existsSync(join(pdf, "web")));
+  assert.ok(!existsSync(join(build, "pdf.min.mjs")));
+  for (const file of ["LICENSE", "legacy/build/pdf.mjs", "legacy/build/pdf.worker.mjs"]) assert.ok(existsSync(join(pdf, file)));
 });
 
 test("dependency cleanup leaves a shared node_modules and linked package scopes alone", t => {

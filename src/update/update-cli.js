@@ -153,15 +153,15 @@ async function turnOnAfterUpdate(context) {
   } catch (error) { return `Automatic updates are not on: ${error.message}`; }
 }
 
-// Writes the task's progress (each step, at most every intervalMs) to its
-// status file. Returns write(line), for the update's lines.
+// Always show the start and end of a phase, even when a step label is
+// reused. Throttle only the intermediate percentages.
 function statusProgress(root, status, write, { intervalMs = 500, now = Date.now } = {}) {
   let shown = null, at = 0;
   return (line) => {
     write(line);
     const step = latestProgress(`${line}\n`);
     if (!step) return;
-    if (step.step === shown?.step && now() - at < intervalMs) return;
+    if (step.step === shown?.step && step.percent !== null && step.percent !== 100 && now() - at < intervalMs) return;
     shown = step; at = now();
     writeTaskStatus(root, { ...status, step: step.step, percent: step.percent });
   };

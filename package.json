@@ -11,6 +11,7 @@
     "build:ipc": "node scripts/build-ipc.js",
     "build:desktop": "vite build",
     "build:site": "vite build -c site/vite.config.js",
+    "build:release": "node scripts/release-app.js",
     "docs:build": "node scripts/build-docs.js",
     "docs:check": "node --import=./test/helpers/machine-guard.js --test test/docs.test.js && node scripts/release-notes.js check",
     "site:record": "node scripts/desktop-fixture.js site/demo/record.js",
@@ -49,6 +50,7 @@
   "devDependencies": {
     "axe-core": "4.14.1",
     "react-dom": "19.3.1",
+    "rolldown": "1.3.4",
     "vite": "8.4.0"
   },
   "overrides": {

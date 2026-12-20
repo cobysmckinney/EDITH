@@ -157,8 +157,8 @@ test("environments are the plan's, and each job is in the one 3.1 gives it", () 
   // Stable waits for the owner before anything is built.
   const release = jobs(workflows["release.yml"]);
   assert.match(release.approve, /if: needs\.plan\.outputs\.channel == 'stable'/);
-  for (const job of ["test-linux", "test-windows"]) assert.match(release[job], /needs: \[plan, approve\]/);
-  assert.match(release.build, /needs: \[plan, test-linux, test-windows\]/);
+  for (const job of ["test-linux", "test-windows", "compile"]) assert.match(release[job], /needs: \[plan, approve\]/);
+  assert.match(release.build, /needs: \[plan, test-linux, test-windows, compile\]/);
   const manage = jobs(workflows["release-manage.yml"]);
   assert.match(manage.plan, /if \[ "\$ACTION" = bridge-target \] \|\| \{ \[ "\$ACTION" != renew \] && \[ "\$CHANNEL" = stable \]; \}; then approval=true/);
 });
@@ -246,7 +246,7 @@ test("release.yml: nightly beta from next, stable from master by hand, and the s
   assert.match(on, /workflow_dispatch:/);
   assert.doesNotMatch(on, /\bpush:/);
   const all = jobs(text);
-  assert.deepEqual(Object.keys(all), ["plan", "approve", "test-linux", "test-windows", "build", "sign-manifest", "draft", "candidate-linux",
+  assert.deepEqual(Object.keys(all), ["plan", "approve", "test-linux", "compile", "test-windows", "build", "sign-manifest", "draft", "candidate-linux",
     "candidate-windows", "upgrade-e2e", "publish", "deploy-site", "live-check", "discard"]);
   assert.match(all.plan, /ref: \$\{\{ steps\.nightly\.outputs\.sha \|\| \(steps\.mode\.outputs\.channel == 'stable' && 'master' \|\| 'next'\) \}\}/);
   // A scheduled beta follows a green nightly of next (#803), from the commit it tested.
@@ -285,7 +285,21 @@ test("release staging and both upgrade modes run without installing checkout dep
   assert.match(upgrade, /types: \[opened, synchronize, reopened, ready_for_review\]/);
   assert.match(upgrade, /if: .* !github\.event\.pull_request\.draft/);
   assert.match(upgrade, /mode: \[per-user, per-machine\]/);
-  for (const text of [jobs(workflows["release.yml"]).build, upgrade]) {
+  const release = jobs(workflows["release.yml"]);
+  assert.match(release["test-linux"], /sha256sum release\/compiled\/inputs.json/);
+  assert.match(release.build, /needs\.test-linux\.outputs\.digest/);
+  const compare = release.build.indexOf("sha256sum release/compiled/inputs.json");
+  assert.ok(compare > 0 && compare < release.build.indexOf("--stage"));
+  for (const text of [release.compile, jobs(upgrade).compile]) {
+    assert.match(text, /npm ci --ignore-scripts/);
+    assert.doesNotMatch(text, /npm test|cache: npm/);
+    assert.match(text, /npm run build:release -- --prepare/);
+    assert.match(text, /name: orion-application/);
+    assert.doesNotMatch(text, /id-token: write|environment: signing/);
+  }
+  for (const text of [jobs(workflows["release.yml"]).build, jobs(upgrade).upgrade]) {
+    assert.match(text, /--prepared release\/compiled/);
+    assert.match(text, /name: orion-application/);
     assert.doesNotMatch(text, /run: npm ci|cache: npm|release\/cache\/modules/);
     assert.match(text, /node scripts\/release-build\.js --stage/);
     assert.match(text, /node scripts\/release-build\.js --seal/);

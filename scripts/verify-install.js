@@ -14,7 +14,7 @@
 // Node.js built-ins only. It needs no signing key: the installer has already
 // verified the manifest's signature and every file's SHA-256.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -58,7 +58,14 @@ export function loadInstalledCopy(directory, { run = spawnSync, node = process.e
   const home = mkdtempSync(join(tmpdir(), "orion-verify-home-"));
   const clean = Object.fromEntries(Object.entries(env).filter(([name]) => !/^(?:ORION|WINGMAN|EDITH)_/i.test(name)));
   const urls = LOAD_CHECK_MODULES.map((file) => pathToFileURL(join(directory, file)).href);
-  const script = `for (const url of ${JSON.stringify(urls)}) await import(url); console.log("loaded");`;
+  const bundle = join(directory, "src", "orion.js");
+  const script = existsSync(bundle)
+    ? `await import(${JSON.stringify(urls[0])});
+       const { modules } = await import(${JSON.stringify(pathToFileURL(bundle).href)});
+       for (const name of ["cli.js", "tools.js", "agent.js", "tui/index.js"]) await modules[name]();
+       await (await modules["api.js"]()).loadModelSdk();
+       console.log("loaded");`
+    : `for (const url of ${JSON.stringify(urls)}) await import(url); console.log("loaded");`;
   try {
     const result = run(node, ["--input-type=module", "-e", script], {
       cwd: directory, encoding: "utf8", timeout: 120_000, windowsHide: true,

@@ -99,21 +99,24 @@ export function readActive(root) {
 // Fields active.json holds that this release does not know are kept as they
 // are, so a newer release's record survives this one's writes. previous
 // comes from `active` when it has one, else from the file.
-export function writeActive(root, active) {
+export function writeActive(root, active, rename = renameSync) {
   const saved = readSaved(root) ?? {};
-  const value = { ...saved, channel: CHANNELS.includes(active.channel) ? active.channel : "stable",
+  const value = { channel: CHANNELS.includes(active.channel) ? active.channel : "stable",
     stable: validCommit(active.stable), beta: validCommit(active.beta),
     previous: readPrevious(active.previous ?? saved.previous) };
   // The file's timestamp starts the restart reminder. A routine check
   // that selects the same release must not make it look newly staged.
-  if (JSON.stringify(saved) !== JSON.stringify(value)) {
+  const previous = readPrevious(saved.previous);
+  if (saved.channel !== value.channel || saved.stable !== value.stable || saved.beta !== value.beta ||
+      previous.stable !== value.previous.stable || previous.beta !== value.previous.beta) {
     mkdirSync(versionsDir(root), { recursive: true });
-    replaceActive(activePath(root), value);
+    const extra = saved.previous && typeof saved.previous === "object" && !Array.isArray(saved.previous) ? saved.previous : {};
+    replaceActive(activePath(root), { ...saved, ...value, previous: { ...extra, ...value.previous } }, rename);
   }
-  return { channel: value.channel, stable: value.stable, beta: value.beta, previous: value.previous };
+  return value;
 }
 
-function replaceActive(path, value) {
+function replaceActive(path, value, rename) {
   const temporary = `${path}.${randomUUID()}.tmp`;
   const fd = openSync(temporary, "wx");
   try {
@@ -121,7 +124,7 @@ function replaceActive(path, value) {
       writeFileSync(fd, `${JSON.stringify(value, null, 2)}\n`);
       fsyncSync(fd);
     } finally { closeSync(fd); }
-    renameSync(temporary, path);
+    rename(temporary, path);
   } catch (error) {
     try { unlinkSync(temporary); } catch { /* the original failure matters */ }
     throw error;

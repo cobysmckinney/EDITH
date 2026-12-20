@@ -78,7 +78,7 @@ test("--seal writes the source asset, the new dependencies archive and the unsig
   const written = JSON.parse(readFileSync(join(out, "release", "unsigned.json"), "utf8"));
   assert.deepEqual(written, JSON.parse(JSON.stringify(sealed.unsigned)));
   assert.equal(written.tag, "nightly-20261212");
-  assert.equal(written.depsTag, `deps-${"f".repeat(12)}-r3`);
+  assert.equal(written.depsTag, `deps-${"f".repeat(12)}-r4`);
   assert.equal(written.manifest.releasedAt, undefined, "dates are set when it is signed");
   assert.deepEqual(written.manifest.files.map(([path]) => path), stage.paths);
   assert.deepEqual(written.assets, {
@@ -101,6 +101,21 @@ test("--seal refuses a tree that cannot read the format-3 release it would becom
   assert.throws(() => sealRelease({ out, log: quiet }), /has no src\/update\/release-envelope\.js/);
 });
 
+test("--seal preserves the bundled reader's Node floor and refuses changed application bytes", (t) => {
+  const { out, stage } = stagedRelease(t);
+  const path = "src/orion.js", code = "export const modules = {};\n";
+  stage.paths = stage.paths.filter((file) => file !== "src/update/release-envelope.js").concat(path);
+  stage.minimumNode = 22;
+  stage.applicationDigest = sha(code);
+  writeFileSync(join(out, "tree", path), code);
+  writeFileSync(join(out, "stage.json"), JSON.stringify(stage));
+  const { unsigned } = sealRelease({ out, log: quiet });
+  assert.equal(unsigned.manifest.minimumNode, stage.minimumNode);
+  assert.deepEqual(unsigned.manifest.files.find(([name]) => name === path), [path, stage.applicationDigest, Buffer.byteLength(code)]);
+  writeFileSync(join(out, "tree", path), "changed");
+  assert.throws(() => sealRelease({ out, log: quiet }), /staged application bundle changed/);
+});
+
 test("--seal --sign refuses a script without a valid signature, naming it", (t) => {
   const { out } = stagedRelease(t);
   assert.throws(() => sealRelease({ out, mode: "required", verify: () => false, log: quiet }), /1 PowerShell script is not validly signed: .*install\.ps1/);
@@ -121,7 +136,7 @@ test("both manifests are signed at once, open as copies open them, and carry the
   assert.equal(envelope.expires, formatTwo.expires);
   assert.equal(envelope.assets.tag, "nightly-20261212");
   assert.match(envelope.source.url, /^https:\/\/github\.com\/cobysmckinney\/orion\/releases\/download\/nightly-20261212\/source-[0-9a-f]{64}\.zip$/);
-  assert.match(envelope.modules.builds["win32-x64"].url, /\/releases\/download\/deps-ffffffffffff-r3\/modules-win32-x64-[0-9a-f]{16}\.zip$/);
+  assert.match(envelope.modules.builds["win32-x64"].url, /\/releases\/download\/deps-ffffffffffff-r4\/modules-win32-x64-[0-9a-f]{16}\.zip$/);
   const sums = readChecksums(readFileSync(join(release, "SHA256SUMS"), "utf8"));
   assert.deepEqual(Object.keys(sums), ["beta.json", "beta.json.sig", "beta.release.json", sourceAssetName(envelope.source.sha256)]);
   assert.equal(checksums(release), readFileSync(join(release, "SHA256SUMS"), "utf8"));
@@ -207,12 +222,12 @@ test("draft uploads every asset and the new dependencies archive to drafts, chec
   writeFileSync(body, "- A change\n");
   const target = "a".repeat(40);
   assert.deepEqual(draftRelease({ release, deps, target, title: "Orion 27.2 beta", bodyFile: body, gh: github.gh, log: quiet }),
-    { tag: "nightly-20261212", depsTag: "deps-ffffffffffff-r3" });
+    { tag: "nightly-20261212", depsTag: "deps-ffffffffffff-r4" });
   const nightly = github.releases.get("nightly-20261212");
   assert.equal(nightly.draft, true);
   assert.equal(nightly.prerelease, true);
   assert.deepEqual(nightly.assets.map((asset) => asset.name).sort(), [...Object.keys(readChecksums(readFileSync(join(release, "SHA256SUMS"), "utf8"))), "SHA256SUMS"].sort());
-  assert.deepEqual(github.releases.get("deps-ffffffffffff-r3").assets.map((asset) => asset.name), [depsAssetName("win32-x64", plannedAssets(release, deps).unsigned.manifest.modules.builds["win32-x64"].sha256)]);
+  assert.deepEqual(github.releases.get("deps-ffffffffffff-r4").assets.map((asset) => asset.name), [depsAssetName("win32-x64", plannedAssets(release, deps).unsigned.manifest.modules.builds["win32-x64"].sha256)]);
   const create = github.calls.find((args) => args[1] === "create" && args[2] === "nightly-20261212");
   assert.deepEqual(create.slice(create.indexOf("--target"), create.indexOf("--target") + 2), ["--target", target]);
   assert.ok(create.includes("--notes-file"));
@@ -228,16 +243,16 @@ test("a dry run's drafts are deleted, a published release is not; publish makes 
   writeFileSync(body, "notes\n");
   const github = fakeGitHub();
   draftRelease({ release, deps, target: "b".repeat(40), title: "t", bodyFile: body, gh: github.gh, log: quiet });
-  github.releases.get("deps-ffffffffffff-r3").draft = false;
+  github.releases.get("deps-ffffffffffff-r4").draft = false;
   discardRelease({ release, gh: github.gh, log: quiet });
-  assert.deepEqual([...github.releases.keys()], ["deps-ffffffffffff-r3"], "the draft went; the published deps release stayed");
+  assert.deepEqual([...github.releases.keys()], ["deps-ffffffffffff-r4"], "the draft went; the published deps release stayed");
   assert.equal(github.calls.filter((args) => args[1] === "delete").every((args) => !args.includes("--cleanup-tag")), true, "a tag is never deleted");
 
   const again = fakeGitHub();
   draftRelease({ release, deps, target: "b".repeat(40), title: "t", bodyFile: body, gh: again.gh, log: quiet });
   publishRelease({ release, gh: again.gh, log: quiet });
   const edits = again.calls.filter((args) => args[1] === "edit").map((args) => args[2]);
-  assert.deepEqual(edits, ["deps-ffffffffffff-r3", "nightly-20261212"]);
+  assert.deepEqual(edits, ["deps-ffffffffffff-r4", "nightly-20261212"]);
   assert.ok(again.calls.find((args) => args[1] === "edit" && args[2] === "nightly-20261212").includes("--latest=false"), "a beta is never Latest");
   // A re-run after a later step failed finds it published with these assets: done, nothing edited (#987).
   const edited = again.calls.length;

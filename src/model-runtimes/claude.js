@@ -4,12 +4,10 @@ import { warmExecutable } from './executable.js';
 import { requireClaudeCode } from './claude-code.js';
 import { recordDiagnostic } from '../diagnostics.js';
 
-const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
-
 // The Claude Agent SDK, without its bundled Claude Code (#811). Missing only
 // when its optional install failed.
 async function loadSdkQuery() {
-  try { return (await import(SDK_PACKAGE)).query; }
+  try { return (await import('@anthropic-ai/claude-agent-sdk')).query; }
   catch (error) {
     if (error?.code !== 'ERR_MODULE_NOT_FOUND') throw error;
     throw new Error('Orion\'s Claude Agent SDK is not installed, so it cannot use Claude Code. Update Orion, or choose another provider.', { cause: error });

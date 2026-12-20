@@ -60,6 +60,14 @@ The nightly (`.github/workflows/nightly.yml`, 08:17 UTC) runs the whole Windows 
 
 The scheduled nightly beta (`release.yml`) is built only after a green scheduled nightly of the last day, from the commit that nightly tested (`scripts/nightly-gate.js`); a red nightly means no beta that night. A beta started by hand does not wait for it. The suite checks that too, without Vite: each build records its inputs (`src/desktop/dist-inputs.json`, `site/demo-inputs.json`) and `test/build-inputs.test.js` fails when the source, the bundled packages or the output no longer match. The desktop build keeps fixed file names, so a rebuild edits the same files and two renderer branches do not conflict over renamed ones.
 
+### Application bundle
+
+After `npm ci`, run `npm run build:release` to preview the distribution in `release/app`. The preview includes working changes. It is unsigned. The checkout still runs the individual source modules. Run the release tests with `npm test` before publication.
+
+A clean Linux job runs `npm ci --ignore-scripts` and `npm run build:release -- --prepare` on the committed tree. Rolldown builds one application module, `src/orion.js`, and collects dependency notices. The Linux test job builds a second copy independently. Windows requires matching digests before staging, then checks the source and both outputs with `--prepared release/compiled`. The signed manifests cover all the staged files and archives. The signing jobs never need to import Rolldown.
+
+Keep the launcher and boot guard independent so a broken bundle can roll back. The installer, Electron processes and worker threads need their own paths. Register new entries in `scripts/release-app.js`, use literal dynamic imports for code loaded on demand, and check the installed copy. The package still includes the sandboxed preload, renderer, microphone worklet, signed PowerShell scripts, manual, skills and runtime pins. Its smaller lockfile covers PDF.js and the local dictation runtime. A change to the files kept from these packages also changes the dependency archive recipe.
+
 ### Actions storage
 
 Pages keeps its deployment artifact for two days. The sealed Windows build stays available for three days. Signed builds, dry-run release state, desktop screenshots and vendored bundles last seven days. Nightly and upgrade reports last fourteen days. Rebuild an expired intermediate artifact before retrying a job that needs it. These limits have no effect on published GitHub Releases.
@@ -127,6 +135,7 @@ From 27.1 a version names a year and a quarter: Orion 27.1 is the release line o
 - Versions are stamped by `scripts/release-version.js`, which `scripts/release-build.js` runs and a release workflow can call (`node scripts/release-version.js stamp --channel stable|beta [--fix] --live-stable <v> --live-beta <v>` prints the version or the reason it is refused): a stable is the first release of the line `package.json` names, `--fix` the live stable's next fix, a beta `package.json`'s version with the Pacific date. Never type or commit a release version. The stamp goes into the manifest only, so a stable built from a tested nightly's tree ships the same source archive. A version that does not fit, is not above what its channel serves, or (for a beta) is not above the live stable is refused; `--override-version <v>` publishes another one deliberately, `--expect-version <v>` refuses any other (a tag names it).
 - Before 27 (`package.json` `6.4.0`, no `-beta`), a beta or stable keeps `package.json`'s version, as before stamping, and a fix while stable is 6.x is `6.4.1`.
 - Inside a channel, copies take the later published release (`releasedAt`), so a rollback reaches them. Between channels a copy from 27 on runs the higher of two calendar versions (`preferredRelease`), so a stable fix published after a nightly does not pull beta copies back to stable; 6.x copies, and any choice involving a version from before 27, go by publish time.
+- If a beta installation is running a stable build that outranks both published releases after a stable rollback, it takes the rollback first. Its next check follows the usual beta selection rules. A rollback on one channel leaves releases published on the other channel available.
 - Tour steps announce a feature with `since` set to its line's first release, in three parts (`'27.2.0'`; a test checks). Nightlies toward that line show it already.
 
 ### The release key
