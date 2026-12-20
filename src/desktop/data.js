@@ -9,6 +9,7 @@ import { listMemories, memoryRevision, saveMemoryAsync, deleteMemoryAsync, MEMOR
 import { isBotId } from '../bot-tasks.js';
 import { botKnowledge, knowledgeDirectory, withBotKnowledge } from '../bot-knowledge.js';
 import { recallFilter } from '../learning/recall.js';
+export { relatedMemories } from '../memory.js';
 import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
 import { listRunStems, runStartedOf } from '../run-records.js';
 import { readRunSummary, botFromScheduledTaskAsync } from '../bots.js';

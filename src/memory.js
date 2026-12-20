@@ -4,11 +4,15 @@
 // demand with memory_search.
 import { readdirSync, lstatSync, mkdirSync, chmodSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { setImmediate as yieldToHost } from "node:timers/promises";
 import { join } from "node:path";
 import { libraryStore } from "./learning/library-store.js";
 import { SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
 import { botCache, botKnowledge, knowledgeDirectory } from "./bot-knowledge.js";
-import { tokenize, rankDocuments } from "./search-terms.js";
+import { rankTerms, tokenize } from "./search-terms.js";
+import { memoryFeatures, memoryPassage, rankRecall, recallQuery, recallTerms } from "./memory-recall.js";
+import { prepareEmbeddingModel } from "./memory-embedding.js";
+import { encodeMemory, queryWords, semanticCandidates, semanticMatches } from "./memory-semantic.js";
 import { oneLine, holdsControlCharacters } from "./plain-text.js";
 import { toolDefinition, param } from "./features/tool-definition.js";
 
@@ -95,6 +99,8 @@ const parsedCache = botCache(() => ({ key: null, records: [] }));
 function invalidateMemoryCache() {
   const cache = parsedCache();
   cache.key = null;
+  cache.generation = Symbol();
+  cache.prepared = false;
   cache.records = [];
 }
 
@@ -129,6 +135,8 @@ function parsedMemories() {
   }
   cache.key = key;
   cache.records = records;
+  cache.generation = Symbol();
+  cache.prepared = false;
   return records;
 }
 
@@ -161,6 +169,13 @@ export function listMemories() {
 
 export function readMemory(name) {
   return listMemories().find((memory) => memory.name === name) ?? null;
+}
+
+// A request uses one consistent read for its index, changes and excerpts.
+// The opaque token lets a turn reuse its ranking without holding the files.
+export function memoryView() {
+  const memories = listMemories();
+  return { memories, generation: parsedCache().generation };
 }
 
 // A hand edit may leave the timestamp alone. Compare the values in the
@@ -336,7 +351,7 @@ function memoryDeletion(name, expectedRevision) {
 }
 
 // Whether a memory belongs to the given project/application context (an
-// unscoped memory belongs everywhere). Small stores need no embedding index.
+// unscoped memory belongs everywhere).
 function inScope(memory, context = {}) {
   return memory.status === 'active' && (!memory.project || memory.project === context.project) &&
     (!memory.application || memory.application === context.application);
@@ -358,25 +373,78 @@ function memoryTerms({ name, description, content }) {
   const cached = termCache.get(name);
   if (cached && cached.description === description && cached.content === content) return cached.terms;
   if (termCache.size >= 2 * MAX_MEMORIES) termCache.clear();
-  const terms = { head: new Set(tokenize(`${name.replace(/-/g, " ")} ${description}`)), body: tokenize(content) };
+  const terms = memoryFeatures({ name, description, content });
   termCache.set(name, { description, content, terms });
   return terms;
 }
 
-// Ranked word matches (rankDocuments: head = name and description), newest
-// first on ties. Returns [{ memory, score, matched }] best first.
-export function rankMemories(query, memories) {
-  return rankDocuments(query, memories.map((memory) => ({ item: memory, ...memoryTerms(memory) })))
-    .map(({ item, score, matched }) => ({ memory: item, score, matched }))
-    .sort((a, b) => b.score - a.score || b.memory.updated.localeCompare(a.memory.updated));
+// A full store can contain four million characters. Prepare cold caches
+// in slices on agent calls, letting the desktop respond and Stop take
+// effect. The caller reads the current records again after any yield.
+export async function prepareMemorySearch(query, signal) {
+  signal?.throwIfAborted();
+  if (!queryWords(query)) return;
+  const memories = listMemories().filter(memory => memory.status === "active");
+  const cache = parsedCache();
+  if (cache.prepared) return;
+  const { generation } = cache;
+  if (memories.length && !await prepareEmbeddingModel()) return;
+  signal?.throwIfAborted();
+  if (generation !== parsedCache().generation) return;
+  let started = performance.now();
+  for (const memory of memories) {
+    encodeMemory(memory, memoryTerms(memory));
+    if (performance.now() - started >= 8) {
+      await yieldToHost(undefined, { signal });
+      if (generation !== parsedCache().generation) return;
+      started = performance.now();
+    }
+  }
+  cache.prepared = true;
 }
 
-export function searchMemories(query, limit = 8, context = {}) {
+// Scope and observation date can change without an edit to the indexed text.
+function memoryDocuments(memories) {
+  return memories.map(memory => {
+    const features = memoryTerms(memory);
+    const { head, body, entities } = features;
+    const metadata = recallTerms([memory.project, memory.application, memory.observed_at?.slice(0, 10)].join(" "));
+    return { item: { memory, entities, features }, head: [...head, ...metadata], body };
+  });
+}
+
+export function rankMemories(query, memories) {
+  const documents = memoryDocuments(memories);
+  const parsed = recallQuery(query);
+  return semanticMatches(query, documents, rankRecall(parsed, documents), parsed.terms);
+}
+
+// The Memory page already has the text. Let it apply its own filters to
+// current matches without sending vectors, paths or another copy of a note.
+export async function relatedMemories(query) {
+  if (typeof query !== "string" || !query.trim() || query.length > 512) throw new Error("Invalid memory query.");
+  if (!queryWords(query)) return [];
+  await prepareMemorySearch(query);
+  const documents = memoryDocuments(listMemories().filter(memory => memory.status === "active"));
+  const { terms } = recallQuery(query);
+  // A literal hit hidden by a page filter must not suppress other matches.
+  // Keep partial word evidence so "bank account" cannot suggest a river bank.
+  const partial = rankTerms(terms, documents).filter(hit => hit.matched < terms.length)
+    .map(({ item, matched, matches }) => ({ memory: item.memory, matched, matches }));
+  return semanticCandidates(query, documents, terms, partial)
+    .map(({ memory }) => ({ name: memory.name, revision: memoryRevision(memory) }));
+}
+
+function searchEntries(query, limit, context) {
   const hasTerms = tokenize(query).length > 0;
   const everyScope = hasTerms && !hasScope(context);
   const memories = listMemories().filter(memory => everyScope ? memory.status === 'active' : inScope(memory, context));
-  if (!hasTerms) return memories.slice(0, limit);
-  return rankMemories(query, memories).slice(0, limit).map((entry) => entry.memory);
+  if (!hasTerms) return memories.slice(0, limit).map(memory => ({ memory }));
+  return rankMemories(query, memories).slice(0, limit);
+}
+
+export function searchMemories(query, limit = 8, context = {}) {
+  return searchEntries(query, limit, context).map(entry => entry.memory);
 }
 
 // One line per scope outside the context: how many memories it holds and
@@ -457,29 +525,39 @@ export function memorySaveTool(args = {}) {
   } catch (error) { return { error: error.message }; }
 }
 
-export function memorySearchTool(args = {}) {
+export function memorySearchTool(args = {}, { signal } = {}) {
   if (typeof args.name === "string" && args.name) {
     const memory = readMemory(args.name);
     return memory ? { count: 1, memories: [publicMemory(memory)] } : { count: 0, memories: [], note: `No memory named ${args.name}.` };
   }
+  if (signal && args.query) return prepareMemorySearch(args.query, signal).then(() => {
+    signal.throwIfAborted();
+    return memorySearchResults(args);
+  });
+  return memorySearchResults(args);
+}
+
+function memorySearchResults(args) {
   const limit = Math.min(Math.max(Math.floor(Number(args.max_results) || 8), 1), 25);
-  const memories = searchMemories(args.query, limit, { project: args.project, application: args.application }).map(publicMemory);
-  return fitSearchResults(memories);
+  const memories = searchEntries(args.query, limit, { project: args.project, application: args.application });
+  return fitSearchResults(memories, recallQuery(args.query).terms);
 }
 
 // Up to 25 memories of 8,000 characters would overflow the tool result
 // budget. Later (lower-ranked) results keep a preview; read one in full by name.
-function fitSearchResults(memories) {
+function fitSearchResults(memories, terms) {
   let used = 0;
   let shortened = 0;
-  const fitted = memories.map((memory) => {
+  const fitted = memories.map((entry) => {
+    const memory = publicMemory(entry.memory);
+    if (entry.semantic) memory.match = entry.matched ? "hybrid" : "semantic";
     const size = JSON.stringify(memory).length;
     if (used + size <= MAX_SEARCH_OUTPUT_CHARS) {
       used += size;
       return memory;
     }
     shortened++;
-    const preview = { ...memory, content: memory.content.slice(0, MEMORY_PREVIEW_CHARS), content_truncated: true };
+    const preview = { ...memory, content: memoryPassage(memory.content, terms, MEMORY_PREVIEW_CHARS, entry.focus), content_truncated: true };
     used += JSON.stringify(preview).length;
     return preview;
   });
@@ -514,10 +592,10 @@ export const MEMORY_TOOL_DEFINITIONS = [
       subagents: false,
     }),
   toolDefinition("memory_search",
-    "Read saved memories. Name reads an exact record including obsolete ones for correction/deletion; query finds active entries only, across every scope unless project or application is given (results show their scope). The memory index lists each scope and how to search it.",
+    "Read saved memories. An exact name can open a replaced record for correction or deletion. A query finds active records across all scopes unless filtered by project or application. Results show scope.",
     {
       name: param.string("Exact memory name from the index."),
-      query: param.string("Words to search for."),
+      query: param.string("Words or a short phrase. Semantic matches suggest related meanings."),
       max_results: param.integer("Default 8, at most 25.", { minimum: 1 }),
       project: param.string("Exact project slug: only that project's and unscoped memories."),
       application: param.string("Exact application slug: only that application's and unscoped memories."),

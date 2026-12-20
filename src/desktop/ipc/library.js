@@ -8,6 +8,10 @@ const bot = arg('botId', v.nullOr(v.string({ pattern: 'BOT_ID' })), { message: '
 
 export default [
   method('memories', 'memories', { params: [bot] }),
+  method('relatedMemories', 'memory-related', {
+    params: [bot, arg('query', v.string({ nonBlank: true, max: 512 }))],
+    invalid: 'Invalid memory query.',
+  }),
   method('saveMemory', 'memory-save', { params: [bot, arg('fields', v.plainObject())], invalid: 'Invalid memory.' }),
   method('deleteMemory', 'memory-delete', {
     params: [bot, arg('name', v.string({ min: 1, max: 64 })), arg('revision', v.string({ min: 64, max: 64 }), { optional: true })],

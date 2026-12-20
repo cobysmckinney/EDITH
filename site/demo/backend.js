@@ -394,6 +394,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     checkProvider: refuse,
     useModel: guarded(useModel),
     memories: guarded(botId => botId ? [] : data.memories),
+    relatedMemories: guarded(() => []), // The demo has no local embedding model.
     schedule: value(() => ({ ...data.schedule, background })),
     bots: { view: value(() => ({ ...data.bots, background })), create: refuse, openFolder: refuse, action: refuse, chat: guarded(openBotChat), notebookHistory: value(() => []) },
     skills: guarded(botId => botId ? data.skills.filter(skill => skill.builtIn) : data.skills),

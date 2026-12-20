@@ -11,9 +11,9 @@ import { compactHistory, exceedsStorage, leanResults, measureRequest, summaryPro
 import { describeContextBudget } from "../context-window.js";
 import { addRequestExtras, buildRequestMessages, mergeConsecutiveUserMessages } from "../protocol.js";
 import { readOnlyCheck } from "../tool-definitions.js";
-import { memorySnapshot, memoryChangesText } from "../memory.js";
+import { memorySnapshot, memoryChangesText, memoryView, prepareMemorySearch } from "../memory.js";
+import { featureContextCategories, featureTurnNotes, featureMemoryNotes, featureObservationKey } from "../features/index.js";
 import { botKnowledge } from "../bot-knowledge.js";
-import { featureContextCategories, featureTurnNotes, featureObservationKey } from "../features/index.js";
 import { stubStaleObservations } from "../stale-observations.js";
 import { imageMessagePath } from "../agent-tools.js";
 import { LEARN_NOTE_TITLE, learnStandards } from "../learning/from-source.js";
@@ -46,23 +46,30 @@ export function installRequestBuilder(ctx) {
   // different history array) or a compaction (applyCompaction clears it).
   // Memories saved meanwhile are listed at the end of the request instead.
   function conversationMemory() {
+    const view = memoryView();
     const botId = botKnowledge().id;
     if (ctx.memorySnapshot?.conversation !== ctx.conversation || ctx.memorySnapshot?.botId !== botId) {
-      ctx.memorySnapshot = { conversation: ctx.conversation, botId, ...memorySnapshot() };
+      ctx.memorySnapshot = { conversation: ctx.conversation, botId, ...memorySnapshot(view.memories) };
     }
-    return { index: ctx.memorySnapshot.text, changes: memoryChangesText(ctx.memorySnapshot) };
+    return { ...view, index: ctx.memorySnapshot.text, changes: memoryChangesText(ctx.memorySnapshot, view.memories) };
   }
 
   // Notes that change from turn to turn go to the end of the request with the
   // turn context, so they never alter the long, cacheable prefix.
-  function volatileNotes(turn) {
+  function volatileNotes(turn, memory) {
     if (!turn.notes) {
       turn.notes = featureTurnNotes(ctx.featureStates, { userText: turn.userText ?? "", skills: ctx.userSkills });
       // Said once, in the first turn after the user changed the chat's folder.
       const folderNote = ctx.takeDirectoryNote();
       if (folderNote) turn.notes["Working folder changed"] = folderNote;
     }
-    const notes = { ...turn.notes };
+    // A tool or another window may have forgotten or replaced a fact.
+    // Refresh only memory-dependent notes, preserving one-shot reminders.
+    if (turn.memoryGeneration !== memory.generation) {
+      turn.memoryNotes = featureMemoryNotes(ctx.featureStates, { userText: turn.userText ?? "", memories: memory.memories });
+      turn.memoryGeneration = memory.generation;
+    }
+    const notes = { ...turn.notes, ...turn.memoryNotes };
     if (turn.boardNote) notes["Bot board"] = turn.boardNote();
     // A /learn task (and a /continue of it) carries its standards here, where
     // compaction of a long run cannot drop them.
@@ -90,7 +97,7 @@ export function installRequestBuilder(ctx) {
     // not every round, and another chat's change does not alter the prefix
     // mid-turn (#532).
     Object.assign(categories, turn.featureContext ??= featureContextCategories());
-    const notes = volatileNotes(turn);
+    const notes = volatileNotes(turn, memory);
     if (memory.changes) notes.push(`\n${memory.changes}`);
     const turnState = { now: new Date(), plan: ctx.plan, taskNotes: ctx.taskNotes, activeSkills: [...activeSkills], currentImages: turn.currentImages,
       toolGroups: turn.toolset.activeGroups(), notes,
@@ -146,6 +153,10 @@ export function installRequestBuilder(ctx) {
   // the optional paths for reopening earlier images.
   async function buildTurnRequest(turn) {
     const { history, mode, tunables } = turn;
+    if (turn.depth === 0 && !turn.memoryGeneration) {
+      await prepareMemorySearch(turn.userText, turn.signal);
+      ctx.checkTurn(turn);
+    }
     const { build } = turn.requestContext();
     // Loaded tool groups can change between rounds, so this is per request.
     const providerTools = turn.toolset.requestTools().provider;

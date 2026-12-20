@@ -21,7 +21,7 @@ const { recordSkillUse, saveSkillText, readSkillFile } = await import("../src/le
 const { queueSuggestion, takeReflectionSlot, markCurated, lastCurated } = await import("../src/learning/state.js");
 const { createLearner } = await import("../src/learning/learner.js");
 const { learnedNotice } = await import("../src/desktop/ui.js");
-const { forBot, memoriesView, skillsView, desktopFolder, saveMemoryFromDesktop, undoLearnedMemoryFromDesktop } =
+const { forBot, memoriesView, relatedMemories, skillsView, desktopFolder, saveMemoryFromDesktop, undoLearnedMemoryFromDesktop } =
   await import("../src/desktop/data.js");
 const learning = await import("../src/desktop/learning-data.js");
 const { isPrivateConfigFile } = await import("../src/paths.js");
@@ -40,6 +40,17 @@ const transcript = content => ({ messages: [{ role: "user", content }, { role: "
 const call = (name, args) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: "tool1", type: "function",
   function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 const done = () => finishReply({ role: "assistant", content: "Done." }, "stop");
+
+test("parallel related-memory searches only return the selected bot's records", async () => {
+  const a = bot("Research"), b = bot("Writing");
+  const query = "When is the garbage collected?";
+  const note = { name: "weekly", description: "Trash pickup", content: "Waste removal happens every Wednesday." };
+  const saved = withBotKnowledge(a.id, () => saveMemory(note));
+  withBotKnowledge(b.id, () => saveMemory(memory("Invoices are due on Fridays.", "weekly")));
+  const search = forBot(relatedMemories);
+  const results = await Promise.all([search(a.id, query), search(b.id, query), search(null, query)]);
+  assert.deepEqual(results, [[{ name: "weekly", revision: memoryRevision(saved) }], [], []]);
+});
 
 test("existing files stay with Orion and simultaneous desktop saves never depend on the active tab", async () => {
   const a = bot("Research"), b = bot("Writing");
