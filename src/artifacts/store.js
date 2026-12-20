@@ -3,7 +3,7 @@
 // when the conversation is resumed. The files themselves stay where they
 // were written; a record only points at one.
 import { basename, isAbsolute } from "node:path";
-import { artifactKindOf, isArtifactType } from "./kinds.js";
+import { artifactKindOf, isArtifactType, MAX_VIEW_BYTES } from "./kinds.js";
 import { canonicalPath } from "../paths.js";
 import { withoutUnsupportedCharacters } from "../documents/xml.js";
 
@@ -57,10 +57,16 @@ export function registerArtifact(state, { kind, title, path, bytes = 0 }, now = 
   return record;
 }
 
-// Tells the chat's interface about an artifact (the desktop shows a card and,
-// with show, opens the panel on it). Other interfaces ignore it.
-export function announceArtifact(state, record, { show = true, card = true } = {}) {
-  try { state.ui?.artifact?.(artifactView(record), { show, card }); } catch { /* the card is a convenience */ }
+// A card asks the desktop to open the file. Only the viewer can say it
+// loaded. The card is still useful for a file too large to preview.
+export async function announceArtifact(state, record, { show = true, card = true } = {}) {
+  if (typeof state.ui?.artifact !== "function") return "unavailable";
+  const tooLarge = record.bytes > MAX_VIEW_BYTES;
+  try {
+    const sent = await state.ui.artifact(artifactView(record), { show: show && !tooLarge, card });
+    if (sent === false) return "failed";
+    return tooLarge ? "too_large" : "requested";
+  } catch { return "failed"; }
 }
 
 // A file another tool of this chat wrote (write_document's workbook): when
@@ -72,8 +78,8 @@ export function offerArtifact(featureStates, { path, bytes = 0 } = {}) {
   const kind = artifactKindOf(path);
   if (!state || !kind || typeof path !== "string" || !isAbsolute(path)) return null;
   const record = registerArtifact(state, { kind, title: null, path, bytes });
-  announceArtifact(state, record);
-  return record;
+  // Keep transient display state out of the saved record.
+  return { ...record, preview: announceArtifact(state, record) };
 }
 
 // --- Saved with the session ---------------------------------------------------
