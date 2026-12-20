@@ -392,6 +392,9 @@ test("a chat out of view whose browser needs the user is listed as waiting, the 
     const handOff = browser.run("show", { tab: tabB, reason: "Sign in", wait: true }, b);
     await settle();
     assert.deepEqual(lastState().waiting, [{ chat: b.chat, kind: "handoff" }]);
+    const since = lastState().waitingTabs[0].since;
+    assert.ok(Number.isSafeInteger(since));
+    assert.deepEqual(browser.view().waitingTabs, [{ chat: b.chat, tab: tabB, kind: "handoff", since }]);
     assert.deepEqual(requests, [{ chatId: b.chat, kind: "handoff" }]);
     assert.equal(events.filter((event) => event.type === "browser-show").length, shownBefore, "the panel does not jump to chat B");
     assert.deepEqual(browser.view().tabs.map((tab) => tab.id), [tabA], "the panel keeps chat A's tabs");
@@ -400,6 +403,7 @@ test("a chat out of view whose browser needs the user is listed as waiting, the 
     let answered = null;
     app.emit("select-client-certificate", { preventDefault() {} }, portal, "https://portal-809.example/", [{ subjectName: "Card", issuerName: "CA" }], (chosen) => { answered = chosen ?? "none"; });
     assert.deepEqual(browser.view().waiting, [{ chat: b.chat, kind: "certificate" }]);
+    assert.deepEqual(browser.view().waitingTabs.map(({ since, ...rest }) => rest), [{ chat: b.chat, tab: tabB, kind: "certificate" }]);
     assert.deepEqual(requests[1], { chatId: b.chat, kind: "certificate" }, "no site, certificate or prompt details");
     // From chat A's panel, chat B's tab cannot be answered, handed back or taken over by its id.
     assert.throws(() => browser.user.handoff(tabB, true), /not open for this bot/);
@@ -418,6 +422,7 @@ test("a chat out of view whose browser needs the user is listed as waiting, the 
     assert.equal(browser.user.handoff(tabB, true), true);
     assert.equal((await handOff).handed_back, true);
     assert.deepEqual(browser.view().waiting, [], "nothing waits any more");
+    assert.deepEqual(browser.view().waitingTabs, []);
   } finally { browser.dispose(); }
 });
 

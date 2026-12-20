@@ -59,6 +59,8 @@ Deleting the specialist stops its work and removes its scheduled tasks, notebook
 
 Right-click the bot that should do the work and choose **Scheduled tasks → New task**. Give it a name, instructions and timing. You can also choose **Tasks** beside the bot’s name in its chat. Older standalone tasks appear under Orion.
 
+To repeat something you already asked, point to the completed reply or move keyboard focus to its controls. Open **Reply actions → Repeat on a schedule**. Check the bot, edit the original request and pick a time. Chat history, files, invitations and approvals stay in the chat. Replace references like “this spreadsheet” with details the bot can use each time. The editor flags likely missing context and asks you to confirm it. Review **Account, approvals and timing** before saving. **Cancel** discards the draft. Saving schedules the first run for the previewed time.
+
 One research bot can check for new publications on Mondays and compare prices every morning. Each task has its own instructions and timing. Both use the bot’s working folder, personal skills, memory and notebook. Pausing one task leaves the other alone.
 
 Choose **Schedule the bot’s own instructions** to run the whole mission on a schedule. **Remove schedule** stops that schedule and leaves the bot and its other tasks in place.
@@ -72,6 +74,22 @@ While you set a task's timing, the editor previews it before you save: its next 
 Edit a task in place to keep its past reports. For a standalone Orion task, **Make this task a bot** creates a specialist with the same id, timing and past reports. This conversion is permanent. **Run now** starts a paused task once and leaves it paused. Removing a task in progress stops it without recording or announcing an outcome.
 
 On desktop, `/schedule` opens the selected bot’s tasks. Use `/schedule list` for that bot’s task ids or `/schedule pause|resume|run|remove <id>` to manage one. In the terminal you can manage tasks across all bots.
+
+### Set up a daily brief
+
+Choose **Tasks → Set up a daily brief** on any bot, or start a new **Briefing** bot. Adjust the time and instructions. The template asks the bot to check current meetings and threads, including sent replies, before listing decisions, meeting preparation and promises that still need attention. Keep the suggested headings for an interactive list. Your existing saved tasks keep their instructions.
+
+Read the source and check time beside each item. **Could not check** lists gaps the bot found. For a suggested reply, **Draft in chat** reveals text you can copy or revise. If there is no suggested wording, it prepares a request in the message box for you to send to the bot. Neither action writes to your mailbox. **Dismiss** hides an item in the current view, with **Undo** to bring it back. **Watch for a reply** opens the Outlook picker. Reading a brief creates no follow-up tasks.
+
+### Watch for an Outlook reply
+
+1. Sign in to [Microsoft 365](microsoft-365.md) in **Settings → Accounts** with a connection Orion can save on this computer.
+2. Choose **Tasks → Watch for a reply** or use that action on a brief. Review the account and choose a recent conversation. Search by subject if needed. Each search lists conversations from up to 50 messages.
+3. Choose **Reply received** or **Still waiting at deadline**, an interval from five minutes to one day and a local deadline within 90 days. Review the next time and maximum number of checks, then confirm. The initial read establishes which messages are already there.
+
+Orion reads headers and compares message identifiers locally, without calling a model or changing mail. It ignores drafts and sent copies. Each successful check updates **Last checked**. An incoming reply or the deadline ends the watch. The final report includes a link when Outlook provides one. Only the chosen event or a problem sends a notification.
+
+Checks need scheduling on and the computer awake. **Pause** keeps the history. On resume Orion can still recognize a reply received during the pause. If a deadline was missed, Orion reports the delay and the last successful check. A failed or incomplete read creates a review item. Choose **Needs review → Open watch** to check the mailbox before resuming. A different sign-in requires a new watch. If the thread is too large to check in full (over five pages of up to 100 messages), Orion reports the gap.
 
 ### When tasks run
 

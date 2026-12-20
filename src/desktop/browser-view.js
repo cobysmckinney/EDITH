@@ -395,6 +395,21 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return null;
   }
 
+  // Keep tab identity and elapsed time for review, never page contents.
+  const waitStarts = new WeakMap();
+  function waitingTabs() {
+    const requests = [];
+    for (const tab of tabs.values()) {
+      if (tab.run || !tab.scope.startsWith("chat:") || !present(tab)) continue;
+      const kind = waitsFor(tab) ?? (tab.takenOver?.waiting ? "paused" : null);
+      if (!kind) { waitStarts.delete(tab); continue; }
+      if (waitStarts.get(tab)?.kind !== kind) waitStarts.set(tab, { kind, since: Date.now() });
+      requests.push({ chat: tab.scope.slice(5), tab: tab.id, kind,
+        since: kind === "handoff" ? tab.handoff.since : waitStarts.get(tab).since });
+    }
+    return requests;
+  }
+
   // The chats whose browser waits on the user (#809), each once with what
   // its first waiting tab needs: [{ chat, kind }]. The sidebar marks them
   // "Needs you"; the panel itself stays with the chat in view. A run's tabs
@@ -430,6 +445,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       downloads: downloads.filter((entry) => entry.scope === scope).map(({ id, name, state, received, total, host, byAgent }) => ({ id, name, state, received, total, host, byAgent })),
       // Every chat whose browser waits on the user, the one in view included.
       waiting: waitingChats(),
+      waitingTabs: waitingTabs(),
       // Every chat with a tab the user has taken over, the one in view included.
       paused: pausedChats(),
     };

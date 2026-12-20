@@ -57,8 +57,8 @@ export function BotProfiles({ preferences, saved, onPreferences, children }) {
   return <Profiles.Provider value={profiles}>{children}</Profiles.Provider>;
 }
 
-// One silhouette and two strokes. The outer group leans and the inner group
-// looks around the face's own origin. Old replies stay still.
+// Keep gaze, blinks and individual eye gestures in the face's local
+// coordinates so they follow custom shapes. Old replies stay still.
 export const BotAvatar = memo(function BotAvatar({ id, look, size = 40, state = 'still' }) {
   const { lookFor, animate } = useBotProfiles();
   const speaker = useContext(SpeakingBot);
@@ -73,8 +73,14 @@ export const BotAvatar = memo(function BotAvatar({ id, look, size = 40, state = 
       <g transform={`translate(${x} ${y}) rotate(${gaze}) scale(${face.eyes})`} stroke={eyes} strokeLinecap="round">
         <g className="turn-eyes"><g className="glance">
           {state === 'done'
-            ? <path strokeWidth="5.25" d="M-11 1.75 Q-7 -6 -2.7 1.75 M3.5 1.25 Q7.25 -6.6 11.25 1.25" />
-            : <g className="lids"><path strokeWidth="7.1" d="M-6.8 -4.15 Q-6.4 -.5 -6.7 4.25" /><path strokeWidth="6.6" d="M7.25 -4.5 Q7.95 -.4 7.65 3.9" /></g>}
+            ? <>
+              <path strokeWidth="5.25" d="M-11 1.75 Q-7 -6 -2.7 1.75 M3.5 1.25 Q7.25 -6.6 11.25 1.25" />
+              <path className="cheeks" opacity=".55" strokeWidth="3" d="M-14 6h3 M11 6h3" />
+            </>
+            : <g className="lids">
+              <path className="eye-left" strokeWidth="7.1" d="M-6.8 -4.15 Q-6.4 -.5 -6.7 4.25" />
+              <path className="eye-right" strokeWidth="6.6" d="M7.25 -4.5 Q7.95 -.4 7.65 3.9" />
+            </g>}
         </g></g>
       </g>
     </g></g>

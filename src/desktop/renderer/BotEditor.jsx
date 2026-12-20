@@ -182,17 +182,21 @@ export function Computer({ bot, onSave }) {
 // An existing bot's original mission can still run on a schedule. Only
 // that schedule uses the profile's instructions and can return to manual.
 // host: the Bots page's view, for the preview's scheduler and background lines.
-export function TaskEditor({ owner, entry, host = null, onSave, onCancel }) {
+export function TaskEditor({ owner, entry, initial, host = null, onSave, onCancel }) {
   const { lookFor } = useBotProfiles();
   const mission = entry?.type === 'bot';
   const item = entry?.item;
   const health = isHealthJob(item);
   const { values: form, input, change } = useFields(() => entry ? editorForm(entry, lookFor)
-    : { ...DEFAULT_WHEN, name: '', instructions: '', approvalMode: 'auto' });
+    : { ...DEFAULT_WHEN, kind: initial?.brief ? 'daily' : DEFAULT_WHEN.kind,
+        name: initial?.name ?? '', instructions: initial?.instructions ?? '', approvalMode: 'auto' });
   const schedule = scheduleFrom(form);
   const convert = !mission && form.learns;
-  const submit = () => onSave({ name: form.name.trim(), prompt: form.instructions.trim(), schedule,
-    approvalMode: health ? undefined : form.approvalMode }, convert);
+  const submit = () => {
+    if (form.instructions.length > MAX_PROMPT_CHARS) throw new Error(`Shorten the instructions to ${MAX_PROMPT_CHARS} characters.`);
+    return onSave({ name: form.name.trim(), prompt: form.instructions.trim(), schedule,
+      approvalMode: health ? undefined : form.approvalMode }, convert);
+  };
   return <EditorForm className="bot-editor" onSubmit={submit} onCancel={onCancel} submitLabel={convert ? 'Save as a bot' : entry ? 'Save changes' : 'Schedule task'}>
     <div className="bot-section-head profile-header">
       <h2><BotAvatar id={owner.id} size={34} />{owner.name}</h2>
@@ -200,6 +204,11 @@ export function TaskEditor({ owner, entry, host = null, onSave, onCancel }) {
     </div>
     <div className="bot-fields">
       {mission ? <p className="row-text">{item.mission}</p> : <>
+        {initial && !initial.brief && <p className="page-note">Only your original request is copied. Chat history, attachments, invited bots and approvals stay behind.</p>}
+        {initial?.needsContext && <label className="page-warning">
+          <input type="checkbox" required /> {initial.attached ? 'The original files won’t be attached. ' : 'This may refer to earlier context. '}
+          I’ve included everything this task needs in the instructions.
+        </label>}
         <Field label="Task name">
           <input {...input('name')} maxLength={MAX_NAME_CHARS} required pattern=".*\S.*" autoFocus
             autoComplete="off" placeholder="Morning briefing" />
@@ -210,7 +219,7 @@ export function TaskEditor({ owner, entry, host = null, onSave, onCancel }) {
         </Field>}
       </>}
       <WhenFields form={form} input={input} allowManual={mission} schedule={schedule} item={item}
-        preview={{ owner, approvalMode: form.approvalMode, direct: health, host }} />
+        preview={{ owner, approvalMode: form.approvalMode, direct: health, host, showAccount: Boolean(initial) }} />
       {!mission && canBecomeBot(item) && <Toggle id="bot-learns" label="Make this task a bot" checked={Boolean(convert)}
         onChange={learns => change('learns', learns)} description="Give this task its own profile and notebook. Past runs stay available. You can’t undo this." />}
     </div>

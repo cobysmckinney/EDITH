@@ -350,6 +350,8 @@ const METHODS = [
   {"path":"review.detail","channel":"review-detail","params":[{"name":"id","check":["string",{"max":160,"nonBlank":true}]}],"invalid":"Invalid run."},
   {"path":"review.mark","channel":"review-mark","params":[{"name":"id","check":["string",{"max":160,"nonBlank":true}]},{"name":"done","check":["boolean"]}],"invalid":"Invalid review."},
   {"path":"schedule","channel":"schedule","params":[]},
+  {"path":"outlook.threads","channel":"outlook-threads","params":[{"name":"subject","check":["string",{"max":120}]}],"invalid":"Invalid Outlook subject."},
+  {"path":"outlook.watch","channel":"outlook-watch","params":[{"name":"choice","check":["string",{"nonBlank":true,"max":64}]},{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]]},{"name":"mode","check":["oneOf",["reply","deadline"]]},{"name":"minutes","check":["integer",{"min":5,"max":1440}]},{"name":"deadline","check":["integer",{"min":1}]}],"invalid":"Invalid Outlook watch."},
   {"path":"createScheduledTask","channel":"schedule-create","params":[{"name":"fields"}]},
   {"path":"scheduleAction","channel":"schedule-action","params":[{"name":"id","check":["string"]},{"name":"action","check":["string"]},{"name":"payload","default":null}],"invalid":"Invalid scheduled task action."},
   {"path":"bots.view","channel":"bots","params":[]},

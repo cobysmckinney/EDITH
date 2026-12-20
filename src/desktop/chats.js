@@ -168,6 +168,7 @@ export function createChatManager(options) {
       id: chat.id, title: titleOf(chat), customTitle: chat.customTitle, status: statusOf(chat),
       phase: chat.background ? BACKGROUND_PHASE : chat.phase, background: Boolean(chat.background), promptKind: chat.promptKind, outcome: chat.lastOutcome, unseen: chat.unseen,
       active: chat.id === activeChatId, createdAt: chat.createdAt, lastActivity: chat.lastActivity,
+      ...(chat.ui.prompting && { promptSince: chat.promptSince }),
       // A chat not opened yet (only the shown chat starts at launch) is not
       // ready; it names the session it will reopen, and starts when shown.
       sessionId: chat.agent?.conversation.length ? chat.agent.recoveryId : chat.restoreSessionId ?? null, ready: Boolean(chat.agent?.ready),
@@ -257,6 +258,7 @@ export function createChatManager(options) {
       case "state": chat.phase = event.phase; break;
       case "prompt":
         chat.promptKind = event.kind;
+        chat.promptSince = now();
         modelDoneRule.cancel(chat);
         // Nobody can answer once the window is gone.
         if (handoffs.drainingChat(chat.id)) queueMicrotask(() => handoffs.stopInBackground(chat, "needs_answer"));

@@ -221,6 +221,14 @@ export function useChatHandlers({ store, storeRef, dispatch, report, setToast, l
     navigate, report, restoreUnsent, useModel: switchModel, openRun,
     // The chat with a bot: run the bot unattended, open its page, close the chat.
     runBot, manageBot, closeChat, newBot,
+    taskDraft: (botId, draft) => showBots(botId ?? MAIN_BOT, 'tasks', null, draft),
+    briefDraft: (botId, text) => {
+      const owner = botId ?? MAIN_BOT;
+      const { selectedChatId, list } = storeRef.current;
+      const current = list.find(item => item.id === selectedChatId);
+      if (current && (current.botId ?? MAIN_BOT) === owner) compose(text, { chatId: current.id, append: true });
+      else composeForBot(owner, text);
+    },
     toggleActivity: () => dispatch({ type: 'drawer' }),
     toggleBrowser: layout.toggleBrowser,
     // An artifact card: the document in the Files panel.
@@ -270,6 +278,6 @@ export function useChatHandlers({ store, storeRef, dispatch, report, setToast, l
     savedDraft, savedScroll: chatId => scrolls.current.get(chatId),
     resume, openSession,
     workspacePrompt, cancelWorkspacePrompt, switchModel, finishSetup, setReasoningVisible,
-    openBot, composeForBot, reviewRun, manageBot, newBot, openWork,
+    openBot, composeForBot, reviewRun, manageBot, newBot, openWork, openRun,
   };
 }

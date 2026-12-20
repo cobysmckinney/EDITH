@@ -725,7 +725,7 @@ const browserScope = (view, name) => view.tabs.length ? `${name} · ${plural(vie
 // findResult: the latest browser-find event ({ tab, active, matches }).
 // onAsk(text): "Ask Orion" in the address bar's suggestions puts the text
 // in the chat's message box (it sends nothing).
-export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], head, shortcut = null, findResult = null, onAsk, onError }) {
+export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], head, revealTab, shortcut = null, findResult = null, onAsk, onError }) {
   const stage = useRef(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const closeProfile = () => {
@@ -751,6 +751,9 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
   const tab = view.tabs.find(item => item.id === view.activeTabId) ?? null;
   const attention = !tabRequest(tab) && view.tabs.find(tabRequest);
   const revealPage = () => { setLibrary(null); setProfileOpen(false); };
+  // Needs review can be beside an open Library. Reveal the requested
+  // page even if its tab was already selected.
+  useChange(revealTab, id => { if (id) revealPage(); });
   const selectTab = id => {
     revealPage();
     (id ? api.browser.activate(id) : api.browser.open('', view.chatId)).catch(onError);

@@ -31,6 +31,7 @@ import { storeReducer, useChatEvents, useSnapshots, useProblems, useOverview, us
 import { useWorkspaceLayout } from './workspace-layout.js';
 import { usePageRequests } from './page-requests.js';
 import { ChatActionsContext, useChatHandlers } from './chat-actions.js';
+import { waitingNow } from './waiting-now.js';
 import { uncleanExitDetail, uncleanExitHeadline } from './unclean-exit-view.js';
 
 // The window: the sidebar, the chat or a place in the main pane, the right
@@ -183,6 +184,24 @@ export function App() {
   const summary = list.find(item => item.id === selectedId) ?? null;
   const { providers, setProviders } = useProviders(report, chat?.model, refresh);
   const handlers = useChatHandlers({ store, storeRef, dispatch, report, setToast, layout, pages: requests, reloadBots, setProviders });
+  const waiting = useMemo(() => waitingNow(list, sidebarBots, browser.view.waitingTabs), [list, sidebarBots, browser.view.waitingTabs]);
+  const [tabRequest, setTabRequest] = useState(null);
+  function openWaiting(row) {
+    if (!row.browser) return handlers.openWork(row.chatId);
+    layout.select(row.chatId);
+    layout.followBrowser(true);
+    if (row.tab) setTabRequest(row);
+  }
+  useEffect(() => {
+    if (!tabRequest) return;
+    const { chatId, tab } = tabRequest;
+    if (page !== 'chat' || selectedId !== chatId) { setTabRequest(null); return; }
+    if (browser.view.chatId !== chatId) return;
+    setTabRequest(null);
+    if (waiting.some(row => row.key === tabRequest.key) && browser.view.activeTabId !== tab) {
+      api.browser.activate(tab).catch(report);
+    }
+  }, [tabRequest, page, selectedId, browser.view, waiting]);
   const openMain = useCallback(() => handlers.openBot(orion.id), []);
   // Models whose context window is not known, for Settings, AI model (#742); a
   // new list only when the models change.
@@ -336,7 +355,7 @@ export function App() {
     <Announcer list={list} selectedChatId={selectedId} />
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
-    <Sidebar reviewCount={review.data?.items.length} list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} main={layout.main} savedDraft={handlers.savedDraft}
+    <Sidebar reviewCount={waiting.length + (review.data?.items.length ?? 0)} list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} main={layout.main} savedDraft={handlers.savedDraft}
       collapsed={collapsed} finding={layout.finding} compact={layout.compact} onCompact={layout.setCompact} overlay={sidebarOverlay} onToggle={layout.toggleSidebar}
       onNavigate={navigate} onOpenBot={handlers.openBot} onOpenWork={handlers.openWork}
       onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsMark(requests.configWarnings, store.updateStatus)} update={update} />
@@ -370,14 +389,14 @@ export function App() {
                 : <p className="page-note">Starting Orion…</p>}
             </main>)}
           <ErrorBoundary area="page" resetKey={page}>
-          <SectionPage review={review} chatId={selectedId} page={page} onBack={layout.back} refresh={refresh} onLibraryChanged={reloadOverview}
+          <SectionPage review={{ ...review, waiting, openWaiting }} chatId={selectedId} page={page} onBack={layout.back} refresh={refresh} onLibraryChanged={reloadOverview}
             requests={requests} handlers={handlers} onError={report} directory={directory} timetable={timetable} list={list}
             providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
             unknownWindows={windowsUnknown} />
           </ErrorBoundary>
         </div>
         {browserShown && <ErrorBoundary key={selectedId} area="browser"><BrowserPanel view={browser.view.chatId === selectedId ? browser.view : { ...EMPTY_BROWSER_VIEW, chatId: selectedId }} bookmarks={browser.bookmarks} head={panelHead}
-          shortcut={browser.shortcut} findResult={browser.findResult} onAsk={askOrion} onError={report} /></ErrorBoundary>}
+          revealTab={tabRequest?.tab} shortcut={browser.shortcut} findResult={browser.findResult} onAsk={askOrion} onError={report} /></ErrorBoundary>}
         {filesShown && <ErrorBoundary key={chat ? `${chat.id}:${chat.conversation}` : 'none'} area="artifact"><FilesPanel chatId={chat?.id ?? null} conversation={chat?.conversation ?? 0}
           artifact={layout.artifact} artifacts={chat?.artifacts ?? EMPTY_LIST} head={panelHead} onPick={pickArtifact}
           onOpenLink={openArtifactLink} onError={report} /></ErrorBoundary>}

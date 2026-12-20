@@ -118,8 +118,8 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onMana
 function PlaceRow({ id, label, icon, page, onNavigate, count, dot = '', domId = `nav-${id}` }) {
   const name = dot ? `${label} · ${dot}` : label;
   return <button type="button" id={domId} className={`place-row${dot ? ' has-dot' : ''}`} aria-current={page === id ? 'page' : undefined}
-    aria-label={count ? `${label} (${count})` : dot ? `${label} (${dot})` : label} title={tip(name, SHORTCUT_OF[id])} onClick={() => onNavigate(id)}>
-    <Icon name={icon} size={16} /><span>{label}</span>{count > 0 && <span className="review-count" aria-hidden="true">{count}</span>}{dot && <span className="nav-dot" aria-hidden="true" />}
+    aria-label={count ? `${label} ${count}` : dot ? `${label} (${dot})` : label} title={tip(name, SHORTCUT_OF[id])} onClick={() => onNavigate(id)}>
+    <Icon name={icon} size={16} /><span>{label}</span>{count > 0 && <> <span className="review-count" aria-hidden="true">{count}</span></>}{dot && <span className="nav-dot" aria-hidden="true" />}
   </button>;
 }
 

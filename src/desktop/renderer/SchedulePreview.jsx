@@ -23,7 +23,7 @@ function useMicrosoftAccount(skip) {
 
 // spec: the schedule the form says now; item: the task being edited, or
 // null; owner: its bot; host: the Bots page's view ({ scheduler, background }).
-export function SchedulePreview({ spec, item = null, owner = null, approvalMode = 'auto', direct = false, host = null }) {
+export function SchedulePreview({ spec, item = null, owner = null, approvalMode = 'auto', direct = false, host = null, showAccount = false }) {
   const now = useMinute();
   const microsoft = useMicrosoftAccount(direct);
   const times = useMemo(() => previewTimes(spec, item, now), [spec, item, now]);
@@ -42,7 +42,7 @@ export function SchedulePreview({ spec, item = null, owner = null, approvalMode 
       </li>)}
     </ol>
     <details open={facts.some(fact => fact.tone === 'warning')}>
-      <summary>Account, approvals and timing</summary>
+      <summary>Account, approvals and timing{showAccount && microsoft?.signedIn && microsoft.account?.username ? ` · ${microsoft.account.username}` : ''}</summary>
       <dl className="schedule-preview-facts">
         {facts.map(fact => <div key={fact.id} className={fact.tone === 'warning' ? 'is-warning' : undefined} data-fact={fact.id}>
           <dt>{fact.label}</dt><dd>{fact.text}</dd>

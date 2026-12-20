@@ -253,6 +253,7 @@ function nextSlotTime(job, now) {
   // An early Run now does not spend a future one-off. Intervals still
   // count from now, and a one-off already due has no future slot.
   const next = nextRunAfter(job.schedule, now, isRunNow(job) ? null : now);
+  if (job.kind === "outlook") return new Date(Math.min(next, job.outlook.deadline)).toISOString();
   return next ? new Date(next).toISOString() : null;
 }
 
@@ -514,7 +515,7 @@ export function startScheduler({ onEvent = () => {}, onRunStateChange, intervalM
     if (ownerNotifies && notify && result.notice?.message) {
       try { await notify({ title: noticeTitle(job), message: String(result.notice.message).slice(0, 480), job: noticeJob(job), result }); } catch {}
     }
-    if (!result.runRecord) {
+    if (!result.runRecord && !result.quiet) {
       const runRecord = await reportSilentRun(job, { started: new Date(started).toISOString(), outcome: result.outcome, error: result.error, timeoutMs: result.timeoutMs }, notify);
       if (runRecord) result = { ...result, runRecord };
     }
@@ -764,6 +765,9 @@ export async function runDirectJobHere(job, { notify, kind, policy = machinePoli
     const { writeOutputFile } = await import("./output-files.js");
     if (scheduled && !jobExists(job.id)) return removedRunResult(null);
     const result = await definition.run(job, { writeOutput: writeOutputFile });
+    // A successful poll with no event keeps its timestamp on the job.
+    // Only a change or gap is a report for the user's chat.
+    if (result.quiet && result.outcome === "Finished") return { outcome: "Finished", quiet: true };
     outcome = result.outcome;
     reply = String(result.reply ?? "");
     summary = typeof result.summary === "string" ? result.summary : null;

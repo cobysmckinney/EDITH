@@ -93,6 +93,10 @@ export function browserViewOf(view) {
   const maxAgentTabs = Number.isSafeInteger(view.maxAgentTabs) && view.maxAgentTabs > 0 ? view.maxAgentTabs : 8;
   const owner = typeof view.chatId === 'string' && WAITING_CHAT_ID.test(view.chatId) ? { chatId: view.chatId } : {};
   if (typeof view.ownBrowser === 'boolean') owner.ownBrowser = view.ownBrowser;
+  if (Array.isArray(view.waitingTabs)) owner.waitingTabs = view.waitingTabs.filter(item =>
+    item && typeof item.chat === 'string' && WAITING_CHAT_ID.test(item.chat) && typeof item.tab === 'string' && /^t\d{1,16}$/.test(item.tab) &&
+    (item.kind === 'paused' || BROWSER_WAITS.includes(item.kind))).slice(0, 200)
+    .map(({ chat, tab, kind, since }) => ({ chat, tab, kind, since: timeOf(since) }));
   return { ...owner, tabs, activeTabId, downloads, maxAgentTabs, waiting: waitingChatsOf(view.waiting), paused: pausedChatsOf(view.paused) };
 }
 

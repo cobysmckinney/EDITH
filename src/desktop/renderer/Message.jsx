@@ -1,14 +1,33 @@
-import React, { memo } from 'react';
+import React, { memo, useContext } from 'react';
 import { Markdown } from './Markdown.jsx';
+import { Briefing } from './Briefing.jsx';
 import { BRAND } from './brand.js';
 import { isReplyRole } from '../../ui-roles.js';
-import { BotAvatar } from './BotAvatar.jsx';
-import { Button, CopyButton } from './ui.jsx';
+import { BotAvatar, SpeakingBot } from './BotAvatar.jsx';
+import { Button, CopyButton, MenuItem, onMenuKeys, useMenu } from './ui.jsx';
+import { Icon, IconButton } from './Icons.jsx';
+import { useChatActions } from './chat-actions.js';
+import { repeatDraft } from './bot-editor.js';
+
+function ReplyMenu({ request }) {
+  const actions = useChatActions();
+  const bot = useContext(SpeakingBot);
+  const { open, setOpen, root, trigger, act } = useMenu();
+  return <div className="tool-menu-root" ref={root}>
+    <IconButton ref={trigger} icon="more" label="Reply actions" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} />
+    {open && <div className="tool-menu reply-menu" role="menu" aria-label="Reply actions" onKeyDown={onMenuKeys}>
+      <MenuItem autoFocus onClick={act(() => actions.taskDraft(bot, repeatDraft(request)))}>
+        <Icon name="clock" size={16} />Repeat on a schedule
+      </MenuItem>
+    </div>}
+  </div>;
+}
 
 // A message's own actions (Copy), shown when it is hovered or focused.
-export function MessageActions({ text, label = 'Copy', title = 'Copy as Markdown' }) {
+export function MessageActions({ text, request, label = 'Copy', title = 'Copy as Markdown' }) {
   if (!String(text ?? '').trim()) return null;
-  return <div className="message-actions"><CopyButton text={text} label={label} title={title} /></div>;
+  return <div className="message-actions"><CopyButton text={text} label={label} title={title} />
+    {request && <ReplyMenu request={request} />}</div>;
 }
 
 export function Author({ label, error = false, state, children }) {
@@ -64,7 +83,7 @@ function ProblemActions({ entry, onRetry, onHelp }) {
 // Memoized so a streamed token re-renders only the message it belongs to.
 // author: who replies in this chat when it is not Orion itself (a bot's name).
 // onRetry, onHelp: a problem's actions (ProblemActions).
-export const Message = memo(function Message({ entry, onLearnedAction, author, onRetry, onHelp }) {
+export const Message = memo(function Message({ entry, request, onLearnedAction, author, onRetry, onHelp }) {
   if (entry.role === 'LEARNED' && entry.learned) return <LearnedNotice entry={entry} onAction={onLearnedAction} />;
   if (entry.role === 'SESSION') return <SessionNote text={entry.text} />;
   const user = /YOU|HISTORY/.test(entry.role);
@@ -80,8 +99,8 @@ export const Message = memo(function Message({ entry, onLearnedAction, author, o
   const reply = isReplyRole(entry.role);
   return <article className={`message ${reply ? 'message-reply' : 'message-notice'}${error ? ' message-error' : ''}`} role={error ? 'alert' : undefined}>
     <Author error={error} label={reply ? author || BRAND : ROLE_LABELS[entry.role] || entry.role} />
-    <Markdown text={entry.text} />
+    {reply || entry.role === 'RUN REPORT' ? <Briefing text={entry.text} entry={entry} /> : <Markdown text={entry.text} />}
     {error && <ProblemActions entry={entry} onRetry={onRetry} onHelp={onHelp} />}
-    {(reply || entry.role === 'RUN REPORT') && <MessageActions text={entry.text} />}
+    {(reply || entry.role === 'RUN REPORT') && <MessageActions text={entry.text} request={reply && request} />}
   </article>;
 });

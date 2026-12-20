@@ -140,6 +140,11 @@ function addMessage(chat, event, now) {
   const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now,
     // A problem "Try again" can repeat (a failed chat turn; src/agent/request.js).
     ...(source.retry === true && /ERROR/.test(String(source.role)) ? { retry: true } : {}) };
+  // The first user message belongs to this run. Later corrections and
+  // messages from earlier turns must never become its scheduled request.
+  if (chat.currentTurn && entry.role === 'YOU' && !chat.turns[chat.currentTurn]?.request) {
+    chat = { ...chat, turns: withTurn(chat, chat.currentTurn, { ...chat.turns[chat.currentTurn], request: entry }) };
+  }
   if (chat.currentTurn && TURN_ROLES.has(entry.role)) return withGroups(chat, [...chat.entries, { ...entry, turnId: chat.currentTurn }]);
   if (/THINKING|TOOL/.test(entry.role)) return addActivity(chat, entry);
   return addOutsideRun(chat, entry);

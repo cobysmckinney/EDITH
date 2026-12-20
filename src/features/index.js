@@ -190,6 +190,8 @@
 //                fields for the run's result), keep(result) returns the
 //                bounded fields stored on the job entry, evidence is the run
 //                record's evidence line and label names the job in errors.
+//                A successful check with quiet: true updates the job
+//                without creating a report or notification.
 //                A job's options (validated by the feature before it calls
 //                addJob) are stored under the kind's own name: job[kind].
 //                Only its name and schedule can be edited.

@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { Button, Empty, useLoader, useOfferedFilter } from './ui.jsx';
+import { Button, Empty, useLoader, useMinute, useOfferedFilter } from './ui.jsx';
+import { BotAvatar } from './BotAvatar.jsx';
+import { Markdown } from './Markdown.jsx';
 import { Confirmation } from './Dialogs.jsx';
 import { LoadError } from './LoadError.jsx';
 import { useSubmission } from './EditorForm.jsx';
@@ -49,7 +51,7 @@ function RunDetail({ id, onOpenSession }) {
     {run && <>
       <Receipts actions={run.actions} />
       {run.errors.length > 0 && <p>{run.errors.join('\n')}</p>}
-      <p>{run.report || 'No written report.'}{run.truncated && '…'}</p>
+      <Markdown text={(run.report || 'No written report.') + (run.truncated ? '…' : '')} />
       {run.sessionId && onOpenSession && <Button small onClick={() => onOpenSession(run.sessionId)}>Open saved run</Button>}
     </>}
   </div>;
@@ -65,11 +67,12 @@ function ReviewRow({ item, handlers, onMark, saving }) {
       {item.bot !== item.task && <strong>{item.bot}</strong>}<span className="caption">{when(item.started)}</span>
       <span className="review-status">{issues.join(' · ') || item.outcome}</span>
     </div>
-    <h2>{item.task}</h2>
+    <h2>{item.task}{item.watch?.subject && ` · ${item.watch.subject}`}</h2>
     {open ? <RunDetail id={item.id} onOpenSession={item.owner === MAIN_BOT ? handlers.openSession : null} /> : <p className="subtext">{item.summary || 'No written report.'}</p>}
     {followUp.error && <p role="alert">{followUp.error}</p>}
     <div className="page-actions">
-      <Button small variant="primary" icon="chat" disabled={saving || followUp.saving} onClick={() => followUp.run()}>Review in chat</Button>
+      {item.watch && <Button small variant="primary" icon="clock" onClick={() => handlers.openRun({ jobId: item.watch.id })}>Open watch</Button>}
+      <Button small variant={item.watch ? 'outline' : 'primary'} icon="chat" disabled={saving || followUp.saving} onClick={() => followUp.run()}>Review in chat</Button>
       <Button small aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide report' : 'View report'}</Button>
       <Button small icon="check" disabled={saving || followUp.saving} onClick={() => onMark(item, true)}>Mark reviewed</Button>
     </div>
@@ -77,6 +80,8 @@ function ReviewRow({ item, handlers, onMark, saving }) {
 }
 
 export function ReviewPage({ review, handlers }) {
+  const now = useMinute();
+  const waiting = review.waiting ?? [];
   const [last, setLast] = useState(null);
   const [limit, setLimit] = useState(25);
   const items = review.data?.items ?? [];
@@ -89,8 +94,20 @@ export function ReviewPage({ review, handlers }) {
     await review.reload();
   });
   return <main className="page review-page" aria-label="Needs review">
+    {waiting.length > 0 && <section aria-label="Waiting now">
+      <h2>Waiting now</h2>
+      <ul className="review-list">{waiting.map(row => {
+        const minutes = Math.max(0, Math.floor((now - row.since) / 60000));
+        return <li className="review-row review-wait" key={row.key}>
+          <BotAvatar id={row.owner} state="waiting" size={36} />
+          <div><strong>{row.bot}</strong> <span className="caption">{minutes ? `${minutes} min` : 'Just now'}</span>
+            <div className="subtext">{row.reason}{row.title && row.title !== row.bot && ` · ${row.title}`}</div></div>
+          <Button small onClick={() => review.openWaiting(row)}>{row.browser ? 'Open browser' : 'Open chat'}</Button>
+        </li>;
+      })}</ul>
+    </section>}
     <div className="page-toolbar">
-      <h2>{review.data ? `${filtered.length} ${filtered.length === 1 ? 'run' : 'runs'}` : 'Scheduled runs'}</h2>
+      <h2>{waiting.length ? 'Scheduled issues' : review.data ? `${filtered.length} ${filtered.length === 1 ? 'run' : 'runs'}` : 'Scheduled runs'}</h2>
       {owners.size > 1 && <select aria-label="Filter by bot" value={owner} onChange={event => setOwner(event.target.value)}>
         <option value="">All bots</option>
         {[...owners].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
@@ -104,7 +121,7 @@ export function ReviewPage({ review, handlers }) {
       <Button small icon="undo" disabled={saving} onClick={() => run(last, false)}>Undo</Button></div>}
     {review.data?.unreadable > 0 && <p role="alert">{review.data.unreadable} run records could not be read.</p>}
     {review.data && !items.length && !review.error && !review.data.unreadable &&
-      <Empty title="You’re caught up.">Scheduled runs that fail, skip steps or need a check will appear here.</Empty>}
+      <Empty title={waiting.length ? 'No scheduled issues.' : 'You’re caught up.'}>Scheduled runs that fail, skip steps or need a check will appear here.</Empty>}
     <ul className="review-list">{filtered.slice(0, limit).map(item =>
       <ReviewRow key={item.id} item={item} handlers={handlers} saving={saving} onMark={run} />)}</ul>
     {filtered.length > limit && <Button small onClick={() => setLimit(limit + 25)}>Show more runs</Button>}

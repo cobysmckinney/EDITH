@@ -74,11 +74,29 @@ on `orion:<channel>` and the main process rejects requests from any other frame.
 ### Scheduled runs that need review
 
 `review.list()` returns short summaries and an unreadable count across
-the current tasks. `review.detail(id)` returns the report and errors. The
+the current tasks. An Outlook watch also carries `watch: { id, subject }`
+for the user to open it. The subject stays out of the follow-up draft.
+`review.detail(id)` returns the report and errors. The
 action receipts and session id are available only when the saved run's
 job and owner match. `review.mark(id, done)` acknowledges one run or
 undoes its acknowledgement. None of these methods executes a task.
 The chat draft uses the owning bot and waits for the user to send it.
+
+### Outlook reply watches
+
+`outlook.threads(subject)` returns `{ account, rows }`. Each row has a
+short-lived `choice`, the subject as `title`, the sender as `from` and the
+received timestamp. A missing saved connection returns
+`{ needsSignIn: true, rows: [] }`. Choices are held in main for at most
+ten minutes and are bound to the sign-in that supplied the headers.
+
+`outlook.watch(choice, botId, mode, minutes, deadline)` confirms a choice
+once and returns the schedule view. A null bot id means Orion. The deadline
+is an absolute time in milliseconds within 90 days. The permitted intervals
+are 5, 15, 30, 60, 240 and 1440 minutes. A job's `watch` view contains
+`account`, `mode`, `deadline`, the last successful `checked` time and any
+`closed` outcome, `gap` or Outlook `link`. Only main resolves the conversation
+and compares the saved identifiers. The window supplies no Graph path.
 
 ### Bot chats
 
@@ -377,6 +395,7 @@ BrowserView = { chatId, // selected conversation, null before selection. Ignore 
                               host,       // the site it came from, or ''
                               byAgent }],  // Orion's action started it
                 waiting: [{ chat, kind }], // every chat whose browser waits on the user: 'certificate', 'handoff' or 'dialog'
+                waitingTabs: [{ chat, tab, kind, since }], // each waiting tab, including 'paused' while work waits for hand-back, with start time in ms
                 paused: [chatId] }         // every chat with a tab the user took over (#848): while it works,
                                            // its status line and sidebar row say "Paused: you have the browser"
 Tab = { id, title, url, loading, canGoBack, canGoForward,
@@ -738,7 +757,7 @@ batched per chat). Events without `chatId` are global.
   prompt kind or the active chat changes:
   ```
   ChatsView = { chats: ChatSummary[], activeChatId, maxWorking, working, awaitingApproval }
-  ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
+  ChatSummary = { id, title, customTitle, status, phase, promptKind, promptSince?, outcome, unseen, active,
                   createdAt, lastActivity, sessionId, conversationId, ready, admin,
                   settled, settledAt, // Done (and when); the sidebar leaves it out of Chats
                   settledAuto,  // it became Done by itself after days idle
@@ -1083,6 +1102,8 @@ in main.
 | `review.detail(id)` | `review-detail` | `id`: text of at most 160 characters, not blank | Invalid run. |
 | `review.mark(id, done)` | `review-mark` | `id`: text of at most 160 characters, not blank; `done`: a boolean | Invalid review. |
 | `schedule()` | `schedule` | none | |
+| `outlook.threads(subject)` | `outlook-threads` | `subject`: text of at most 120 characters | Invalid Outlook subject. |
+| `outlook.watch(choice, botId, mode, minutes, deadline)` | `outlook-watch` | `choice`: text of at most 64 characters, not blank; `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `mode`: `'reply'` or `'deadline'`; `minutes`: a safe integer, from 5 to 1440; `deadline`: a safe integer, at least 1 | Invalid Outlook watch. |
 | `createScheduledTask(fields)` | `schedule-create` | none | |
 | `scheduleAction(id, action, payload = null)` | `schedule-action` | `id`: text; `action`: text | Invalid scheduled task action. |
 | `bots.view()` | `bots` | none | |

@@ -6,6 +6,7 @@ import { Icon } from './Icons.jsx';
 import { Author, MessageActions } from './Message.jsx';
 import { Button, CopyButton, useClock, usePreferences } from './ui.jsx';
 import { Markdown } from './Markdown.jsx';
+import { Briefing } from './Briefing.jsx';
 import { replyMarkdown } from './copy-markdown.js';
 import { childSteps, formatElapsed, formatStepDuration, replyFlow, splitTurn, thinkingDuration } from './turns.js';
 import { ArtifactCard } from './ArtifactPanel.jsx';
@@ -143,9 +144,9 @@ function WorkList({ work, entries, endAt, active, showReasoning, status, since }
   </div>;
 }
 
-function Answer({ entries }) {
+function Answer({ entries, active }) {
   if (!entries.length) return null;
-  return <div className="answer">{entries.map(entry => <Markdown key={entry.id} text={entry.text} />)}</div>;
+  return <div className="answer">{entries.map(entry => <Briefing key={entry.id} entry={entry} text={entry.text} active={active} />)}</div>;
 }
 
 // The documents this reply created: one card each, opening it in the panel.
@@ -223,12 +224,12 @@ export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, 
     </Author>
     {(active || (open && listed)) && <WorkList work={listed ? work : []} entries={entries} endAt={endAt} active={active}
       showReasoning={showReasoning} status={status} since={Math.max(phaseSince ?? 0, turn.startedAt)} />}
-    <Answer entries={answer} />
+    <Answer entries={answer} active={active} />
     <Artifacts entries={all} onOpen={onOpenArtifact} />
     {!active && all.length > 0 && <>
       <ReplyFiles files={turn.files} onReveal={onRevealFile} />
       {onHistory && <Button small variant="text" className="turn-history" icon="undo" onClick={onHistory}>Action history</Button>}
-      <MessageActions text={replyMarkdown(entries)} />
+      <MessageActions text={replyMarkdown(entries)} request={['Finished', 'Verified'].includes(turn.outcome) && turn.request} />
     </>}
   </article>;
 });

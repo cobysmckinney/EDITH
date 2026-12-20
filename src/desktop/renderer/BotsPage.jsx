@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, memo } from 'react';
 import { Markdown } from './Markdown.jsx';
+import { BRIEF_REQUEST } from './briefing.js';
 import { Button, FormError, Empty, whenLabel } from './ui.jsx';
 import { BotAvatar, BotBadge, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor } from './AvatarPicker.jsx';
@@ -9,6 +10,7 @@ import { SkillsPage } from './SkillsPage.jsx';
 import { EditorDialog, useSubmission } from './EditorForm.jsx';
 import { SchedulerLine, NotebookDiff, useNotebookVersions, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { ScheduleRow } from './ScheduleRow.jsx';
+import { OutlookWatch } from './OutlookWatch.jsx';
 import { isHealthJob } from './schedule-view.js';
 import { notebookAuthorText, diffCountText, orion, botChatAfterSave, libraryOwnerProps } from './bots-view.js';
 
@@ -125,7 +127,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, focus, onEdit,
   const { section, nonce, taskId } = focus ?? {};
   const { entries, profiles } = bots;
   const target = taskId ? entries.find(row => row.id === taskId)?.owner?.id : focus?.target;
-  const [draft, setDraft] = useState(null);
+  const [draft, setDraft] = useState(() => focus?.taskDraft ? { number: 0, initial: focus.taskDraft, watch: focus.taskDraft.watch } : null);
   const [removing, setRemoving] = useState(null);
   const editorNumber = useRef(0);
   const closeTask = () => setDraft(null);
@@ -158,7 +160,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, focus, onEdit,
     }
   };
   const saveTask = async (fields, convert) => {
-    const { entry: edited, owner } = draft;
+    const { entry: edited, owner = profile } = draft;
     if (!edited) {
       tasks.setData(await api.createScheduledTask({ ...fields, botId: owner.id === orion.id ? null : owner.id }));
     } else if (edited.type === 'bot') {
@@ -224,6 +226,10 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, focus, onEdit,
       skills={<SkillsPage embedded {...library} refresh={refresh} onError={onError} onCompose={onCompose} />}
       memory={<MemoryPage embedded {...library} refresh={refresh} onError={onError} onOpenSession={onOpenSession} />}
       notebook={!main && <Notebook bot={profile} limits={limits} onAction={act} />}>
+      {!profile.runsDisabled && <div className="task-shortcuts">
+        <Button small icon="clock" onClick={() => setDraft({ watch: true })}>Watch for a reply</Button>
+        <Button small onClick={() => setDraft({ initial: { brief: true, name: 'Daily brief', instructions: BRIEF_REQUEST } })}>Set up a daily brief</Button>
+      </div>}
       {taskList()}
       {data && <SchedulerLine scheduler={data.scheduler} background={data.background}
         count={scheduled.filter(row => row.item.enabled).length} />}
@@ -233,8 +239,10 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, focus, onEdit,
     {data && <ScheduleFileNotice notice={data.scheduler?.fileNotice} />}
     {editor()}
     {review && <DeleteBotDialog bot={review} onDelete={removeBot} onCancel={() => setRemoving(null)} />}
-    {draft && <EditorDialog key={draft.number} className="task-dialog" label={draft.entry ? 'Edit task' : 'New task'} onCancel={closeTask}>
-      <TaskEditor {...draft} host={data} onSave={saveTask} onCancel={closeTask} />
+    {draft?.watch && profile && <OutlookWatch owner={profile} scheduler={data?.scheduler} context={draft.initial?.context} onCancel={closeTask}
+      onSave={view => { tasks.setData(view); closeTask(); }} />}
+    {draft && !draft.watch && profile && <EditorDialog key={draft.number} className="task-dialog" label={draft.entry ? 'Edit task' : 'New task'} onCancel={closeTask}>
+      <TaskEditor owner={profile} {...draft} host={data} onSave={saveTask} onCancel={closeTask} />
     </EditorDialog>}
   </main>;
 });

@@ -30,10 +30,28 @@ const MAX_JOBS = 100;
 function parseScheduleFile(text) {
   const data = JSON.parse(text);
   if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.jobs)) throw new Error("Not a scheduled tasks file.");
-  return { ...data, jobs: scheduledEntries(data.jobs) };
+  const { outlookWatches = [], ...rest } = data;
+  const jobs = scheduledEntries(data.jobs);
+  // Earlier readers ignore this sibling list. Never let them interpret a
+  // watch as an instruction for an agent or reject a bot's nested tasks.
+  if (!Array.isArray(outlookWatches)) throw new Error("Invalid Outlook watches.");
+  const ids = new Set(jobs.map(job => job?.id));
+  for (const watch of outlookWatches) {
+    if (!isBotId(watch?.id) || ids.has(watch.id) || watch.kind !== "outlook" || !watch.outlook ||
+        (watch.ownerBotId != null && !isBotId(watch.ownerBotId))) throw new Error("Invalid Outlook watch.");
+    ids.add(watch.id);
+    const owner = watch.ownerBotId && jobs.find(job => isBotJob(job) && job.id === watch.ownerBotId);
+    if (watch.ownerBotId && !owner) continue;
+    jobs.push(owner ? { ...watch, workspace: owner.workspace } : watch);
+  }
+  return { ...rest, jobs };
 }
 
-const formatSchedule = data => formatJson({ ...data, jobs: storedProfiles(data.jobs) });
+function formatSchedule(data) {
+  const outlookWatches = data.jobs.filter(job => job.kind === "outlook");
+  return formatJson({ ...data, jobs: storedProfiles(data.jobs.filter(job => job.kind !== "outlook")),
+    ...(outlookWatches.length ? { outlookWatches } : {}) });
+}
 
 const identifiedJob = (job) => job && typeof job.id === "string";
 
@@ -206,7 +224,8 @@ function createJob(fields, now = Date.now()) {
     schedule: parsed ? parsed.spec : null, prompt: instruction, workspace, ...(mode ? { approval_mode: mode } : {}),
     // Desktop control is gone (27.1); the field stays false so 6.4 reads the job as it wrote them.
     allow_computer: false, enabled: true, created_at: new Date(now).toISOString(),
-    next_run_at: next ? new Date(next).toISOString() : null, last_run_at: null, last_status: null, runs: 0,
+    next_run_at: next ? new Date(kind === "outlook" ? Math.min(next, options.deadline) : next).toISOString() : null,
+    last_run_at: null, last_status: null, runs: 0,
   };
 }
 
@@ -246,7 +265,7 @@ function addJobPlan(fields) {
       }
       if (fields.botId != null) {
         const owner = jobs.find(item => isBotJob(item) && item.id === fields.botId);
-        if (!owner || !isBotId(owner.id) || job.kind !== undefined) throw new Error("Choose an existing bot for this task.");
+        if (!owner || !isBotId(owner.id) || (job.kind !== undefined && job.kind !== "outlook")) throw new Error("Choose an existing bot for this task.");
         job.ownerBotId = owner.id;
         job.workspace = owner.workspace;
       }
@@ -324,6 +343,7 @@ function updateJobPlan(id, changes, now) {
   const change = (jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
     if (isBotJob(job)) throw new Error(`${id} is a bot; change it with bot_update.`);
+    if (job.kind === "outlook") throw new Error("Create a new watch to change the thread, timing or alert.");
     const next = { ...job };
     if (changes.name !== undefined) next.name = checkJobName(changes.name);
     if (changes.prompt !== undefined && !isDirectKind(job.kind)) next.prompt = checkJobPrompt(changes.prompt);
@@ -381,6 +401,10 @@ function convertJobPlan(id, maxBots) {
 // whose time is still ahead runs at it whatever ran before: that run was an
 // earlier schedule's (the job was given this time since) or a Run now.
 export function resumeSlot(job, now = Date.now()) {
+  if (job.kind === "outlook") {
+    if (job.outlook.closed) throw new Error("This watch has ended.");
+    return Math.min(nextRunAfter(job.schedule, now), Math.max(now, job.outlook.deadline));
+  }
   if (!job.schedule) return null;
   const schedule = parseSchedule(job.schedule);
   if (schedule.kind === "once" && schedule.at <= now) {
@@ -439,6 +463,7 @@ function queueRunPlan(id, now) {
     // Check under the schedule lock. The task may have started since the
     // desktop showed its Run now button, or in another process.
     if (job.last_status === "running") throw new Error(`${job.name} is already running.`);
+    if (job.kind === "outlook") throw new Error("Outlook watches check automatically until their deadline.");
     const slot = new Date(now).toISOString();
     found.job = { ...job, enabled: true, next_run_at: slot, run_now_at: slot, ...(job.enabled ? {} : { pause_after_run: true }) };
     return found.job;

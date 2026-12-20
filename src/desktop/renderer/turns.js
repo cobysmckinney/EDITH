@@ -25,6 +25,17 @@ export function groupByTurn(entries, previous = []) {
   return groups.map((group, index) => sameGroup(previous[index], group) ? previous[index] : group);
 }
 
+// Restored conversations can have several pieces of prose separated by
+// tool activity. Offer Repeat on the last piece of the same exchange only.
+export function restoredRequest(groups, index) {
+  const reply = at => REPLY_ROLES.includes(groups[at]?.entry?.role);
+  if (!reply(index) || reply(index + 1)) return null;
+  let at = index - 1;
+  while (reply(at)) at--;
+  const request = groups[at]?.entry;
+  return request?.role === 'HISTORY' ? request : null;
+}
+
 function sameGroup(old, group) {
   if (!old) return false;
   if (!group.turnId) return old.entry === group.entry;
