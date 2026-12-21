@@ -189,6 +189,49 @@ async function spentOneOff(name) {
   return spent;
 }
 
+test("a delayed cron start keeps the minimum gap until its next automatic run", async t => {
+  const noon = new Date(2027, 0, 5, 12).getTime();
+  t.mock.timers.enable({ apis: ["Date"], now: noon - 60_000 });
+  const task = schedule.addJob({ name: "Catch-up", schedule: "*/5 * * * *", prompt: "Test." });
+  const starts = [];
+  const run = async () => { starts.push(Date.now()); return finishedRun(); };
+  t.mock.timers.setTime(noon + 285_000);
+  await tickOnce(run);
+  const next = () => Date.parse(schedule.findJob(task.id).next_run_at);
+  assert.equal(next(), noon + 600_000);
+  t.mock.timers.tick(30_000);
+  await tickOnce(run);
+  assert.deepEqual(starts, [noon + 285_000]);
+  schedule.queueJobRun(task.id);
+  await tickOnce(run);
+  assert.equal(next(), noon + 615_000, "Run now starts immediately and the next automatic start is spaced from it");
+  t.mock.timers.setTime(next());
+  await tickOnce(run);
+  assert.deepEqual(starts, [noon + 285_000, noon + 315_000, noon + 615_000]);
+});
+
+test("the desktop preview matches editing a queued task and resuming an edited interval", async () => {
+  const { previewTimes } = await import("../src/desktop/renderer/schedule-preview-view.js");
+  const first = new Date(2027, 0, 5, 12).getTime();
+  const now = first + 285_000;
+  const task = schedule.addJob({ name: "Example", schedule: "every 1h", prompt: "Test." });
+  const preview = spec => {
+    const job = schedule.findJob(task.id);
+    const item = { schedule: job.schedule, ...data.jobTimingView(job) };
+    return previewTimes(spec, item, now).runs[0].iso;
+  };
+  schedule.queueJobRun(task.id, undefined, first);
+  const queued = preview("every 2h");
+  assert.equal(queued, new Date(first).toISOString());
+  assert.equal(schedule.updateJob(task.id, { schedule: "every 2h" }, undefined, now).next_run_at, queued);
+  schedule.setJobEnabled(task.id, false);
+  schedule.updateJobs(jobs => jobs.map(job => ({ ...job, last_run_at: new Date(first).toISOString() })));
+  const resumed = preview("every 3h");
+  assert.equal(resumed, new Date(first + 3 * 3_600_000).toISOString());
+  schedule.updateJob(task.id, { schedule: "every 3h" }, undefined, now);
+  assert.equal(schedule.setJobEnabled(task.id, true, undefined, now).next_run_at, resumed);
+});
+
 test("editing an overdue schedule replaces the missed slot unless Run now was requested", async () => {
   const now = Date.now();
   const task = schedule.addJob({ name: "Reminder", schedule: "every 1h", prompt: "Remind me." });
@@ -212,11 +255,42 @@ test("editing a paused future one-off after an early run keeps it paused", async
   assert.deepEqual([changed.enabled, changed.next_run_at], [false, null]);
 });
 
+test("editing a manually paused one-off after its deadline never enables the new schedule", async t => {
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const spec = atSpec(now + 3_600_000);
+  const tasks = ["early", "legacy", "late"].map(name => schedule.addJob({ name, schedule: spec, prompt: "Test." }));
+  for (const task of tasks) schedule.setJobEnabled(task.id, false);
+  for (const task of tasks.slice(0, 2)) schedule.queueJobRun(task.id);
+  await tickOnce(finishedRun);
+  t.mock.timers.tick(7_200_000);
+  schedule.queueJobRun(tasks[2].id);
+  await tickOnce(finishedRun);
+  schedule.updateJobs(jobs => jobs.map(job => {
+    if (job.name === "legacy") delete job.disabled_reason;
+    return job;
+  }));
+  for (const task of tasks) {
+    const before = schedule.findJob(task.id);
+    assert.equal(before.runs, 1);
+    assert.equal(before.enabled, false);
+    const edited = schedule.updateJob(task.id, { schedule: "every 2h" });
+    assert.deepEqual([edited.enabled, edited.next_run_at], [false, null], task.name);
+  }
+  t.mock.timers.tick(7_200_000);
+  const started = [];
+  await tickOnce(async job => { started.push(job.id); return finishedRun(); });
+  assert.deepEqual(started, []);
+  assert.equal(schedule.setJobEnabled(tasks[0].id, true).disabled_reason, undefined);
+});
+
 test("a one-off task that already ran is back on once it is given a new time, from the Schedule page and from chat", async () => {
   const later = atSpec(Date.now() + 7 * 86_400_000);
   const task = await spentOneOff("Reminder");
+  assert.equal(task.disabled_reason, "completed");
   await data.jobActionFromDesktop(task.id, "edit", { name: "Reminder", schedule: later, prompt: "Remind me." });
   let moved = schedule.findJob(task.id);
+  assert.equal(moved.disabled_reason, undefined);
   assert.deepEqual([moved.enabled, moved.next_run_at], [true, slotOf(later)], "it waits for the new time");
   // Resume, clicked as well, leaves it there; so does pausing and resuming.
   assert.equal(schedule.setJobEnabled(task.id, true).next_run_at, slotOf(later));
@@ -235,6 +309,26 @@ test("a one-off task that already ran is back on once it is given a new time, fr
   // Any new schedule does, not only another one-off.
   const third = await spentOneOff("Now weekly");
   assert.equal(schedule.updateJob(third.id, { schedule: "0 9 * * 1" }).enabled, true);
+});
+
+test("running a completed one-off again does not turn completion into a manual pause", async () => {
+  const { previewTimes } = await import("../src/desktop/renderer/schedule-preview-view.js");
+  const later = atSpec(Date.now() + 7 * 86_400_000);
+  const finished = await spentOneOff("Finished");
+  schedule.queueJobRun(finished.id);
+  await tickOnce(finishedRun);
+  const spent = schedule.findJob(finished.id);
+  assert.deepEqual([spent.enabled, spent.next_run_at, spent.disabled_reason], [false, null, "completed"]);
+  assert.equal(schedule.updateJob(finished.id, { schedule: later }).next_run_at, slotOf(later));
+
+  const queued = await spentOneOff("Queued");
+  const waiting = schedule.queueJobRun(queued.id);
+  const item = { schedule: waiting.schedule, ...data.jobTimingView(waiting) };
+  assert.equal(previewTimes(item.schedule, item).runs.length, 1);
+  assert.deepEqual(previewTimes(later, item).runs.map(run => run.iso), [waiting.next_run_at, slotOf(later)]);
+  assert.equal(schedule.updateJob(queued.id, { schedule: later }).next_run_at, waiting.next_run_at);
+  await tickOnce(finishedRun);
+  assert.equal(schedule.findJob(queued.id).next_run_at, slotOf(later));
 });
 
 test("a paused task given a one-off time stays paused, and Resume then waits for that time", async () => {

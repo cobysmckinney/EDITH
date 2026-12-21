@@ -254,7 +254,8 @@ test("an edit that only re-spells the schedule is not a schedule change, for tas
   }
   // A one-off that has run, written with a T: renaming it must not be refused as "never runs in the future".
   const once = schedule.addJob({ name: "Reminder", schedule: "at 2099-12-24T09:00", prompt: "Remind me." });
-  schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, schedule: "at 2026-11-24T09:00", enabled: false, next_run_at: null, last_run_at: "2026-11-24T14:00:00.000Z", last_status: "Finished" })));
+  schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, schedule: "at 2026-11-24T09:00", enabled: false, next_run_at: null,
+    last_run_at: new Date(2026, 10, 24, 9).toISOString(), last_status: "Finished" })));
   assert.equal(fromEditor("at 2026-11-24T09:00"), "at 2026-11-24 09:00");
   const renamed = schedule.updateJob(once.id, { name: "Old reminder", schedule: "at 2026-11-24 09:00" }, undefined, now);
   assert.deepEqual([renamed.name, renamed.schedule, renamed.enabled, renamed.next_run_at], ["Old reminder", "at 2026-11-24T09:00", false, null]);

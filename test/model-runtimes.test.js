@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { createCodexClient, createCodexSession, codexModels, codexReply } from '../src/model-runtimes/codex.js';
 import { claudeModels, claudeReply, claudeEffort } from '../src/model-runtimes/claude.js';
 import { claudeCodeStatus } from '../src/model-runtimes/claude-code.js';
-import { REASONING_EFFORTS } from '../src/constants.js';
+import { MAX_RESPONSE_CHARS, REASONING_EFFORTS } from '../src/constants.js';
 import { SETTINGS } from '../src/settings-registry.js';
 import { warmExecutable, codexCommand, searchablePathEntries } from '../src/model-runtimes/executable.js';
 import { runtimeInput, runtimeEnvironment, runtimeKind } from '../src/model-runtimes/common.js';
@@ -473,6 +473,46 @@ test('Codex session: a request that times out beside another is stopped alone; t
   session.close();
 });
 
+for (const holdTurnStart of [false, true]) {
+  test(`Codex interrupts an oversized reply with a ${holdTurnStart ? 'late' : 'known'} turn id and keeps concurrent work alive`, async () => {
+    const { mock, state, sent, until } = openTurnCodex({ holdTurnStart });
+    const session = createCodexSession(mock);
+    const signal = AbortSignal.timeout(10000);
+    try {
+      const bad = reply(mock, session, signal);
+      await until(() => sent('turn/start').length === 1);
+      const held = state.heldTurnStart;
+      const other = reply(mock, session, signal);
+      await until(() => sent('turn/start').length === 2);
+      state.emit({ method: 'item/agentMessage/delta', params: { threadId: 'thread-1', delta: 'x'.repeat(MAX_RESPONSE_CHARS + 1) } });
+      await assert.rejects(bad, /size limit/);
+      if (holdTurnStart) {
+        assert.equal(sent('turn/interrupt').length, 0);
+        state.emit({ id: held, result: { turn: { id: 'turn-of-thread-1' } } });
+        state.emit({ id: state.heldTurnStart, result: { turn: { id: 'turn-of-thread-2' } } });
+      }
+      state.emit({ method: 'item/agentMessage/delta', params: { threadId: 'thread-2', delta: 'still answering' } });
+      state.emit({ method: 'turn/completed', params: { threadId: 'thread-2', turn: { status: 'completed' } } });
+      assert.equal((await other).text, 'still answering');
+      assert.deepEqual(sent('turn/interrupt').map(item => item.params), [{ threadId: 'thread-1', turnId: 'turn-of-thread-1' }]);
+      assert.equal(mock.child.killed, false);
+      assert.equal(session.process.usable, true);
+    } finally { session.close(); }
+  });
+}
+
+test('Codex leaves a turn that already reported failure alone', async () => {
+  const { mock, state, sent, until } = openTurnCodex();
+  const session = createCodexSession(mock);
+  try {
+    const failed = reply(mock, session);
+    await until(() => sent('turn/start').length === 1);
+    state.emit({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { status: 'failed' } } });
+    await assert.rejects(failed, /did not complete/);
+    assert.equal(sent('turn/interrupt').length, 0);
+  } finally { session.close(); }
+});
+
 test('Codex session: requests cancelled together terminate the process', async () => {
   const { mock, sent, until } = openTurnCodex(); const session = createCodexSession(mock);
   const stop = new AbortController();
@@ -533,6 +573,7 @@ test('Codex session replaces a process that sent malformed output', async () => 
   const first = mock.child;
   first.stdout.write('private malformed text\n');
   await new Promise(resolve => setImmediate(resolve));
+  assert(first.killed, 'a broken connection stops even before the next request');
   assert.equal((await reply(mock, session)).text, 'reply thread-2');
   assert.equal(mock.spawned, 2);
   assert(first.killed);

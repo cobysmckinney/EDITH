@@ -83,7 +83,7 @@ export const SHELL_TOOL_DEFINITION = toolDefinition(SHELL_TOOL_NAME,
     "Returns stdout, stderr, and the exit code. " +
     "The exit code reflects the shell's result. On Windows, cmdlet errors are " +
     "treated as failures; benign native stderr alone is not failure. Long output keeps its " +
-    "beginning and end; the complete output is then saved to the file named by full_output_path.",
+    "beginning and end. The file at full_output_path is incomplete if full_output_truncated is true.",
   {
     command: param.string(`Command text for ${SHELL_DESCRIPTION}. ` +
       (process.platform === "win32"

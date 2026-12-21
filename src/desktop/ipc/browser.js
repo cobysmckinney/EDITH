@@ -130,7 +130,7 @@ export default [
     params: [tab(), arg('note', v.string({ max: 500 }), { default: '' })],
     invalid: 'Invalid note.',
     returns: 'boolean',
-    notes: 'Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Orion: the operation that waited gets it in its result\'s `taken_over` (`{ by, handed_back, paused_ms, note? }`). When none waited, it is the user\'s message in the tab\'s own chat and no other (`chats.handBackNote` in main): a running task reads it before its next step (a `follow-up` event, as `updateTask`); an idle chat shows it queued (`follow-up` with `next: true`) and sends it in front of the user\'s next message, without starting a turn by itself. It never reaches diagnostics. `false` when the tab is not taken over.',
+    notes: 'Ends a take-over. `note` is an optional plain line of at most 500 characters. A waiting operation gets it in `taken_over` (`{ by, handed_back, paused_ms, note? }`). Otherwise `chats.handBackNote` delivers it to this tab’s chat. A running task reads it before its next step (a `follow-up` event, as `updateTask`). An idle chat queues up to five notes (`follow-up` with `next: true`) for the user’s next message. A rejected note leaves the take-over and draft open. Notes never reach diagnostics. Returns `false` when the tab is not taken over.',
   }),
   // Signs out of every site in the active profile.
   browser('clearData', 'browser:clear-data', {

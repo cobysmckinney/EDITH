@@ -5,7 +5,7 @@
 // task, calls a model or writes anything: the times come from
 // src/schedule-preview.js and the rest from views the page already has.
 import { upcomingRuns, NETWORK_WAIT_MINUTES } from '../../schedule-preview.js';
-import { nextRunAfter, parseSchedule, sameSchedule } from '../../schedule-spec.js';
+import { parseSchedule, sameSchedule, scheduleSlot } from '../../schedule-spec.js';
 import { UNATTENDED_MODE_NOTES } from '../../approval-wording.js';
 import { formatDate } from './date-format.js';
 import { MAIN_BOT } from './bot-appearance.js';
@@ -18,7 +18,7 @@ export const CLOCK_NOTES = Object.freeze({
   changed: 'The clocks change before this run. It still runs at the chosen local time.',
 });
 
-export const CLOCK_RULES = 'Times follow this computer’s clock and time zone. When daylight saving time starts, a skipped time runs at the first minute after it; when it ends, a repeated time runs once. Intervals count real time.';
+export const CLOCK_RULES = 'Times follow this computer’s clock and time zone. When daylight saving time starts, a skipped fixed time runs at the first minute after the gap. When an hour repeats, a fixed time runs only the first time. Cron schedules with * in the hour field run in both hours. Intervals count real time.';
 
 const text = value => (typeof value === 'string' && value.trim() ? value.trim() : '');
 
@@ -29,24 +29,47 @@ export function runTimeText(at, now = Date.now()) {
     hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 }
 
+function queuedTime(item) {
+  const at = item?.runNow ? Date.parse(item.nextRunAt) : NaN;
+  return Number.isFinite(at) ? at : null;
+}
+
+function queuedPreview(at, item, now, stopAfter = item.pauseAfterRun) {
+  return { at, iso: new Date(at).toISOString(), text: `Run now queued · ${runTimeText(at, now)}`,
+    note: !stopAfter ? 'Runs with the saved changes as soon as the scheduler is ready.'
+      : item.completedOneOff ? 'Runs once more. No further runs are scheduled.' : 'Runs once with the saved changes, then stays paused.' };
+}
+
+// The editor sends the schedule even for a name change. A queued Run now
+// survives a real change too. A paused interval previews immediate resume.
+export function previewSlot(spec, item, now) {
+  const schedule = parseSchedule(spec);
+  const same = item && sameSchedule(spec, item.schedule);
+  const reactivating = item?.completedOneOff && !same;
+  const paused = item?.enabled === false && !reactivating;
+  const scheduled = scheduleSlot(schedule, now, item?.lastRunAt, paused);
+  if (!same && scheduled === null) throw new Error('Choose a date and time in the future.');
+  const kept = Date.parse(item?.nextRunAt ?? '');
+  const manual = queuedTime(item) !== null;
+  const first = manual || (same && !paused && Number.isFinite(kept)) ? kept : scheduled;
+  return { first, manual, paused, schedule, stopAfter: item?.pauseAfterRun && !reactivating };
+}
+
 // The next times as the editor lists them: [{ at, iso, text, note }], or
 // { error } for a schedule that cannot run. An edit that keeps its schedule
 // keeps the task's slot. item: the task being edited (its view), or null.
 export function previewTimes(spec, item = null, now = Date.now()) {
-  if (!spec) return { runs: [] };
+  if (!spec) {
+    // Switching a bot mission to On demand keeps an already queued run.
+    const at = queuedTime(item);
+    return { runs: at === null ? [] : [queuedPreview(at, item, now)] };
+  }
   try {
-    const same = item && sameSchedule(spec, item.schedule);
-    let kept = same ? Date.parse(item.nextRunAt ?? '') : NaN;
-    // Pausing clears the slot. Match resumeSlot's interval rule even if an
-    // older schedule still has a next_run_at for a disabled task.
-    if (same && item.enabled === false) {
-      const schedule = parseSchedule(spec);
-      const last = Date.parse(item.lastRunAt ?? '');
-      kept = nextRunAfter(schedule, now, schedule.kind === 'interval' && Number.isFinite(last) ? last : null);
-    }
-    const runs = upcomingRuns(spec, { now, first: Number.isFinite(kept) ? kept : null });
+    const { first, manual, schedule, stopAfter } = previewSlot(spec, item, now);
+    const runs = upcomingRuns(schedule, { now, first, manual, count: manual && stopAfter ? 1 : undefined });
     if (!runs.length) return { error: 'Choose a date and time in the future.' };
-    return { runs: runs.map(({ at, clock }) => {
+    return { runs: runs.map(({ at, clock }, index) => {
+      if (manual && index === 0) return queuedPreview(at, item, now, stopAfter);
       const iso = new Date(at).toISOString();
       const text = runTimeText(at, now);
       if (at < now) return { at, iso, text: `Due since ${text}`,
@@ -57,10 +80,11 @@ export function previewTimes(spec, item = null, now = Date.now()) {
 }
 
 // Why the listed times may not happen as shown, or ''.
-export function previewStateText({ item, scheduler } = {}) {
+export function previewStateText({ item, scheduler, spec } = {}) {
   if (item?.runsDisabled || scheduler?.runsDisabled) return 'Your administrator has paused scheduled runs. These are the times it would run.';
-  if (item?.schedule && item.enabled === false) return 'This schedule is paused. These are the times it would run once you resume it.';
   if (scheduler && scheduler.enabled === false) return 'Scheduled tasks are turned off in Settings. These are the times it would run.';
+  if (item?.completedOneOff && spec && !sameSchedule(spec, item.schedule)) return 'Saving a new schedule turns this completed task back on.';
+  if (item?.schedule && item.enabled === false) return 'This schedule is paused. These are the times it would run if you resumed it now.';
   return '';
 }
 

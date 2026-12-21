@@ -336,9 +336,9 @@
       "terminal": {
         "native": {
           "turn1_round1": {
-            "chars": 34653,
-            "tools": 23317,
-            "context": 10689,
+            "chars": 34697,
+            "tools": 23321,
+            "context": 10729,
             "tail": 423,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -356,7 +356,7 @@
               "move_path": 415,
               "copy_path": 410,
               "make_directory": 323,
-              "run_shell": 2296,
+              "run_shell": 2300,
               "web_search": 599,
               "web_fetch": 1051,
               "memory_save": 1677,
@@ -376,130 +376,130 @@
             }
           },
           "turn1_round2": {
-            "chars": 45775,
-            "tools": 23317,
-            "context": 10689,
+            "chars": 45819,
+            "tools": 23321,
+            "context": 10729,
             "tail": 423,
-            "shared_prefix": 34218,
+            "shared_prefix": 34262,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 46254,
-            "tools": 23317,
-            "context": 10689,
+            "chars": 46298,
+            "tools": 23321,
+            "context": 10729,
             "tail": 423,
-            "shared_prefix": 45327,
+            "shared_prefix": 45371,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 38539,
-            "tools": 23317,
-            "context": 10689,
+            "chars": 38583,
+            "tools": 23321,
+            "context": 10729,
             "tail": 423,
-            "shared_prefix": 36374,
+            "shared_prefix": 36418,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 38785,
-            "tools": 23317,
-            "context": 10689,
+            "chars": 38829,
+            "tools": 23321,
+            "context": 10729,
             "tail": 423,
-            "shared_prefix": 38104,
+            "shared_prefix": 38148,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 49931,
-            "tools": 28691,
-            "context": 10423,
+            "chars": 49975,
+            "tools": 28695,
+            "context": 10463,
             "tail": 541,
-            "shared_prefix": 21680,
+            "shared_prefix": 21684,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 34778,
-            "tools": 23317,
-            "context": 10689,
+            "chars": 34822,
+            "tools": 23321,
+            "context": 10729,
             "tail": 423,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 42742,
-            "tools": 23317,
-            "context": 10689,
+            "chars": 42786,
+            "tools": 23321,
+            "context": 10729,
             "tail": 423,
-            "shared_prefix": 34343,
+            "shared_prefix": 34387,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 44613,
-            "tools": 23317,
-            "context": 10689,
+            "chars": 44657,
+            "tools": 23321,
+            "context": 10729,
             "tail": 423,
-            "shared_prefix": 42294,
+            "shared_prefix": 42338,
             "volatile_before_conversation": []
           }
         },
         "bridge": {
           "turn1_round1": {
-            "chars": 36088,
-            "context": 33618,
+            "chars": 36132,
+            "context": 33662,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 47386,
-            "context": 44577,
+            "chars": 47430,
+            "context": 44621,
             "tail": 607,
             "shared_prefix": 27,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 47868,
-            "context": 34151,
+            "chars": 47912,
+            "context": 34195,
             "tail": 607,
             "shared_prefix": 212,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 39859,
-            "context": 33618,
+            "chars": 39903,
+            "context": 33662,
             "tail": 607,
             "shared_prefix": 2151,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 40153,
-            "context": 33618,
+            "chars": 40197,
+            "context": 33662,
             "tail": 607,
             "shared_prefix": 3824,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 51515,
-            "context": 39262,
+            "chars": 51559,
+            "context": 39306,
             "tail": 5675,
             "shared_prefix": 4022,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 36338,
-            "context": 33618,
+            "chars": 36382,
+            "context": 33662,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 44533,
-            "context": 41471,
+            "chars": 44577,
+            "context": 41515,
             "tail": 607,
             "shared_prefix": 27,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 46474,
-            "context": 35499,
+            "chars": 46518,
+            "context": 35543,
             "tail": 607,
             "shared_prefix": 392,
             "volatile_before_conversation": []
@@ -507,138 +507,138 @@
         },
         "runtime-claude": {
           "turn1_round1": {
-            "chars": 34771,
-            "context": 33670,
+            "chars": 34815,
+            "context": 33714,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 45794,
-            "context": 33670,
+            "chars": 45838,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 34164,
+            "shared_prefix": 34208,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 46195,
-            "context": 33670,
+            "chars": 46239,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 44975,
+            "shared_prefix": 45019,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 38309,
-            "context": 33670,
+            "chars": 38353,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 36112,
+            "shared_prefix": 36156,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 38518,
-            "context": 33670,
+            "chars": 38562,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 37702,
+            "shared_prefix": 37746,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 49788,
-            "context": 33670,
+            "chars": 49832,
+            "context": 33714,
             "tail": 725,
-            "shared_prefix": 37911,
+            "shared_prefix": 37955,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 34896,
-            "context": 33670,
+            "chars": 34940,
+            "context": 33714,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 42866,
-            "context": 33670,
+            "chars": 42910,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 34289,
+            "shared_prefix": 34333,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 44680,
-            "context": 33670,
+            "chars": 44724,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 42047,
+            "shared_prefix": 42091,
             "volatile_before_conversation": []
           }
         },
         "runtime-codex": {
           "turn1_round1": {
-            "chars": 34771,
-            "context": 33670,
+            "chars": 34815,
+            "context": 33714,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 45794,
-            "context": 33670,
+            "chars": 45838,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 34164,
+            "shared_prefix": 34208,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 46195,
-            "context": 33670,
+            "chars": 46239,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 44975,
+            "shared_prefix": 45019,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 38309,
-            "context": 33670,
+            "chars": 38353,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 36112,
+            "shared_prefix": 36156,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 38518,
-            "context": 33670,
+            "chars": 38562,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 37702,
+            "shared_prefix": 37746,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 49788,
-            "context": 33670,
+            "chars": 49832,
+            "context": 33714,
             "tail": 725,
-            "shared_prefix": 37911,
+            "shared_prefix": 37955,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 34896,
-            "context": 33670,
+            "chars": 34940,
+            "context": 33714,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 42866,
-            "context": 33670,
+            "chars": 42910,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 34289,
+            "shared_prefix": 34333,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 44680,
-            "context": 33670,
+            "chars": 44724,
+            "context": 33714,
             "tail": 607,
-            "shared_prefix": 42047,
+            "shared_prefix": 42091,
             "volatile_before_conversation": []
           }
         },
         "native-agents-50k": {
           "turn1_round1": {
-            "chars": 34653,
-            "context": 10689,
+            "chars": 34697,
+            "context": 10729,
             "tail": 423,
             "guidance": 0,
             "volatile_before_conversation": []
@@ -648,9 +648,9 @@
       "desktop": {
         "native": {
           "turn1_round1": {
-            "chars": 35391,
-            "tools": 23686,
-            "context": 11057,
+            "chars": 35435,
+            "tools": 23690,
+            "context": 11097,
             "tail": 423,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -668,7 +668,7 @@
               "move_path": 415,
               "copy_path": 410,
               "make_directory": 323,
-              "run_shell": 2296,
+              "run_shell": 2300,
               "web_search": 599,
               "web_fetch": 1148,
               "memory_save": 1677,
@@ -689,73 +689,73 @@
             }
           },
           "turn1_round2": {
-            "chars": 46513,
-            "tools": 23686,
-            "context": 11057,
+            "chars": 46557,
+            "tools": 23690,
+            "context": 11097,
             "tail": 423,
-            "shared_prefix": 34956,
+            "shared_prefix": 35000,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 46992,
-            "tools": 23686,
-            "context": 11057,
+            "chars": 47036,
+            "tools": 23690,
+            "context": 11097,
             "tail": 423,
-            "shared_prefix": 46065,
+            "shared_prefix": 46109,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 39277,
-            "tools": 23686,
-            "context": 11057,
+            "chars": 39321,
+            "tools": 23690,
+            "context": 11097,
             "tail": 423,
-            "shared_prefix": 37112,
+            "shared_prefix": 37156,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 39523,
-            "tools": 23686,
-            "context": 11057,
+            "chars": 39567,
+            "tools": 23690,
+            "context": 11097,
             "tail": 423,
-            "shared_prefix": 38842,
+            "shared_prefix": 38886,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 50669,
-            "tools": 29060,
-            "context": 10791,
+            "chars": 50713,
+            "tools": 29064,
+            "context": 10831,
             "tail": 541,
-            "shared_prefix": 22049,
+            "shared_prefix": 22053,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 35516,
-            "tools": 23686,
-            "context": 11057,
+            "chars": 35560,
+            "tools": 23690,
+            "context": 11097,
             "tail": 423,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 43480,
-            "tools": 23686,
-            "context": 11057,
+            "chars": 43524,
+            "tools": 23690,
+            "context": 11097,
             "tail": 423,
-            "shared_prefix": 35081,
+            "shared_prefix": 35125,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 45351,
-            "tools": 23686,
-            "context": 11057,
+            "chars": 45395,
+            "tools": 23690,
+            "context": 11097,
             "tail": 423,
-            "shared_prefix": 43032,
+            "shared_prefix": 43076,
             "volatile_before_conversation": []
           },
           "browser_round1": {
-            "chars": 44583,
-            "tools": 31733,
-            "context": 12084,
+            "chars": 44627,
+            "tools": 31737,
+            "context": 12124,
             "tail": 423,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -763,21 +763,21 @@
             "stubbed_looks": 0
           },
           "browser_round2": {
-            "chars": 45001,
-            "tools": 31733,
-            "context": 12084,
+            "chars": 45045,
+            "tools": 31737,
+            "context": 12124,
             "tail": 423,
-            "shared_prefix": 44148,
+            "shared_prefix": 44192,
             "volatile_before_conversation": [],
             "full_looks": {},
             "stubbed_looks": 0
           },
           "browser_round3": {
-            "chars": 53195,
-            "tools": 31733,
-            "context": 12084,
+            "chars": 53239,
+            "tools": 31737,
+            "context": 12124,
             "tail": 423,
-            "shared_prefix": 44553,
+            "shared_prefix": 44597,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -785,11 +785,11 @@
             "stubbed_looks": 0
           },
           "browser_round4": {
-            "chars": 53859,
-            "tools": 31733,
-            "context": 12084,
+            "chars": 53903,
+            "tools": 31737,
+            "context": 12124,
             "tail": 423,
-            "shared_prefix": 44929,
+            "shared_prefix": 44973,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -797,11 +797,11 @@
             "stubbed_looks": 1
           },
           "browser_round5": {
-            "chars": 54383,
-            "tools": 31733,
-            "context": 12084,
+            "chars": 54427,
+            "tools": 31737,
+            "context": 12124,
             "tail": 423,
-            "shared_prefix": 45548,
+            "shared_prefix": 45592,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -809,11 +809,11 @@
             "stubbed_looks": 2
           },
           "browser_round6": {
-            "chars": 54783,
-            "tools": 31733,
-            "context": 12084,
+            "chars": 54827,
+            "tools": 31737,
+            "context": 12124,
             "tail": 423,
-            "shared_prefix": 53935,
+            "shared_prefix": 53979,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -821,11 +821,11 @@
             "stubbed_looks": 2
           },
           "browser_round7": {
-            "chars": 58489,
-            "tools": 31733,
-            "context": 12084,
+            "chars": 58533,
+            "tools": 31737,
+            "context": 12124,
             "tail": 423,
-            "shared_prefix": 54335,
+            "shared_prefix": 54379,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1,
@@ -834,11 +834,11 @@
             "stubbed_looks": 2
           },
           "browser_round8": {
-            "chars": 59049,
-            "tools": 31733,
-            "context": 12084,
+            "chars": 59093,
+            "tools": 31737,
+            "context": 12124,
             "tail": 423,
-            "shared_prefix": 46072,
+            "shared_prefix": 46116,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -847,11 +847,11 @@
             "stubbed_looks": 3
           },
           "browser_round9": {
-            "chars": 59573,
-            "tools": 31733,
-            "context": 12084,
+            "chars": 59617,
+            "tools": 31737,
+            "context": 12124,
             "tail": 423,
-            "shared_prefix": 50738,
+            "shared_prefix": 50782,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -860,11 +860,11 @@
             "stubbed_looks": 4
           },
           "browser_round10": {
-            "chars": 60055,
-            "tools": 31733,
-            "context": 12084,
+            "chars": 60099,
+            "tools": 31737,
+            "context": 12124,
             "tail": 423,
-            "shared_prefix": 51262,
+            "shared_prefix": 51306,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -873,11 +873,11 @@
             "stubbed_looks": 5
           },
           "browser_round11": {
-            "chars": 60627,
-            "tools": 31733,
-            "context": 12084,
+            "chars": 60671,
+            "tools": 31737,
+            "context": 12124,
             "tail": 423,
-            "shared_prefix": 51789,
+            "shared_prefix": 51833,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -888,71 +888,71 @@
         },
         "bridge": {
           "turn1_round1": {
-            "chars": 36793,
-            "context": 34309,
+            "chars": 36837,
+            "context": 34353,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 48091,
-            "context": 45268,
+            "chars": 48135,
+            "context": 45312,
             "tail": 607,
             "shared_prefix": 27,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 48573,
-            "context": 34842,
+            "chars": 48617,
+            "context": 34886,
             "tail": 607,
             "shared_prefix": 212,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 40564,
-            "context": 34309,
+            "chars": 40608,
+            "context": 34353,
             "tail": 607,
             "shared_prefix": 2151,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 40858,
-            "context": 34309,
+            "chars": 40902,
+            "context": 34353,
             "tail": 607,
             "shared_prefix": 3824,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 52220,
-            "context": 39953,
+            "chars": 52264,
+            "context": 39997,
             "tail": 5675,
             "shared_prefix": 4022,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 37043,
-            "context": 34309,
+            "chars": 37087,
+            "context": 34353,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 45238,
-            "context": 42162,
+            "chars": 45282,
+            "context": 42206,
             "tail": 607,
             "shared_prefix": 27,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 47179,
-            "context": 36190,
+            "chars": 47223,
+            "context": 36234,
             "tail": 607,
             "shared_prefix": 392,
             "volatile_before_conversation": []
           },
           "browser_round1": {
-            "chars": 46631,
-            "context": 43356,
+            "chars": 46675,
+            "context": 43400,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -960,8 +960,8 @@
             "stubbed_looks": 0
           },
           "browser_round2": {
-            "chars": 47286,
-            "context": 43823,
+            "chars": 47330,
+            "context": 43867,
             "tail": 607,
             "shared_prefix": 27,
             "volatile_before_conversation": [],
@@ -969,8 +969,8 @@
             "stubbed_looks": 0
           },
           "browser_round3": {
-            "chars": 55487,
-            "context": 50867,
+            "chars": 55531,
+            "context": 50911,
             "tail": 607,
             "shared_prefix": 387,
             "volatile_before_conversation": [],
@@ -980,8 +980,8 @@
             "stubbed_looks": 0
           },
           "browser_round4": {
-            "chars": 56261,
-            "context": 50980,
+            "chars": 56305,
+            "context": 51024,
             "tail": 607,
             "shared_prefix": 787,
             "volatile_before_conversation": [],
@@ -991,8 +991,8 @@
             "stubbed_looks": 1
           },
           "browser_round5": {
-            "chars": 56813,
-            "context": 50901,
+            "chars": 56857,
+            "context": 50945,
             "tail": 607,
             "shared_prefix": 1424,
             "volatile_before_conversation": [],
@@ -1002,8 +1002,8 @@
             "stubbed_looks": 2
           },
           "browser_round6": {
-            "chars": 57266,
-            "context": 43830,
+            "chars": 57310,
+            "context": 43874,
             "tail": 607,
             "shared_prefix": 2071,
             "volatile_before_conversation": [],
@@ -1013,8 +1013,8 @@
             "stubbed_looks": 2
           },
           "browser_round7": {
-            "chars": 60975,
-            "context": 47093,
+            "chars": 61019,
+            "context": 47137,
             "tail": 607,
             "shared_prefix": 10360,
             "volatile_before_conversation": [],
@@ -1025,8 +1025,8 @@
             "stubbed_looks": 2
           },
           "browser_round8": {
-            "chars": 61599,
-            "context": 50933,
+            "chars": 61643,
+            "context": 50977,
             "tail": 607,
             "shared_prefix": 2335,
             "volatile_before_conversation": [],
@@ -1037,8 +1037,8 @@
             "stubbed_looks": 3
           },
           "browser_round9": {
-            "chars": 62151,
-            "context": 50901,
+            "chars": 62195,
+            "context": 50945,
             "tail": 607,
             "shared_prefix": 6821,
             "volatile_before_conversation": [],
@@ -1049,8 +1049,8 @@
             "stubbed_looks": 4
           },
           "browser_round10": {
-            "chars": 62630,
-            "context": 50867,
+            "chars": 62674,
+            "context": 50911,
             "tail": 607,
             "shared_prefix": 7409,
             "volatile_before_conversation": [],
@@ -1061,8 +1061,8 @@
             "stubbed_looks": 5
           },
           "browser_round11": {
-            "chars": 63227,
-            "context": 50901,
+            "chars": 63271,
+            "context": 50945,
             "tail": 607,
             "shared_prefix": 7930,
             "volatile_before_conversation": [],
@@ -1075,71 +1075,71 @@
         },
         "runtime-claude": {
           "turn1_round1": {
-            "chars": 35462,
-            "context": 34361,
+            "chars": 35506,
+            "context": 34405,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 46485,
-            "context": 34361,
+            "chars": 46529,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 34855,
+            "shared_prefix": 34899,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 46886,
-            "context": 34361,
+            "chars": 46930,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 45666,
+            "shared_prefix": 45710,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 39000,
-            "context": 34361,
+            "chars": 39044,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 36803,
+            "shared_prefix": 36847,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 39209,
-            "context": 34361,
+            "chars": 39253,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 38393,
+            "shared_prefix": 38437,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 50479,
-            "context": 34361,
+            "chars": 50523,
+            "context": 34405,
             "tail": 725,
-            "shared_prefix": 38602,
+            "shared_prefix": 38646,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 35587,
-            "context": 34361,
+            "chars": 35631,
+            "context": 34405,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 43557,
-            "context": 34361,
+            "chars": 43601,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 34980,
+            "shared_prefix": 35024,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 45371,
-            "context": 34361,
+            "chars": 45415,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 42738,
+            "shared_prefix": 42782,
             "volatile_before_conversation": []
           },
           "browser_round1": {
-            "chars": 44977,
-            "context": 34361,
+            "chars": 45021,
+            "context": 34405,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -1147,19 +1147,19 @@
             "stubbed_looks": 0
           },
           "browser_round2": {
-            "chars": 45561,
-            "context": 34361,
+            "chars": 45605,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 44370,
+            "shared_prefix": 44414,
             "volatile_before_conversation": [],
             "full_looks": {},
             "stubbed_looks": 0
           },
           "browser_round3": {
-            "chars": 52936,
-            "context": 34361,
+            "chars": 52980,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 44742,
+            "shared_prefix": 44786,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1167,10 +1167,10 @@
             "stubbed_looks": 0
           },
           "browser_round4": {
-            "chars": 53589,
-            "context": 34361,
+            "chars": 53633,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 45061,
+            "shared_prefix": 45105,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1178,10 +1178,10 @@
             "stubbed_looks": 1
           },
           "browser_round5": {
-            "chars": 54056,
-            "context": 34361,
+            "chars": 54100,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 45675,
+            "shared_prefix": 45719,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1189,10 +1189,10 @@
             "stubbed_looks": 2
           },
           "browser_round6": {
-            "chars": 54440,
-            "context": 34361,
+            "chars": 54484,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 53237,
+            "shared_prefix": 53281,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1200,10 +1200,10 @@
             "stubbed_looks": 2
           },
           "browser_round7": {
-            "chars": 58037,
-            "context": 34361,
+            "chars": 58081,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 53621,
+            "shared_prefix": 53665,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1,
@@ -1212,10 +1212,10 @@
             "stubbed_looks": 2
           },
           "browser_round8": {
-            "chars": 65535,
-            "context": 34361,
+            "chars": 65579,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 57218,
+            "shared_prefix": 57262,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 2,
@@ -1224,10 +1224,10 @@
             "stubbed_looks": 2
           },
           "browser_round9": {
-            "chars": 59035,
-            "context": 34361,
+            "chars": 59079,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 46142,
+            "shared_prefix": 46186,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -1236,10 +1236,10 @@
             "stubbed_looks": 4
           },
           "browser_round10": {
-            "chars": 59443,
-            "context": 34361,
+            "chars": 59487,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 51121,
+            "shared_prefix": 51165,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -1248,10 +1248,10 @@
             "stubbed_looks": 5
           },
           "browser_round11": {
-            "chars": 59949,
-            "context": 34361,
+            "chars": 59993,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 51568,
+            "shared_prefix": 51612,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -1262,71 +1262,71 @@
         },
         "runtime-codex": {
           "turn1_round1": {
-            "chars": 35462,
-            "context": 34361,
+            "chars": 35506,
+            "context": 34405,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 46485,
-            "context": 34361,
+            "chars": 46529,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 34855,
+            "shared_prefix": 34899,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 46886,
-            "context": 34361,
+            "chars": 46930,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 45666,
+            "shared_prefix": 45710,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 39000,
-            "context": 34361,
+            "chars": 39044,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 36803,
+            "shared_prefix": 36847,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 39209,
-            "context": 34361,
+            "chars": 39253,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 38393,
+            "shared_prefix": 38437,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 50479,
-            "context": 34361,
+            "chars": 50523,
+            "context": 34405,
             "tail": 725,
-            "shared_prefix": 38602,
+            "shared_prefix": 38646,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 35587,
-            "context": 34361,
+            "chars": 35631,
+            "context": 34405,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 43557,
-            "context": 34361,
+            "chars": 43601,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 34980,
+            "shared_prefix": 35024,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 45371,
-            "context": 34361,
+            "chars": 45415,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 42738,
+            "shared_prefix": 42782,
             "volatile_before_conversation": []
           },
           "browser_round1": {
-            "chars": 44977,
-            "context": 34361,
+            "chars": 45021,
+            "context": 34405,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -1334,19 +1334,19 @@
             "stubbed_looks": 0
           },
           "browser_round2": {
-            "chars": 45561,
-            "context": 34361,
+            "chars": 45605,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 44370,
+            "shared_prefix": 44414,
             "volatile_before_conversation": [],
             "full_looks": {},
             "stubbed_looks": 0
           },
           "browser_round3": {
-            "chars": 52936,
-            "context": 34361,
+            "chars": 52980,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 44742,
+            "shared_prefix": 44786,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1354,10 +1354,10 @@
             "stubbed_looks": 0
           },
           "browser_round4": {
-            "chars": 53589,
-            "context": 34361,
+            "chars": 53633,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 45061,
+            "shared_prefix": 45105,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1365,10 +1365,10 @@
             "stubbed_looks": 1
           },
           "browser_round5": {
-            "chars": 54056,
-            "context": 34361,
+            "chars": 54100,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 45675,
+            "shared_prefix": 45719,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1376,10 +1376,10 @@
             "stubbed_looks": 2
           },
           "browser_round6": {
-            "chars": 54440,
-            "context": 34361,
+            "chars": 54484,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 53237,
+            "shared_prefix": 53281,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1387,10 +1387,10 @@
             "stubbed_looks": 2
           },
           "browser_round7": {
-            "chars": 58037,
-            "context": 34361,
+            "chars": 58081,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 53621,
+            "shared_prefix": 53665,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1,
@@ -1399,10 +1399,10 @@
             "stubbed_looks": 2
           },
           "browser_round8": {
-            "chars": 65535,
-            "context": 34361,
+            "chars": 65579,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 57218,
+            "shared_prefix": 57262,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 2,
@@ -1411,10 +1411,10 @@
             "stubbed_looks": 2
           },
           "browser_round9": {
-            "chars": 59035,
-            "context": 34361,
+            "chars": 59079,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 46142,
+            "shared_prefix": 46186,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -1423,10 +1423,10 @@
             "stubbed_looks": 4
           },
           "browser_round10": {
-            "chars": 59443,
-            "context": 34361,
+            "chars": 59487,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 51121,
+            "shared_prefix": 51165,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -1435,10 +1435,10 @@
             "stubbed_looks": 5
           },
           "browser_round11": {
-            "chars": 59949,
-            "context": 34361,
+            "chars": 59993,
+            "context": 34405,
             "tail": 607,
-            "shared_prefix": 51568,
+            "shared_prefix": 51612,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -1449,8 +1449,8 @@
         },
         "native-agents-50k": {
           "turn1_round1": {
-            "chars": 35391,
-            "context": 11057,
+            "chars": 35435,
+            "context": 11097,
             "tail": 423,
             "guidance": 0,
             "volatile_before_conversation": []
@@ -1462,9 +1462,9 @@
       "terminal": {
         "native": {
           "turn1_round1": {
-            "chars": 31507,
-            "tools": 22201,
-            "context": 8670,
+            "chars": 31541,
+            "tools": 22205,
+            "context": 8700,
             "tail": 423,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -1482,7 +1482,7 @@
               "move_path": 415,
               "copy_path": 410,
               "make_directory": 323,
-              "run_shell": 1837,
+              "run_shell": 1841,
               "web_search": 599,
               "web_fetch": 1051,
               "memory_save": 1677,
@@ -1501,130 +1501,130 @@
             }
           },
           "turn1_round2": {
-            "chars": 42629,
-            "tools": 22201,
-            "context": 8670,
+            "chars": 42663,
+            "tools": 22205,
+            "context": 8700,
             "tail": 423,
-            "shared_prefix": 31072,
+            "shared_prefix": 31106,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 43108,
-            "tools": 22201,
-            "context": 8670,
+            "chars": 43142,
+            "tools": 22205,
+            "context": 8700,
             "tail": 423,
-            "shared_prefix": 42181,
+            "shared_prefix": 42215,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 35393,
-            "tools": 22201,
-            "context": 8670,
+            "chars": 35427,
+            "tools": 22205,
+            "context": 8700,
             "tail": 423,
-            "shared_prefix": 33228,
+            "shared_prefix": 33262,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 35639,
-            "tools": 22201,
-            "context": 8670,
+            "chars": 35673,
+            "tools": 22205,
+            "context": 8700,
             "tail": 423,
-            "shared_prefix": 34958,
+            "shared_prefix": 34992,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 46785,
-            "tools": 27575,
-            "context": 8404,
+            "chars": 46819,
+            "tools": 27579,
+            "context": 8434,
             "tail": 541,
-            "shared_prefix": 21171,
+            "shared_prefix": 21175,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 31632,
-            "tools": 22201,
-            "context": 8670,
+            "chars": 31666,
+            "tools": 22205,
+            "context": 8700,
             "tail": 423,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 39596,
-            "tools": 22201,
-            "context": 8670,
+            "chars": 39630,
+            "tools": 22205,
+            "context": 8700,
             "tail": 423,
-            "shared_prefix": 31197,
+            "shared_prefix": 31231,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 41467,
-            "tools": 22201,
-            "context": 8670,
+            "chars": 41501,
+            "tools": 22205,
+            "context": 8700,
             "tail": 423,
-            "shared_prefix": 39148,
+            "shared_prefix": 39182,
             "volatile_before_conversation": []
           }
         },
         "bridge": {
           "turn1_round1": {
-            "chars": 32928,
-            "context": 30510,
+            "chars": 32962,
+            "context": 30544,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 44226,
-            "context": 41469,
+            "chars": 44260,
+            "context": 41503,
             "tail": 607,
             "shared_prefix": 27,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 44708,
-            "context": 31043,
+            "chars": 44742,
+            "context": 31077,
             "tail": 607,
             "shared_prefix": 212,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 36699,
-            "context": 30510,
+            "chars": 36733,
+            "context": 30544,
             "tail": 607,
             "shared_prefix": 2151,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 36993,
-            "context": 30510,
+            "chars": 37027,
+            "context": 30544,
             "tail": 607,
             "shared_prefix": 3824,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 48355,
-            "context": 36154,
+            "chars": 48389,
+            "context": 36188,
             "tail": 5675,
             "shared_prefix": 4022,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 33178,
-            "context": 30510,
+            "chars": 33212,
+            "context": 30544,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 41373,
-            "context": 38363,
+            "chars": 41407,
+            "context": 38397,
             "tail": 607,
             "shared_prefix": 27,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 43314,
-            "context": 32391,
+            "chars": 43348,
+            "context": 32425,
             "tail": 607,
             "shared_prefix": 392,
             "volatile_before_conversation": []
@@ -1632,138 +1632,138 @@
         },
         "runtime-claude": {
           "turn1_round1": {
-            "chars": 31663,
-            "context": 30562,
+            "chars": 31697,
+            "context": 30596,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 42686,
-            "context": 30562,
+            "chars": 42720,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 31056,
+            "shared_prefix": 31090,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 43087,
-            "context": 30562,
+            "chars": 43121,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 41867,
+            "shared_prefix": 41901,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 35201,
-            "context": 30562,
+            "chars": 35235,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 33004,
+            "shared_prefix": 33038,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 35410,
-            "context": 30562,
+            "chars": 35444,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 34594,
+            "shared_prefix": 34628,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 46680,
-            "context": 30562,
+            "chars": 46714,
+            "context": 30596,
             "tail": 725,
-            "shared_prefix": 34803,
+            "shared_prefix": 34837,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 31788,
-            "context": 30562,
+            "chars": 31822,
+            "context": 30596,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 39758,
-            "context": 30562,
+            "chars": 39792,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 31181,
+            "shared_prefix": 31215,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 41572,
-            "context": 30562,
+            "chars": 41606,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 38939,
+            "shared_prefix": 38973,
             "volatile_before_conversation": []
           }
         },
         "runtime-codex": {
           "turn1_round1": {
-            "chars": 31663,
-            "context": 30562,
+            "chars": 31697,
+            "context": 30596,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 42686,
-            "context": 30562,
+            "chars": 42720,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 31056,
+            "shared_prefix": 31090,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 43087,
-            "context": 30562,
+            "chars": 43121,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 41867,
+            "shared_prefix": 41901,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 35201,
-            "context": 30562,
+            "chars": 35235,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 33004,
+            "shared_prefix": 33038,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 35410,
-            "context": 30562,
+            "chars": 35444,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 34594,
+            "shared_prefix": 34628,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 46680,
-            "context": 30562,
+            "chars": 46714,
+            "context": 30596,
             "tail": 725,
-            "shared_prefix": 34803,
+            "shared_prefix": 34837,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 31788,
-            "context": 30562,
+            "chars": 31822,
+            "context": 30596,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 39758,
-            "context": 30562,
+            "chars": 39792,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 31181,
+            "shared_prefix": 31215,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 41572,
-            "context": 30562,
+            "chars": 41606,
+            "context": 30596,
             "tail": 607,
-            "shared_prefix": 38939,
+            "shared_prefix": 38973,
             "volatile_before_conversation": []
           }
         },
         "native-agents-50k": {
           "turn1_round1": {
-            "chars": 31507,
-            "context": 8670,
+            "chars": 31541,
+            "context": 8700,
             "tail": 423,
             "guidance": 0,
             "volatile_before_conversation": []
@@ -1773,9 +1773,9 @@
       "desktop": {
         "native": {
           "turn1_round1": {
-            "chars": 32245,
-            "tools": 22570,
-            "context": 9038,
+            "chars": 32279,
+            "tools": 22574,
+            "context": 9068,
             "tail": 423,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -1793,7 +1793,7 @@
               "move_path": 415,
               "copy_path": 410,
               "make_directory": 323,
-              "run_shell": 1837,
+              "run_shell": 1841,
               "web_search": 599,
               "web_fetch": 1148,
               "memory_save": 1677,
@@ -1813,73 +1813,73 @@
             }
           },
           "turn1_round2": {
-            "chars": 43367,
-            "tools": 22570,
-            "context": 9038,
+            "chars": 43401,
+            "tools": 22574,
+            "context": 9068,
             "tail": 423,
-            "shared_prefix": 31810,
+            "shared_prefix": 31844,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 43846,
-            "tools": 22570,
-            "context": 9038,
+            "chars": 43880,
+            "tools": 22574,
+            "context": 9068,
             "tail": 423,
-            "shared_prefix": 42919,
+            "shared_prefix": 42953,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 36131,
-            "tools": 22570,
-            "context": 9038,
+            "chars": 36165,
+            "tools": 22574,
+            "context": 9068,
             "tail": 423,
-            "shared_prefix": 33966,
+            "shared_prefix": 34000,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 36377,
-            "tools": 22570,
-            "context": 9038,
+            "chars": 36411,
+            "tools": 22574,
+            "context": 9068,
             "tail": 423,
-            "shared_prefix": 35696,
+            "shared_prefix": 35730,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 47523,
-            "tools": 27944,
-            "context": 8772,
+            "chars": 47557,
+            "tools": 27948,
+            "context": 8802,
             "tail": 541,
-            "shared_prefix": 21540,
+            "shared_prefix": 21544,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 32370,
-            "tools": 22570,
-            "context": 9038,
+            "chars": 32404,
+            "tools": 22574,
+            "context": 9068,
             "tail": 423,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 40334,
-            "tools": 22570,
-            "context": 9038,
+            "chars": 40368,
+            "tools": 22574,
+            "context": 9068,
             "tail": 423,
-            "shared_prefix": 31935,
+            "shared_prefix": 31969,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 42205,
-            "tools": 22570,
-            "context": 9038,
+            "chars": 42239,
+            "tools": 22574,
+            "context": 9068,
             "tail": 423,
-            "shared_prefix": 39886,
+            "shared_prefix": 39920,
             "volatile_before_conversation": []
           },
           "browser_round1": {
-            "chars": 41437,
-            "tools": 30617,
-            "context": 10065,
+            "chars": 41471,
+            "tools": 30621,
+            "context": 10095,
             "tail": 423,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -1887,21 +1887,21 @@
             "stubbed_looks": 0
           },
           "browser_round2": {
-            "chars": 41855,
-            "tools": 30617,
-            "context": 10065,
+            "chars": 41889,
+            "tools": 30621,
+            "context": 10095,
             "tail": 423,
-            "shared_prefix": 41002,
+            "shared_prefix": 41036,
             "volatile_before_conversation": [],
             "full_looks": {},
             "stubbed_looks": 0
           },
           "browser_round3": {
-            "chars": 50049,
-            "tools": 30617,
-            "context": 10065,
+            "chars": 50083,
+            "tools": 30621,
+            "context": 10095,
             "tail": 423,
-            "shared_prefix": 41407,
+            "shared_prefix": 41441,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1909,11 +1909,11 @@
             "stubbed_looks": 0
           },
           "browser_round4": {
-            "chars": 50713,
-            "tools": 30617,
-            "context": 10065,
+            "chars": 50747,
+            "tools": 30621,
+            "context": 10095,
             "tail": 423,
-            "shared_prefix": 41783,
+            "shared_prefix": 41817,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1921,11 +1921,11 @@
             "stubbed_looks": 1
           },
           "browser_round5": {
-            "chars": 51237,
-            "tools": 30617,
-            "context": 10065,
+            "chars": 51271,
+            "tools": 30621,
+            "context": 10095,
             "tail": 423,
-            "shared_prefix": 42402,
+            "shared_prefix": 42436,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1933,11 +1933,11 @@
             "stubbed_looks": 2
           },
           "browser_round6": {
-            "chars": 51637,
-            "tools": 30617,
-            "context": 10065,
+            "chars": 51671,
+            "tools": 30621,
+            "context": 10095,
             "tail": 423,
-            "shared_prefix": 50789,
+            "shared_prefix": 50823,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -1945,11 +1945,11 @@
             "stubbed_looks": 2
           },
           "browser_round7": {
-            "chars": 55343,
-            "tools": 30617,
-            "context": 10065,
+            "chars": 55377,
+            "tools": 30621,
+            "context": 10095,
             "tail": 423,
-            "shared_prefix": 51189,
+            "shared_prefix": 51223,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1,
@@ -1958,11 +1958,11 @@
             "stubbed_looks": 2
           },
           "browser_round8": {
-            "chars": 55903,
-            "tools": 30617,
-            "context": 10065,
+            "chars": 55937,
+            "tools": 30621,
+            "context": 10095,
             "tail": 423,
-            "shared_prefix": 42926,
+            "shared_prefix": 42960,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -1971,11 +1971,11 @@
             "stubbed_looks": 3
           },
           "browser_round9": {
-            "chars": 56427,
-            "tools": 30617,
-            "context": 10065,
+            "chars": 56461,
+            "tools": 30621,
+            "context": 10095,
             "tail": 423,
-            "shared_prefix": 47592,
+            "shared_prefix": 47626,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -1984,11 +1984,11 @@
             "stubbed_looks": 4
           },
           "browser_round10": {
-            "chars": 56909,
-            "tools": 30617,
-            "context": 10065,
+            "chars": 56943,
+            "tools": 30621,
+            "context": 10095,
             "tail": 423,
-            "shared_prefix": 48116,
+            "shared_prefix": 48150,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -1997,11 +1997,11 @@
             "stubbed_looks": 5
           },
           "browser_round11": {
-            "chars": 57481,
-            "tools": 30617,
-            "context": 10065,
+            "chars": 57515,
+            "tools": 30621,
+            "context": 10095,
             "tail": 423,
-            "shared_prefix": 48643,
+            "shared_prefix": 48677,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -2012,71 +2012,71 @@
         },
         "bridge": {
           "turn1_round1": {
-            "chars": 33633,
-            "context": 31201,
+            "chars": 33667,
+            "context": 31235,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 44931,
-            "context": 42160,
+            "chars": 44965,
+            "context": 42194,
             "tail": 607,
             "shared_prefix": 27,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 45413,
-            "context": 31734,
+            "chars": 45447,
+            "context": 31768,
             "tail": 607,
             "shared_prefix": 212,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 37404,
-            "context": 31201,
+            "chars": 37438,
+            "context": 31235,
             "tail": 607,
             "shared_prefix": 2151,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 37698,
-            "context": 31201,
+            "chars": 37732,
+            "context": 31235,
             "tail": 607,
             "shared_prefix": 3824,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 49060,
-            "context": 36845,
+            "chars": 49094,
+            "context": 36879,
             "tail": 5675,
             "shared_prefix": 4022,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 33883,
-            "context": 31201,
+            "chars": 33917,
+            "context": 31235,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 42078,
-            "context": 39054,
+            "chars": 42112,
+            "context": 39088,
             "tail": 607,
             "shared_prefix": 27,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 44019,
-            "context": 33082,
+            "chars": 44053,
+            "context": 33116,
             "tail": 607,
             "shared_prefix": 392,
             "volatile_before_conversation": []
           },
           "browser_round1": {
-            "chars": 43471,
-            "context": 40248,
+            "chars": 43505,
+            "context": 40282,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -2084,8 +2084,8 @@
             "stubbed_looks": 0
           },
           "browser_round2": {
-            "chars": 44126,
-            "context": 40715,
+            "chars": 44160,
+            "context": 40749,
             "tail": 607,
             "shared_prefix": 27,
             "volatile_before_conversation": [],
@@ -2093,8 +2093,8 @@
             "stubbed_looks": 0
           },
           "browser_round3": {
-            "chars": 52327,
-            "context": 47759,
+            "chars": 52361,
+            "context": 47793,
             "tail": 607,
             "shared_prefix": 387,
             "volatile_before_conversation": [],
@@ -2104,8 +2104,8 @@
             "stubbed_looks": 0
           },
           "browser_round4": {
-            "chars": 53101,
-            "context": 47872,
+            "chars": 53135,
+            "context": 47906,
             "tail": 607,
             "shared_prefix": 787,
             "volatile_before_conversation": [],
@@ -2115,8 +2115,8 @@
             "stubbed_looks": 1
           },
           "browser_round5": {
-            "chars": 53653,
-            "context": 47793,
+            "chars": 53687,
+            "context": 47827,
             "tail": 607,
             "shared_prefix": 1424,
             "volatile_before_conversation": [],
@@ -2126,8 +2126,8 @@
             "stubbed_looks": 2
           },
           "browser_round6": {
-            "chars": 54106,
-            "context": 40722,
+            "chars": 54140,
+            "context": 40756,
             "tail": 607,
             "shared_prefix": 2071,
             "volatile_before_conversation": [],
@@ -2137,8 +2137,8 @@
             "stubbed_looks": 2
           },
           "browser_round7": {
-            "chars": 57815,
-            "context": 43985,
+            "chars": 57849,
+            "context": 44019,
             "tail": 607,
             "shared_prefix": 10360,
             "volatile_before_conversation": [],
@@ -2149,8 +2149,8 @@
             "stubbed_looks": 2
           },
           "browser_round8": {
-            "chars": 58439,
-            "context": 47825,
+            "chars": 58473,
+            "context": 47859,
             "tail": 607,
             "shared_prefix": 2335,
             "volatile_before_conversation": [],
@@ -2161,8 +2161,8 @@
             "stubbed_looks": 3
           },
           "browser_round9": {
-            "chars": 58991,
-            "context": 47793,
+            "chars": 59025,
+            "context": 47827,
             "tail": 607,
             "shared_prefix": 6821,
             "volatile_before_conversation": [],
@@ -2173,8 +2173,8 @@
             "stubbed_looks": 4
           },
           "browser_round10": {
-            "chars": 59470,
-            "context": 47759,
+            "chars": 59504,
+            "context": 47793,
             "tail": 607,
             "shared_prefix": 7409,
             "volatile_before_conversation": [],
@@ -2185,8 +2185,8 @@
             "stubbed_looks": 5
           },
           "browser_round11": {
-            "chars": 60067,
-            "context": 47793,
+            "chars": 60101,
+            "context": 47827,
             "tail": 607,
             "shared_prefix": 7930,
             "volatile_before_conversation": [],
@@ -2199,71 +2199,71 @@
         },
         "runtime-claude": {
           "turn1_round1": {
-            "chars": 32354,
-            "context": 31253,
+            "chars": 32388,
+            "context": 31287,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 43377,
-            "context": 31253,
+            "chars": 43411,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 31747,
+            "shared_prefix": 31781,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 43778,
-            "context": 31253,
+            "chars": 43812,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 42558,
+            "shared_prefix": 42592,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 35892,
-            "context": 31253,
+            "chars": 35926,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 33695,
+            "shared_prefix": 33729,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 36101,
-            "context": 31253,
+            "chars": 36135,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 35285,
+            "shared_prefix": 35319,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 47371,
-            "context": 31253,
+            "chars": 47405,
+            "context": 31287,
             "tail": 725,
-            "shared_prefix": 35494,
+            "shared_prefix": 35528,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 32479,
-            "context": 31253,
+            "chars": 32513,
+            "context": 31287,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 40449,
-            "context": 31253,
+            "chars": 40483,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 31872,
+            "shared_prefix": 31906,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 42263,
-            "context": 31253,
+            "chars": 42297,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 39630,
+            "shared_prefix": 39664,
             "volatile_before_conversation": []
           },
           "browser_round1": {
-            "chars": 41869,
-            "context": 31253,
+            "chars": 41903,
+            "context": 31287,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -2271,19 +2271,19 @@
             "stubbed_looks": 0
           },
           "browser_round2": {
-            "chars": 42453,
-            "context": 31253,
+            "chars": 42487,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 41262,
+            "shared_prefix": 41296,
             "volatile_before_conversation": [],
             "full_looks": {},
             "stubbed_looks": 0
           },
           "browser_round3": {
-            "chars": 49828,
-            "context": 31253,
+            "chars": 49862,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 41634,
+            "shared_prefix": 41668,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -2291,10 +2291,10 @@
             "stubbed_looks": 0
           },
           "browser_round4": {
-            "chars": 50481,
-            "context": 31253,
+            "chars": 50515,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 41953,
+            "shared_prefix": 41987,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -2302,10 +2302,10 @@
             "stubbed_looks": 1
           },
           "browser_round5": {
-            "chars": 50948,
-            "context": 31253,
+            "chars": 50982,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 42567,
+            "shared_prefix": 42601,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -2313,10 +2313,10 @@
             "stubbed_looks": 2
           },
           "browser_round6": {
-            "chars": 51332,
-            "context": 31253,
+            "chars": 51366,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 50129,
+            "shared_prefix": 50163,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -2324,10 +2324,10 @@
             "stubbed_looks": 2
           },
           "browser_round7": {
-            "chars": 54929,
-            "context": 31253,
+            "chars": 54963,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 50513,
+            "shared_prefix": 50547,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1,
@@ -2336,10 +2336,10 @@
             "stubbed_looks": 2
           },
           "browser_round8": {
-            "chars": 62427,
-            "context": 31253,
+            "chars": 62461,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 54110,
+            "shared_prefix": 54144,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 2,
@@ -2348,10 +2348,10 @@
             "stubbed_looks": 2
           },
           "browser_round9": {
-            "chars": 55927,
-            "context": 31253,
+            "chars": 55961,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 43034,
+            "shared_prefix": 43068,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -2360,10 +2360,10 @@
             "stubbed_looks": 4
           },
           "browser_round10": {
-            "chars": 56335,
-            "context": 31253,
+            "chars": 56369,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 48013,
+            "shared_prefix": 48047,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -2372,10 +2372,10 @@
             "stubbed_looks": 5
           },
           "browser_round11": {
-            "chars": 56841,
-            "context": 31253,
+            "chars": 56875,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 48460,
+            "shared_prefix": 48494,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -2386,71 +2386,71 @@
         },
         "runtime-codex": {
           "turn1_round1": {
-            "chars": 32354,
-            "context": 31253,
+            "chars": 32388,
+            "context": 31287,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "turn1_round2": {
-            "chars": 43377,
-            "context": 31253,
+            "chars": 43411,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 31747,
+            "shared_prefix": 31781,
             "volatile_before_conversation": []
           },
           "turn1_round3": {
-            "chars": 43778,
-            "context": 31253,
+            "chars": 43812,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 42558,
+            "shared_prefix": 42592,
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 35892,
-            "context": 31253,
+            "chars": 35926,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 33695,
+            "shared_prefix": 33729,
             "volatile_before_conversation": []
           },
           "turn3_round1": {
-            "chars": 36101,
-            "context": 31253,
+            "chars": 36135,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 35285,
+            "shared_prefix": 35319,
             "volatile_before_conversation": []
           },
           "turn3_round2": {
-            "chars": 47371,
-            "context": 31253,
+            "chars": 47405,
+            "context": 31287,
             "tail": 725,
-            "shared_prefix": 35494,
+            "shared_prefix": 35528,
             "volatile_before_conversation": []
           },
           "research_round1": {
-            "chars": 32479,
-            "context": 31253,
+            "chars": 32513,
+            "context": 31287,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": []
           },
           "research_round2": {
-            "chars": 40449,
-            "context": 31253,
+            "chars": 40483,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 31872,
+            "shared_prefix": 31906,
             "volatile_before_conversation": []
           },
           "research_round3": {
-            "chars": 42263,
-            "context": 31253,
+            "chars": 42297,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 39630,
+            "shared_prefix": 39664,
             "volatile_before_conversation": []
           },
           "browser_round1": {
-            "chars": 41869,
-            "context": 31253,
+            "chars": 41903,
+            "context": 31287,
             "tail": 607,
             "shared_prefix": 0,
             "volatile_before_conversation": [],
@@ -2458,19 +2458,19 @@
             "stubbed_looks": 0
           },
           "browser_round2": {
-            "chars": 42453,
-            "context": 31253,
+            "chars": 42487,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 41262,
+            "shared_prefix": 41296,
             "volatile_before_conversation": [],
             "full_looks": {},
             "stubbed_looks": 0
           },
           "browser_round3": {
-            "chars": 49828,
-            "context": 31253,
+            "chars": 49862,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 41634,
+            "shared_prefix": 41668,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -2478,10 +2478,10 @@
             "stubbed_looks": 0
           },
           "browser_round4": {
-            "chars": 50481,
-            "context": 31253,
+            "chars": 50515,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 41953,
+            "shared_prefix": 41987,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -2489,10 +2489,10 @@
             "stubbed_looks": 1
           },
           "browser_round5": {
-            "chars": 50948,
-            "context": 31253,
+            "chars": 50982,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 42567,
+            "shared_prefix": 42601,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -2500,10 +2500,10 @@
             "stubbed_looks": 2
           },
           "browser_round6": {
-            "chars": 51332,
-            "context": 31253,
+            "chars": 51366,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 50129,
+            "shared_prefix": 50163,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1
@@ -2511,10 +2511,10 @@
             "stubbed_looks": 2
           },
           "browser_round7": {
-            "chars": 54929,
-            "context": 31253,
+            "chars": 54963,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 50513,
+            "shared_prefix": 50547,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 1,
@@ -2523,10 +2523,10 @@
             "stubbed_looks": 2
           },
           "browser_round8": {
-            "chars": 62427,
-            "context": 31253,
+            "chars": 62461,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 54110,
+            "shared_prefix": 54144,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t1 outline": 2,
@@ -2535,10 +2535,10 @@
             "stubbed_looks": 2
           },
           "browser_round9": {
-            "chars": 55927,
-            "context": 31253,
+            "chars": 55961,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 43034,
+            "shared_prefix": 43068,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -2547,10 +2547,10 @@
             "stubbed_looks": 4
           },
           "browser_round10": {
-            "chars": 56335,
-            "context": 31253,
+            "chars": 56369,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 48013,
+            "shared_prefix": 48047,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -2559,10 +2559,10 @@
             "stubbed_looks": 5
           },
           "browser_round11": {
-            "chars": 56841,
-            "context": 31253,
+            "chars": 56875,
+            "context": 31287,
             "tail": 607,
-            "shared_prefix": 48460,
+            "shared_prefix": 48494,
             "volatile_before_conversation": [],
             "full_looks": {
               "browser tab t2 text": 1,
@@ -2573,8 +2573,8 @@
         },
         "native-agents-50k": {
           "turn1_round1": {
-            "chars": 32245,
-            "context": 9038,
+            "chars": 32279,
+            "context": 9068,
             "tail": 423,
             "guidance": 0,
             "volatile_before_conversation": []

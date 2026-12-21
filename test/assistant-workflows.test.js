@@ -69,8 +69,8 @@ test('daily briefs keep source links, check times, updated meeting times and gap
   assert.match(BRIEF_REQUEST, /sent replies.*latest time.*omit cancellations and resolved commitments/);
   const text = [
     'Run report · 08:09', '## Decide today', '- None', '## Meeting prep',
-    '- Rescheduled to 14:30. [Agenda](https://example.org/meeting) · Checked 08:02',
-    '## Waiting on others', '- Overdue [quote](https://example.org/quote) · Checked 08:04',
+    '- Rescheduled to 14:30. [Agenda](https://example.org/meeting) · Checked 2026-12-01 08:02',
+    '## Waiting on others', '- Overdue [quote](https://example.org/quote) · Checked 2026-12-01 08:04',
     '  Draft: Could you send the revised quote?', '## Could not check', '- Shared calendar unavailable.',
   ].join('\n');
   const parts = briefParts(text);
@@ -85,6 +85,14 @@ test('daily briefs keep source links, check times, updated meeting times and gap
   const draft = briefDraft(items[1].item, items[1].draft);
   assert.match(draft, /Do not create a mailbox draft, send anything/);
   assert.doesNotMatch(draft, /14:30|Agenda/);
+});
+
+test('briefs distinguish a dated check from a negative statement, ambiguous time or invalid date', () => {
+  const checked = field => briefParts(`## Decide today\n- The inbox · ${field}\n## Meeting prep\nNone\n## Waiting on others\nNone`)[1].checked;
+  assert.equal(checked('**Checked** 2028-02-29 23:59.'), true);
+  for (const field of ['Not checked since 09:30', 'Not checked 2026-12-01 09:30', 'Checked 09:30',
+    'Checked 2027-02-29 09:30', 'Checked 2027-01-01 24:01', 'Checked 2027-01-01 14:60',
+    'Checked 2027-01-01 04:30 PM', 'Unverified meeting time 2027-01-01 14:30']) assert.equal(checked(field), false, field);
 });
 
 test('ordinary replies stay intact and missing coverage is visible', () => {

@@ -10,7 +10,7 @@ import { isBotId } from '../bot-tasks.js';
 import { botKnowledge, knowledgeDirectory, withBotKnowledge } from '../bot-knowledge.js';
 import { recallFilter } from '../learning/recall.js';
 export { relatedMemories } from '../memory.js';
-import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
+import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode, isRunNow, oneOffRan } from '../schedule.js';
 import { listRunStems, runStartedOf } from '../run-records.js';
 import { readRunSummary, botFromScheduledTaskAsync } from '../bots.js';
 import { schedulerStatus, removeScheduledJobAsync } from '../scheduler.js';
@@ -166,6 +166,8 @@ export function jobModeView(job) {
 export function jobTimingView(job, policy = machinePolicy()) {
   const paused = Boolean(policy.disableScheduledRuns);
   return { enabled: job.enabled, nextRunAt: paused ? null : job.next_run_at, lastRunAt: job.last_run_at,
+    ...(!paused && isRunNow(job) && { runNow: true, pauseAfterRun: Boolean(job.pause_after_run) }),
+    ...(oneOffRan(job) && { completedOneOff: true }),
     waitingForNetwork: !paused && isWaitingForNetwork(job), ...(paused ? { runsDisabled: true } : {}) };
 }
 

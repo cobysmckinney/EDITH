@@ -6,11 +6,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { notifyExecute, windowsNotifier, toastScript, NOTIFICATIONS_UNAVAILABLE } from "../src/notify.js";
+import { POWERSHELL_HOST } from "../src/constants.js";
 
 const core = { edition: "core" };
 const desktop = { edition: "desktop" };
 
 test("each Windows process picks the one way it can show a notification", () => {
+  assert.equal(windowsNotifier({ processType: "browser" }), POWERSHELL_HOST.edition === "core" ? "electron" : "powershell");
   assert.equal(windowsNotifier({ host: desktop, processType: undefined }), "powershell");
   assert.equal(windowsNotifier({ host: desktop, processType: "browser" }), "powershell");
   assert.equal(windowsNotifier({ host: core, processType: "browser" }), "electron");

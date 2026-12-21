@@ -16,7 +16,7 @@ export { isBotJob } from "./bot-tasks.js";
 import { oneLine } from "./plain-text.js";
 import { JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES, modeName } from "./approval-wording.js";
 import { toolDefinition, param } from "./features/tool-definition.js";
-import { MAX_PROMPT_CHARS, MAX_NAME_CHARS, parseSchedule, nextRunAfter, sameSchedule } from "./schedule-spec.js";
+import { MAX_PROMPT_CHARS, MAX_NAME_CHARS, parseSchedule, nextRunAfter, sameSchedule, scheduleSlot } from "./schedule-spec.js";
 export { parseSchedule, nextRunAfter, sameSchedule };
 
 const MAX_JOBS = 100;
@@ -313,12 +313,18 @@ export async function removeJobAsync(id, path = SCHEDULE_PATH, check) {
 // Whether the job is off because its one-off run is behind it: the scheduler
 // turned it off as that run started (markStarted in src/scheduler.js). A task
 // the user paused may have an earlier Run now or a run of a previous schedule.
-function oneOffRan(job, now) {
-  if (job.enabled || !job.last_run_at) return false;
+export function oneOffRan(job, now = Date.now()) {
+  if (isBotJob(job) || !job.last_run_at || job.disabled_reason === "paused") return false;
+  // Run now temporarily enables a stopped task. A completed one-off
+  // stays completed through that extra run unless it gets a new schedule.
+  if (job.enabled && !(job.disabled_reason === "completed" && job.pause_after_run && isRunNow(job))) return false;
   try {
     const schedule = parseSchedule(job.schedule);
-    // The local time zone may have changed since the last run.
-    return schedule.kind === "once" && schedule.at <= now;
+    if (schedule.kind !== "once") return false;
+    // A recorded completion survives time zone changes. For older jobs an
+    // earlier Run now is not evidence that this slot was consumed.
+    if (job.disabled_reason === "completed") return true;
+    return schedule.at <= now && Date.parse(job.last_run_at) >= schedule.at;
   } catch { return false; }
 }
 
@@ -351,12 +357,16 @@ function updateJobPlan(id, changes, now) {
     if (changes.schedule !== undefined) {
       const parsed = parseSchedule(changes.schedule);
       if (!sameSchedule(parsed.spec, job.schedule)) {
-        const slot = nextRunAfter(parsed, now);
+        const slot = scheduleSlot(parsed, now, job.last_run_at);
         if (!slot) throw new Error("That schedule never runs in the future.");
         next.schedule = parsed.spec;
         // A one-off that has had its run was turned off by the scheduler, not
         // paused by the user: a new schedule puts it back on (#675).
-        if (oneOffRan(job, now)) next.enabled = true;
+        if (oneOffRan(job, now)) {
+          next.enabled = true;
+          delete next.disabled_reason;
+          delete next.pause_after_run;
+        }
         // A queued run (Run now) is kept; otherwise the next run follows the
         // new schedule. A paused task stays paused.
         if (!isRunNow(job)) next.next_run_at = next.enabled ? new Date(slot).toISOString() : null;
@@ -410,8 +420,7 @@ export function resumeSlot(job, now = Date.now()) {
   if (schedule.kind === "once" && schedule.at <= now) {
     throw new Error("That time has passed. Choose a new time or use Run now.");
   }
-  const lastRun = schedule.kind !== "once" && job.last_run_at ? Date.parse(job.last_run_at) : null;
-  return nextRunAfter(schedule, now, lastRun);
+  return scheduleSlot(schedule, now, job.last_run_at, true);
 }
 
 export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now()) {
@@ -426,7 +435,7 @@ function enabledPlan(id, enabled, now) {
   const found = { job: null };
   const change = (jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
-    const { pause_after_run: _queuedRun, ...rest } = job;
+    const { pause_after_run: _queuedRun, disabled_reason: _reason, ...rest } = job;
     // A second Resume must not postpone a due slot or cancel Run now.
     // If this was a single run of a paused task, leave it on afterwards.
     if (enabled && job.enabled && job.next_run_at) {
@@ -434,7 +443,8 @@ function enabledPlan(id, enabled, now) {
       return found.job;
     }
     const next = enabled ? resumeSlot(job, now) : null;
-    found.job = { ...rest, enabled, next_run_at: next ? new Date(next).toISOString() : null };
+    found.job = { ...rest, enabled, next_run_at: next ? new Date(next).toISOString() : null,
+      ...(!enabled && !isBotJob(job) && { disabled_reason: "paused" }) };
     return found.job;
   });
   return { change, result: foundJob(found, id) };
@@ -466,6 +476,7 @@ function queueRunPlan(id, now) {
     if (job.kind === "outlook") throw new Error("Outlook watches check automatically until their deadline.");
     const slot = new Date(now).toISOString();
     found.job = { ...job, enabled: true, next_run_at: slot, run_now_at: slot, ...(job.enabled ? {} : { pause_after_run: true }) };
+    if (!job.enabled && !isBotJob(job)) found.job.disabled_reason = oneOffRan(job, now) ? "completed" : "paused";
     return found.job;
   });
   return { change, result: foundJob(found, id) };

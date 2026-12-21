@@ -166,26 +166,60 @@ async function writeNewFile(target, bytes, signal) {
 
 // Addresses a page would fetch. The artifact view is offline, so they would
 // not load; the result names them so the page can be made self-contained.
-// Each tag is read once, up to its ">", and every pattern moves forward
-// through the text, so the time stays linear in the page's length.
+// Read each tag once. Quoted values can include ">" or text that looks
+// like another attribute. An unclosed quote consumes the rest of the page.
 const SOURCE_TAGS = new Set(["script", "img", "iframe", "video", "audio", "source", "embed", "input", "track"]);
-const TAG = /<([a-z][a-z0-9-]*)([^>]*)/gi;
-const ADDRESS = String.raw`\s*=\s*(?:["']\s*)?((?:https?:)?\/\/[^"'\s>]+)`;
-const SOURCE_ATTRIBUTE = new RegExp(String.raw`\bsrc${ADDRESS}`, "i");
-const HREF_ATTRIBUTE = new RegExp(String.raw`\bhref${ADDRESS}`, "i");
+const ADDRESS = /^\s*((?:https?:)?\/\/[^"'\s>]+)/i;
 const STYLE_REFERENCES = [/url\(\s*(?:["']\s*)?((?:https?:)?\/\/[^"')\s]+)/gi, /@import\s+["']\s*((?:https?:)?\/\/[^"'\s]+)/gi];
 const MAX_REFERENCES = 50;
 
-export function externalReferences(html) {
-  const sources = [], links = [], styles = [];
-  for (const [, name, attributes] of html.matchAll(TAG)) {
-    const tag = name.toLowerCase();
-    if (SOURCE_TAGS.has(tag)) sources.push(SOURCE_ATTRIBUTE.exec(attributes)?.[1]);
-    else if (tag === "link") links.push(HREF_ATTRIBUTE.exec(attributes)?.[1]);
+function addReference(found, value) {
+  const address = ADDRESS.exec(value)?.[1];
+  if (address && found.size < MAX_REFERENCES) found.add(address.slice(0, 200));
+}
+
+// A candidate URL can itself contain commas (notably a data: image). A
+// trailing comma ends a bare URL, otherwise skip the density/width descriptor.
+function addImageSet(found, value) {
+  const urls = /[^,\s]\S*/g;
+  let match;
+  while (found.size < MAX_REFERENCES && (match = urls.exec(value))) {
+    let end = urls.lastIndex;
+    while (value[end - 1] === ",") end--;
+    addReference(found, value.slice(match.index, end));
+    if (end !== urls.lastIndex) continue;
+    const comma = value.indexOf(",", end);
+    if (comma < 0) break;
+    urls.lastIndex = comma + 1;
   }
-  for (const pattern of STYLE_REFERENCES) for (const match of html.matchAll(pattern)) styles.push(match[1]);
-  const found = new Set();
-  for (const address of [...sources, ...links, ...styles]) if (address && found.size < MAX_REFERENCES) found.add(address.slice(0, 200));
+}
+
+export function externalReferences(html) {
+  const found = new Set(), links = new Set();
+  const tags = /<([a-z][^\s/>]*)/gi;
+  const attributes = />|([^\s/>=]+)(?:\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]*)))?/g;
+  let start;
+  while (found.size < MAX_REFERENCES && (start = tags.exec(html))) {
+    const tag = start[1].toLowerCase();
+    const source = SOURCE_TAGS.has(tag) ? "src" : tag === "link" ? "href" : null;
+    const responsive = tag === "img" || tag === "source" ? "srcset" : tag === "link" ? "imagesrcset" : null;
+    const targets = tag === "link" ? links : found;
+    let attribute, seenSource = false, seenSet = false;
+    attributes.lastIndex = tags.lastIndex;
+    while ((attribute = attributes.exec(html)) && attribute[0] !== ">") {
+      const name = attribute[1].toLowerCase();
+      const value = attribute[2] ?? attribute[3] ?? attribute[4] ?? "";
+      if (!seenSource && name === source) { seenSource = true; addReference(targets, value); }
+      if (!seenSet && name === responsive) { seenSet = true; addImageSet(targets, value); }
+    }
+    if (!attribute) break;
+    tags.lastIndex = attributes.lastIndex;
+  }
+  for (const link of links) if (found.size < MAX_REFERENCES) found.add(link);
+  for (const pattern of STYLE_REFERENCES) for (const match of html.matchAll(pattern)) {
+    if (found.size >= MAX_REFERENCES) break;
+    addReference(found, match[1]);
+  }
   return [...found];
 }
 

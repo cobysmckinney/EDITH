@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { USAGE, versionText } from "../src/cli-usage.js";
+import { POWERSHELL_HOST } from "../src/constants.js";
 import { DATA_DIR_LABEL, dataDir, dataDirLabel } from "../src/data-dir.js";
 import { describeDebugPack, formatDebugPack, parseDebugPackFile, readDebugPackFile, powerShellFacts, PACK_BEGIN, DEBUG_USAGE } from "../src/debug.js";
 import { sanitizeDiagnostic, NAME_FIELDS, NUMBER_FIELDS, ERROR_FIELDS } from "../src/diagnostics.js";
@@ -242,6 +243,13 @@ test("the reader shows the PowerShell edition, its version and which PowerShells
     "PowerShell: could not be started (timeout) (PowerShell 7); pwsh.exe present, powershell.exe present");
   assert.equal(line({ supported_platform: true, version: "5.1.26100.1" }), "PowerShell: 5.1.26100.1");
   assert.equal(line({ supported_platform: false }), undefined);
+});
+
+test("diagnostics use the same resolved PowerShell as the shell tools", async () => {
+  const calls = [];
+  const facts = await powerShellFacts({ run: async path => { calls.push(path); return { stdout: "5.1.0" }; } });
+  assert.equal(facts.edition, POWERSHELL_HOST.edition);
+  assert.deepEqual(calls, POWERSHELL_HOST.installed ? [POWERSHELL_HOST.path] : []);
 });
 
 test("a debug pack starts the resolver's PowerShell by full path and keeps only its version", async () => {

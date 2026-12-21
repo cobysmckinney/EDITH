@@ -22,12 +22,16 @@ export function createCodexClient(signal, { spawnProcess = spawn, resolveCommand
     for (const entry of pending.values()) entry.reject(error);
     pending.clear();
     for (const listener of listeners) listener(null, error);
+    // A broken protocol has already failed every turn. It cannot carry an
+    // interrupt, so release the server even if no further request is made.
+    if (!closed && child.exitCode === null) close();
   }
   function send(message) {
     if (failure) throw failure;
     child.stdin.write(JSON.stringify(message) + '\n');
   }
   function receive(message) {
+    if (failure) return;
     if (message.method && message.id != null) {
       // Runtime-side approvals and tools must never bypass Orion's dispatcher.
       send({ id: message.id, error: { code: -32601, message: 'Use Orion host operations.' } });
@@ -188,6 +192,7 @@ function interruptTurn(client, threadId, turnStart) {
 // (see createCodexSession). Without one, the caller terminates the process.
 async function threadReply(client, input, { model, onText, onReasoning, tuning }, stopped) {
   let unsubscribe, threadId, turnStart = null;
+  let terminal = false, rejected = false;
   const step = promise => orAborted(promise, stopped);
   try {
     const { config: inherited = {} } = await step(client.request('config/read', { includeLayers: false }));
@@ -211,7 +216,9 @@ async function threadReply(client, input, { model, onText, onReasoning, tuning }
       unsubscribe = client.subscribe((event, error) => {
         if (error) return reject(error);
         const p = event.params;
-        if (p?.threadId !== threadId) return;
+        if (p?.threadId !== threadId || terminal) return;
+        if (event.method === 'turn/completed') terminal = true;
+        if (rejected) return; // More deltas can arrive in the same read.
         try {
           if (event.method === 'item/agentMessage/delta' || event.method === 'item/reasoning/summaryTextDelta') {
             if (typeof p.delta !== 'string') throw new Error('Invalid Codex text delta.');
@@ -237,18 +244,18 @@ async function threadReply(client, input, { model, onText, onReasoning, tuning }
             }
             resolve({ text, usage });
           }
-        } catch (failure) { reject(failure); }
+        } catch (failure) { rejected = true; reject(failure); }
       });
     });
-    // Attach a rejection handler before awaiting turn/start (events can race it).
-    completion.catch(() => {});
     turnStart = client.request('turn/start', { threadId,
       input: [{ type: 'text', text: input.text }, ...input.images.map(url => ({ type: 'image', url }))],
       ...(tuning?.reasoningEffort ? { effort: tuning.reasoningEffort } : {}) });
-    await step(turnStart);
-    return await step(completion);
+    // Events can precede the start acknowledgement. A bad stream must fail
+    // promptly even when the id needed to interrupt it has not arrived yet.
+    const [, reply] = await step(Promise.all([turnStart, completion]));
+    return reply;
   } finally {
     unsubscribe?.();
-    if (stopped?.aborted && turnStart) interruptTurn(client, threadId, turnStart);
+    if (!terminal && turnStart && client.usable) interruptTurn(client, threadId, turnStart);
   }
 }

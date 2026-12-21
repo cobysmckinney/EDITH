@@ -715,6 +715,80 @@ test("move_path moves a symlink whose target is gone", () => {
   assert.match(movePathTool({ source, destination }).error, /Source does not exist/);
 });
 
+test("a file created during the undo read wins the destination without losing either file", async t => {
+  const root = folder("move-during-undo");
+  const source = join(root, "source"), destination = join(root, "destination");
+  writeFileSync(source, "original");
+  const read = fs.readSync;
+  let inserted = false;
+  const restore = mockFs(t, "readSync", (...args) => {
+    const count = read(...args);
+    if (!inserted && args[1].subarray(0, count).toString() === "original") {
+      writeFileSync(destination, "someone else's work", { flag: "wx" });
+      inserted = true;
+    }
+    return count;
+  });
+  let result;
+  try {
+    result = await movePathTool({ source, destination }, {
+      signal: new AbortController().signal, actionId: "task:1", conversationId: "sample-chat",
+    });
+  } finally { restore(); }
+  assert.ok(inserted);
+  assert.match(result.error, /already exists/i);
+  assert.equal(readFileSync(source, "utf8"), "original");
+  assert.equal(readFileSync(destination, "utf8"), "someone else's work");
+});
+
+for (const replaced of ["source", "destination"]) {
+  test(`a file move keeps both names if the ${replaced} was replaced after linking`, t => {
+    const root = folder("replaced-during-move");
+    const source = join(root, "source"), destination = join(root, "destination");
+    writeFileSync(source, "original");
+    const link = fs.linkSync;
+    const restore = mockFs(t, "linkSync", (from, to) => {
+      link(from, to);
+      fs.unlinkSync(join(root, replaced));
+      writeFileSync(join(root, replaced), "replacement");
+    });
+    let result;
+    try { result = movePathTool({ source, destination }); } finally { restore(); }
+    assert.match(result.error, /check both locations/i);
+    assert.equal(readFileSync(source, "utf8"), replaced === "source" ? "replacement" : "original");
+    assert.equal(readFileSync(destination, "utf8"), replaced === "destination" ? "replacement" : "original");
+  });
+}
+
+test("a failed source removal rolls back the new link only while both names still match", t => {
+  const root = folder("move-rollback");
+  const source = join(root, "source"), destination = join(root, "destination");
+  writeFileSync(source, "original");
+  const unlink = fs.unlinkSync;
+  const restore = mockFs(t, "unlinkSync", path => {
+    if (path === source) throw new Error("source is busy");
+    unlink(path);
+  });
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restore(); }
+  assert.match(result.error, /source is busy/);
+  assert.equal(readFileSync(source, "utf8"), "original");
+  assert.equal(existsSync(destination), false);
+});
+
+test("a file move on a drive without hard links still uses an exclusive destination", t => {
+  const root = folder("no-move-links");
+  const source = join(root, "source"), destination = join(root, "destination");
+  writeFileSync(source, "original");
+  const restore = mockFs(t, "linkSync", failing("EISDIR"));
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restore(); }
+  assert.equal(result.action, "moved");
+  assert.match(result.note, /hard links unavailable/i);
+  assert.equal(existsSync(source), false);
+  assert.equal(readFileSync(destination, "utf8"), "original");
+});
+
 for (const directory of [false, true]) {
   test(`a cross-volume move leaves a ${directory ? "directory" : "file"} that appeared after the first check alone`, (t) => {
     const root = folder("race-move");
@@ -723,7 +797,7 @@ for (const directory of [false, true]) {
     const other = directory ? join(destination, "owned.txt") : destination;
     if (directory) mkdirSync(source);
     writeFileSync(original, "original");
-    const restore = mockFs(t, "renameSync", () => {
+    const restore = mockFs(t, directory ? "renameSync" : "linkSync", () => {
       if (directory) mkdirSync(destination);
       writeFileSync(other, "someone else's work");
       throw Object.assign(new Error("different volumes"), { code: "EXDEV" });
@@ -740,8 +814,9 @@ for (const directory of [false, true]) {
 // The initial move crosses volumes. A later rename on the destination
 // volume (publishing the finished folder) must still work.
 function crossVolumes(t, source) {
-  const rename = fs.renameSync;
-  return mockFs(t, "renameSync", (from, to) => from === source ? failing("EXDEV")() : rename(from, to));
+  const operation = lstatSync(source).isFile() ? "linkSync" : "renameSync";
+  const move = fs[operation];
+  return mockFs(t, operation, (from, to) => from === source ? failing("EXDEV")() : move(from, to));
 }
 
 for (const failed of [false, true]) {
@@ -904,7 +979,7 @@ test("moving a single file across volumes preserves the file and its modificatio
   writeFileSync(source, "original");
   const modified = new Date("2025-07-01T10:15:00.000Z");
   fs.utimesSync(source, modified, modified);
-  const restore = mockFs(t, "renameSync", failing("EXDEV"));
+  const restore = crossVolumes(t, source);
   let result;
   try { result = movePathTool({ source, destination }); } finally { restore(); }
   assert.equal(result.action, "moved", JSON.stringify(result));
@@ -917,7 +992,7 @@ test("a cross-volume move reports the completed copy when removing the source fa
   const root = folder("locked-source");
   const source = join(root, "source"), destination = join(root, "destination");
   writeFileSync(source, "original");
-  const restoreRename = mockFs(t, "renameSync", failing("EXDEV"));
+  const restoreRename = crossVolumes(t, source);
   const unlink = fs.unlinkSync;
   const restoreUnlink = mockFs(t, "unlinkSync", (path) => {
     if (path === source) throw Object.assign(new Error("in use"), { code: "EBUSY" });

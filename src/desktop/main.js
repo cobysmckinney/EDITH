@@ -859,9 +859,7 @@ function installBrowserHandlers() {
     chatWorking: chatId => chats.busy(chatId),
     // A tab handed back with a note nothing waited for (#848): the note is
     // the user's message in the tab's own chat. Never logged.
-    onHandBackNote: ({ chat, note }) => {
-      chats.handBackNote(chat, note).catch(() => recordDiagnostic('browser_take_over', { kind: 'note_not_posted' }));
-    } });
+    onHandBackNote: ({ chat, note }) => chats.handBackNote(chat, note) });
   browser.attachWindow(window);
   browser.showChat(chats.list().activeChatId);
   setBrowserHost({ run: browser.run, describe: browser.describe, pageSite: browser.pageSite, endRun: browser.endRun });

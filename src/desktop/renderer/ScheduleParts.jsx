@@ -2,6 +2,7 @@
 // schedule controls, the scheduler line and a run in a run list.
 import React, { useState } from 'react';
 import { Briefing } from './Briefing.jsx';
+import { RunReport } from './RunReport.jsx';
 import { MAIN_BOT } from './bot-appearance.js';
 import { Button, ConfirmButton, Field, Toggle, useLoader, useMinute, whenLabel, LineDiff, SettingsLink } from './ui.jsx';
 import { IconButton } from './Icons.jsx';
@@ -53,7 +54,8 @@ export function WhenFields({ form, input, allowManual, schedule, item, preview =
         <input {...input('cron')} maxLength={200} placeholder="0 8 * * 1-5" required />
       </Field>}
     </div>
-    {schedule && (!needsTime || form.time) && <SchedulePreview spec={schedule} item={item} {...preview} />}
+    {(schedule || (kind === 'manual' && item?.runNow)) && (!needsTime || form.time) &&
+      <SchedulePreview spec={schedule} item={item} {...preview} />}
   </>;
 }
 
@@ -175,7 +177,9 @@ export function RunItem({ run, bot = null, owner = bot?.id ?? MAIN_BOT, onOpenSe
       {changed && <span className="tag tag-sage">Notebook changed</span>}
     </button>
     {open && <div className="bot-run-body">
-      {run.report && <div className="report"><Briefing text={run.report} entry={run} owner={owner} /></div>}
+      {run.report && <div className="report">{run.truncated
+        ? <RunReport key={run.reportKey} id={`${owner ?? MAIN_BOT}/${run.reportKey}`} entry={run} owner={owner} />
+        : <Briefing text={run.report} entry={run} owner={owner} />}</div>}
       {refused && <p className="row-text">{refused}</p>}
       {errors.length > 0 && <div className="bot-run-errors"><h4>Errors</h4><ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
       {changed && (changes

@@ -383,9 +383,12 @@ export function createMarkerReader(stream) {
       const marker = `${END_MARKER}${target.id}:`;
       const at = rest.indexOf(marker);
       if (at < 0) {
-        const keep = Math.min(rest.length, marker.length - 1);
-        if (rest.length > keep) target.onText(rest.slice(0, rest.length - keep));
-        carry = rest.slice(rest.length - keep);
+        let cut = Math.max(0, rest.length - (marker.length - 1));
+        // The spool encodes each chunk separately. A supplementary character
+        // straddling the retained suffix must reach it in one piece.
+        if (cut && rest.codePointAt(cut - 1) > 0xffff) cut--;
+        if (cut) target.onText(rest.slice(0, cut));
+        carry = rest.slice(cut);
         return;
       }
       if (at > 0) target.onText(rest.slice(0, at));

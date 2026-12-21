@@ -4,16 +4,17 @@
 // unused for 60 days are flagged. In auto mode merges and archival are
 // applied (history kept, nothing deleted); in suggest mode they are queued
 // for review.
+import { setImmediate as yieldToHost } from "node:timers/promises";
 import { archiveSkill, readSkillFile, skillMatches, skillSnapshot, lastActivity, SKILL_FILE_NAME } from "./skill-store.js";
 import { extractJson } from "./reflect.js";
 import { applyMerge } from "./apply.js";
-import { queueSuggestion } from "./state.js";
+import { curatorOffset, setCuratorOffset, queueSuggestion } from "./state.js";
 import { redactText } from "./redact.js";
 import { LEARNED_NAME } from "./safety.js";
 import { SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS, MAX_SKILL_CHARS } from "./skill-file.js";
 
 export const UNUSED_DAYS = 60;
-const MAX_SKILLS = 40;
+const MAX_MERGE_CANDIDATES = 40;
 const MAX_MERGES = 5;
 // How much of each skill the first call is shown: enough to tell which
 // describe the same procedure, never enough to write a merge from.
@@ -37,7 +38,17 @@ export function learnedSkillRecords(skills) {
     const file = readSkillFile(skill.name);
     return file?.meta?.origin === "learned" && !file.meta.source
       ? { name: skill.name, description: file.meta.description, meta: file.meta, body: file.body, path: file.path } : null;
-  }).filter(Boolean).slice(0, MAX_SKILLS);
+  }).filter(Boolean);
+}
+
+// Rotate only the bounded comparison, never the inactivity check. Overlap
+// adjacent groups so a fixed page boundary does not keep neighbors apart.
+function mergeCandidates(records) {
+  if (records.length <= MAX_MERGE_CANDIDATES) return { candidates: records };
+  const sorted = records.toSorted((a, b) => a.name.localeCompare(b.name));
+  const start = curatorOffset() % sorted.length;
+  const candidates = Array.from({ length: MAX_MERGE_CANDIDATES }, (_, i) => sorted[(start + i) % sorted.length]);
+  return { candidates, next: (start + candidates.length - 1) % sorted.length };
 }
 
 export function unusedSkills(records, now = Date.now()) {
@@ -155,60 +166,86 @@ async function writeMerge(group, callModel, signal) {
 
 // callModel(prompt, signal) -> { text }. Returns a summary of what happened.
 export async function runCurator({ skills, callModel, signal, mode = "auto", readMode = () => mode, now = Date.now() }) {
+  signal?.throwIfAborted();
   const records = learnedSkillRecords(skills);
   const unused = unusedSkills(records, now);
-  // Learning can be turned off or switched to suggestions while the model
-  // is answering. Re-check before another call, merge or archive.
-  let currentMode = mode;
-  let groups = [];
-  if (records.length >= 2 && mode !== "off") {
-    const reply = await callModel(curatorPrompt(records), signal);
-    signal?.throwIfAborted?.();
-    currentMode = readMode();
-    groups = parseCuratorReply(reply?.text, records.map((record) => record.name));
-  }
+  const byName = new Map(records.map(record => [record.name, record]));
   const results = { merged: [], archived: [], suggested: 0, rejected: 0, unused: [] };
+  // A change of settings can narrow the original permission, even on a
+  // pass with no model call. Never promote a suggestions-only pass to auto.
+  let permitted = mode;
+  function currentMode() {
+    signal?.throwIfAborted();
+    if (permitted === "off") return permitted;
+    const latest = readMode();
+    signal?.throwIfAborted();
+    if (latest !== "auto") permitted = latest === "suggest" ? "suggest" : "off";
+    return permitted;
+  }
+  function suggest(change) {
+    if (queueSuggestion(change, { ifRoom: true })) results.suggested++;
+    else results.deferred = (results.deferred ?? 0) + 1;
+  }
+  let groups = [];
+  if (records.length >= 2 && currentMode() !== "off") {
+    const { candidates, next } = mergeCandidates(records);
+    const reply = await callModel(curatorPrompt(candidates), signal);
+    if (currentMode() !== "off") {
+      groups = parseCuratorReply(reply?.text, candidates.map(record => record.name));
+      if (next !== undefined) {
+        results.compared = candidates.length;
+        setCuratorOffset(next);
+      }
+    }
+  }
   const held = new Set();
   for (const group of groups) {
-    if (currentMode === "off") break;
+    if (currentMode() === "off") break;
     const written = await writeMerge(group, callModel, signal);
-    currentMode = readMode();
-    if (currentMode === "off") break;
+    const permission = currentMode();
+    if (permission === "off") break;
     if (!written.held) continue;
     [group.into, ...group.from].forEach((name) => held.add(name));
     if (!written.merge) { results.rejected++; continue; }
     // A merge written from part of the text is the user's to check.
-    if (currentMode === "suggest" || !written.complete) { queueSuggestion({ kind: "merge", ...written.merge }); results.suggested++; continue; }
+    if (permission === "suggest" || !written.complete) { suggest({ kind: "merge", ...written.merge }); continue; }
     const result = applyMerge(written.merge);
     if (result.status === "applied") {
       results.merged.push(`${group.from.join(", ")} -> ${group.into}`);
       if (result.warning) (results.warnings ??= []).push(result.warning);
     } else results.rejected++;
   }
-  for (const name of unused.filter((name) => !held.has(name))) {
-    const before = records.find((record) => record.name === name);
+  for (const name of unused) {
+    if (held.has(name)) continue;
+    // Let a Stop reach us even when every step of this pass uses local files.
+    await yieldToHost();
+    const permission = currentMode();
+    if (permission === "off") break;
+    const before = byName.get(name);
     const stillUnused = (current) => sameProcedure(before, current) && unusedSkills([current], now).length > 0;
     if (!stillUnused(readSkillFile(name))) continue;
     results.unused.push(name);
-    if (currentMode === "suggest") {
-      queueSuggestion({ kind: "archive", name, expected: skillSnapshot(before), lastUsed: before.meta.last_used ?? "",
+    if (permission === "suggest") {
+      suggest({ kind: "archive", name, expected: skillSnapshot(before), lastUsed: before.meta.last_used ?? "",
         reason: `Not used for ${UNUSED_DAYS} days.` });
-      results.suggested++;
       continue;
     }
-    if (currentMode === "auto" && archiveSkill(name, { when: stillUnused }).action === "archived") results.archived.push(name);
+    if (archiveSkill(name, { when: file => stillUnused(file) && currentMode() === "auto" }).action === "archived") results.archived.push(name);
   }
-  results.text = curatorSummary(results, records.length);
+  results.text = curatorSummary(results, records.length, permitted);
   return results;
 }
 
-function curatorSummary(results, total) {
+function curatorSummary(results, total, mode) {
   const parts = [`Reviewed ${total} learned ${total === 1 ? "skill" : "skills"}.`];
+  if (results.compared) parts.push(`Compared ${results.compared} of ${total} for duplicates. The next pass continues with another group.`);
+  if (results.deferred) parts.push(`Skipped ${results.deferred} suggestions already pending or beyond the queue limit.`);
   if (results.merged.length) parts.push(`Merged: ${results.merged.join("; ")}.`);
   if (results.warnings) parts.push(...results.warnings);
   if (results.archived.length) parts.push(`Archived (unused ${UNUSED_DAYS} days): ${results.archived.join(", ")}.`);
   if (results.suggested) parts.push(`${results.suggested} ${results.suggested === 1 ? "change" : "changes"} queued for review on the Skills page.`);
   if (results.rejected) parts.push(`${results.rejected} proposed ${results.rejected === 1 ? "merge was" : "merges were"} rejected by the safety checks.`);
-  if (!results.merged.length && !results.archived.length && !results.suggested) parts.push(results.unused.length ? `Unused: ${results.unused.join(", ")}.` : "Nothing to change.");
+  if (mode === "off") parts.push("Learning is off.");
+  else if (!results.merged.length && !results.archived.length && !results.suggested) parts.push(results.unused.length ? `Unused: ${results.unused.join(", ")}.` : "Nothing to change.");
   return parts.join(" ");
 }

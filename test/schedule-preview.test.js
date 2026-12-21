@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { upcomingRuns, clockChangeAt, NETWORK_WAIT_MINUTES, PREVIEW_RUNS } from '../src/schedule-preview.js';
 import { parseSchedule } from '../src/schedule-spec.js';
-import { previewTimes, previewFacts, previewStateText, accountText, CLOCK_NOTES } from '../src/desktop/renderer/schedule-preview-view.js';
+import { previewTimes, previewFacts, previewStateText, accountText, CLOCK_NOTES, CLOCK_RULES } from '../src/desktop/renderer/schedule-preview-view.js';
 
 const local = (...parts) => new Date(...parts).getTime();
 const hours = (runs) => runs.map(({ at }) => { const date = new Date(at); return `${date.getMonth() + 1}/${date.getDate()} ${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`; });
@@ -56,6 +56,37 @@ test('clock changes: a skipped time, a repeated time, an interval that moves and
   assert.equal(interval[0].clock, 'shifted');
   // Every hour runs in both passes of the repeated hour; neither is a note.
   assert.equal(clockChangeAt(parseSchedule('0 * * * *'), local(2027, 10, 7, 1, 0), local(2027, 10, 7, 0, 0)), null);
+  const hourly = previewTimes('0 * * * *', null, local(2027, 10, 7, 0, 30)).runs;
+  assert.deepEqual(hours(hourly), ['11/7 1:00', '11/7 1:00', '11/7 2:00']);
+  assert.equal(hourly[1].at - hourly[0].at, 3_600_000);
+  assert.match(CLOCK_RULES, /fixed time runs only the first time.*\* in the hour field run in both/);
+});
+
+test('cron previews space actual starts across catch-up, small polling delays and a skipped hour', () => {
+  const now = local(2027, 0, 4, 12, 4, 45);
+  const first = local(2027, 0, 4, 12, 0);
+  const cron = '*/5 * * * *';
+  assert.deepEqual(hours(upcomingRuns(cron, { now, first })), ['1/4 12:00', '1/4 12:10', '1/4 12:15']);
+  const late = first + 15_000;
+  assert.equal(upcomingRuns(cron, { now: late, first })[1].at, late + 300_000);
+  const gap = upcomingRuns('1 2,3 * * *', { now: local(2027, 2, 14, 1, 58) });
+  assert.deepEqual(hours(gap), ['3/14 3:00', '3/15 2:01', '3/15 3:01']);
+});
+
+test('preview identifies a pending manual run, including one on a paused task or before a future one-off', () => {
+  const now = local(2027, 0, 4, 12, 4, 45);
+  const first = local(2027, 0, 4, 12, 0);
+  const item = { enabled: true, schedule: 'every 1h', nextRunAt: new Date(first).toISOString(), runNow: true };
+  const once = previewTimes('at 2027-01-05 15:00', item, now);
+  assert.deepEqual(hours(once.runs), ['1/4 12:00', '1/5 15:00']);
+  assert.match(once.runs[0].text, /Run now queued/);
+  assert.deepEqual(previewTimes(null, item, now).runs, [once.runs[0]], 'switching a mission to On demand keeps Run now visible');
+  const paused = previewTimes('every 2h', { ...item, pauseAfterRun: true }, now);
+  assert.equal(paused.runs.length, 1);
+  assert.match(paused.runs[0].note, /stays paused/);
+  assert.match(previewTimes('at 2027-01-01 15:00', item, now).error, /future/);
+  assert.match(previewStateText({ item: { enabled: false, completedOneOff: true, schedule: 'at 2027-01-01 15:00' },
+    spec: 'every 1h' }), /turns this completed task back on/);
 });
 
 test('the editor keeps an existing slot and explains a schedule that cannot run', () => {

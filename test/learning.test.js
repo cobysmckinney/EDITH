@@ -754,6 +754,74 @@ test("a saved merge reports an archive failure without reoffering a merge that a
   assert.ok(readSkillFile("printer-check"));
 });
 
+test("the curator checks cancellation and learning mode even with one unused skill and no model call", async () => {
+  const name = "unused-skill";
+  applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto", skills: [] });
+  const pass = { skills: readUserSkills(), now: Date.now() + 90 * 86_400_000, callModel: () => assert.fail("only one skill") };
+  for (const mode of ["auto", "suggest"]) {
+    await assert.rejects(runCurator({ ...pass, mode, signal: AbortSignal.abort() }), { name: "AbortError" });
+    const stop = new AbortController();
+    const waiting = runCurator({ ...pass, mode, signal: stop.signal });
+    stop.abort();
+    await assert.rejects(waiting, { name: "AbortError" });
+    const disabled = await runCurator({ ...pass, mode, readMode: () => "off" });
+    assert.match(disabled.text, /Learning is off/);
+    assert.deepEqual(disabled.archived, []);
+    assert.ok(readSkillFile(name));
+    assert.deepEqual(listSuggestions(), []);
+  }
+  const suggested = await runCurator({ ...pass, mode: "auto", readMode: () => "suggest" });
+  assert.equal(suggested.suggested, 1);
+  assert.ok(readSkillFile(name));
+  assert.equal(listSuggestions()[0].name, name);
+});
+
+test("curation checks all unused skills and rotates bounded comparisons without touching sourced skills", async () => {
+  const { saveSkillText } = await import("../src/learning/skill-store.js");
+  for (let index = 0; index < 42; index++) {
+    const name = "sample-" + String(index).padStart(2, "0");
+    saveSkillText({ name, description: "Local checklist.", body: "Check the schedule." });
+  }
+  saveSkillText({ name: "source-notes", source: "report.txt", description: "My notes.", body: "Source material." });
+  const old = new Date(Date.now() - 90 * 86_400_000).toISOString();
+  for (const name of ["sample-41", "source-notes"]) {
+    const file = readSkillFile(name);
+    writeFileSync(file.path, file.raw.replace(/created: .*/, `created: ${old}`).replace(/updated: .*/, `updated: ${old}`));
+  }
+  const model = curatorModel({ merges: [{ into: "sample-00", from: ["sample-41"] }] });
+  const first = await runCurator({ skills: readUserSkills(), callModel: model.callModel });
+  assert.equal(model.prompts.length, 1, "a name outside this comparison cannot be merged");
+  assert.deepEqual(first.archived, ["sample-41"]);
+  assert.match(first.text, /Reviewed 42 learned skills.*Compared 40 of 42/);
+  assert.ok(readSkillFile("source-notes"));
+  const again = curatorModel({ merges: [] });
+  await runCurator({ skills: readUserSkills(), callModel: again.callModel });
+  assert.match(again.prompts[0], /### sample-40/);
+  for (const prompt of [model.prompts[0], again.prompts[0]]) {
+    assert.equal(prompt.match(/^### /gm).length, 40);
+    assert.doesNotMatch(prompt, /source-notes/);
+  }
+});
+
+test("a large review in suggestion mode leaves pending work in the bounded queue", async () => {
+  const { queueSuggestion, MAX_SUGGESTIONS } = await import("../src/learning/state.js");
+  const { saveSkillText } = await import("../src/learning/skill-store.js");
+  const pending = queueSuggestion({ kind: "memory", memory: "Keep this decision." });
+  for (let i = 0; i <= MAX_SUGGESTIONS; i++) {
+    saveSkillText({ name: "aging-" + i, description: "Old checklist.", body: "Check the schedule." });
+  }
+  const pass = { skills: readUserSkills(), mode: "suggest", now: Date.now() + 90 * 86_400_000,
+    callModel: async () => ({ text: '{"merges":[]}' }) };
+  const result = await runCurator(pass);
+  assert.equal(result.suggested, MAX_SUGGESTIONS - 1);
+  assert.equal(result.deferred, 2);
+  const queue = listSuggestions();
+  assert.equal(queue[0].id, pending.id);
+  assert.equal(queue.length, MAX_SUGGESTIONS);
+  assert.equal((await runCurator(pass)).suggested, 0);
+  assert.deepEqual(listSuggestions(), queue);
+});
+
 test("a suggested archive leaves a corrected or recently used skill active", async () => {
   const name = "old-report";
   applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto", skills: [] });

@@ -1,7 +1,7 @@
 import {
   readFileSync, readdirSync, existsSync, statSync, lstatSync,
   rmdirSync, mkdirSync, mkdtempSync, renameSync, cpSync, copyFileSync, readlinkSync, symlinkSync,
-  chmodSync, utimesSync, constants as fsConstants,
+  chmodSync, utimesSync, linkSync, unlinkSync, constants as fsConstants,
 } from "node:fs";
 import { copyFile, cp, link, mkdtemp, readdir, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -548,21 +548,58 @@ export function movePathTool(args = {}, context = {}) {
 
   try {
     // lstat: a link whose target is gone is still an entry, to move or to find in the way.
-    if (!lstatSync(source, { throwIfNoEntry: false })) return { source, destination, error: `Source does not exist: ${source}` };
-    if (lstatSync(destination, { throwIfNoEntry: false }) && !isCaseOnlyRename(source, destination)) {
+    const entry = lstatSync(source, { throwIfNoEntry: false, bigint: true });
+    if (!entry) return { source, destination, error: `Source does not exist: ${source}` };
+    const existing = lstatSync(destination, { throwIfNoEntry: false });
+    if (existing && !isCaseOnlyRename(source, destination)) {
       return { source, destination, error: `Destination already exists: ${destination}. Orion never overwrites on move.` };
     }
     const change = signal && beforeFileChange(context, source);
-    try {
-      renameSync(source, destination);
-    } catch (err) {
-      if (err.code !== "EXDEV") throw err;
-      return copyThenRemove(source, destination, signal);
+    if (signal?.aborted) return { source, destination, error: "Move cancelled. Nothing was moved." };
+    if (!existing && entry.isFile()) {
+      try { linkSync(source, destination); }
+      catch (err) {
+        if (err.code === "EEXIST") return { source, destination, error: `Destination already exists: ${destination}. Orion never overwrites on move.` };
+        // FAT volumes and some shares cannot create hard links. The copy
+        // path also creates the file exclusively, even on the same drive.
+        if (!["EXDEV", "ENOTSUP", "ENOSYS", "EISDIR", "EPERM", "UNKNOWN"].includes(err.code)) throw err;
+        if (!sameMoveFile(source, entry)) throw new Error("The source changed before the copy. Nothing moved.");
+        return copyThenRemove(source, destination, signal, err.code === "EXDEV");
+      }
+      finishLinkedMove(source, destination, entry);
+    } else {
+      // Keep native rename semantics for folders, links and a change in
+      // spelling of the same directory entry.
+      try { renameSync(source, destination); }
+      catch (err) {
+        if (err.code !== "EXDEV") throw err;
+        return copyThenRemove(source, destination, signal);
+      }
     }
     const result = { source, destination, action: "moved" };
     return change ? rememberFileChange(change, result) : result;
   } catch (err) {
     return { source, destination, error: err.message };
+  }
+}
+
+function sameMoveFile(path, entry) {
+  const current = lstatSync(path, { bigint: true });
+  return current.isFile() && current.dev === entry.dev && current.ino === entry.ino;
+}
+
+// A rename can overwrite a file created while undo was reading the source.
+// The exclusive link claimed the destination. Only drop the original name
+// if both names still identify the file we started with.
+function finishLinkedMove(source, destination, entry) {
+  const linked = () => entry.ino && sameMoveFile(destination, entry) && sameMoveFile(source, entry);
+  try {
+    if (!linked()) throw new Error("A file changed during the move.");
+    unlinkSync(source);
+  } catch (error) {
+    // Undo only the link we made, and only while the original still exists.
+    try { if (linked()) unlinkSync(destination); } catch { /* Check both locations. */ }
+    throw new Error(`Could not finish moving the file. Check both locations before retrying. ${error.message}`);
   }
 }
 
@@ -595,20 +632,22 @@ function publishFolder(staging, destination, mode) {
 const COPY_TREE_OPTIONS = Object.freeze({ recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true });
 const COPY_CLEANUP = { maxRetries: 4, retryDelay: 50 };
 
-function finishMove(source, destination, unchanged) {
+function finishMove(source, destination, unchanged, crossVolume) {
   if (!unchanged) {
     return { source, destination, error: `Copied to ${destination}, but the source changed or could not be checked during the copy. The source was not removed. Check both locations before retrying.` };
   }
   try { removeTreeSync(source); }
   catch (err) { return { source, destination, error: `Copied to ${destination} but could not finish removing the source: ${err.message}` }; }
-  return { source, destination, action: "moved", note: "Moved across volumes by copying and then deleting the source." };
+  const note = crossVolume ? "Moved across volumes by copying and then deleting the source."
+    : "Hard links unavailable. Moved by copying and then deleting the source.";
+  return { source, destination, action: "moved", note };
 }
 
-function copyThenRemove(source, destination, signal) {
+function copyThenRemove(source, destination, signal, crossVolume = true) {
   const before = moveSourceRevision(source);
   let staging;
   const failed = (err) => {
-    const reason = signal?.aborted ? "Move cancelled." : `Cross-volume move failed while copying: ${err.message}`;
+    const reason = signal?.aborted ? "Move cancelled." : `${crossVolume ? "Cross-volume move" : "Move"} failed while copying: ${err.message}`;
     if (staging) {
       try { removeTreeSync(staging, COPY_CLEANUP); }
       catch { return { source, destination, error: `${reason} The source was not changed. A partial copy may remain at ${staging}.` }; }
@@ -640,7 +679,7 @@ function copyThenRemove(source, destination, signal) {
       if (staging) publishFolder(staging, destination, stats.mode);
       // Finish in the same turn as the check, without an await between
       // publication and removal. Removal failures are returned as results.
-      return finishMove(source, destination, unchanged);
+      return finishMove(source, destination, unchanged, crossVolume);
     };
     if (!staging) return publish();
     if (signal) return retryBusyFile(publish, signal).catch(failed);

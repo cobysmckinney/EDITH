@@ -20,7 +20,9 @@ export const PROCESS_LANE = Object.freeze([
   "installer-update.test.js",
   "key-store.test.js",
   "launch.test.js",
+  "launcher-modes.test.js",
   "linked-kill-recovery.test.js",
+  "notify.test.js",
   "powershell-json.test.js",
   "powershell-reply.test.js",
   "powershell-run.test.js",
@@ -55,5 +57,5 @@ export const POWERSHELL_LANE = Object.freeze([
   "powershell-reply.test.js", "script-check.test.js", "elevation.test.js", "health.test.js",
   "remote-hosts.test.js", "windows-system.test.js", "elevated-temp.test.js",
   "launch.test.js", "uninstall.test.js", "update-elevate.test.js", "install-shortcut.test.js",
-  "installer-update.test.js", "site.test.js",
+  "installer-update.test.js", "site.test.js", "launcher-modes.test.js", "notify.test.js",
 ]);

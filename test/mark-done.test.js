@@ -164,6 +164,25 @@ test("an update during the final mark_done yield reports the exhausted budget", 
   agent.quit();
 });
 
+test("a saved update retires an earlier completion signal but permits a fresh one", async () => {
+  writeFileSync(CONFIG_PATH, baseConfig + "MAX_TOOL_ROUNDS=2\n");
+  for (const renewed of [false, true]) {
+    const { agent, ui } = await agentWith([
+      calls(null, toolCall("update_plan", { items: [{ text: "Check", status: "done" }] }), toolCall(MARK_DONE_NAME)),
+      async () => {
+        await agent.submit("/update Check the other file too");
+        return final("Checked the first file.");
+      },
+      renewed ? doneReply("Both checked.") : final("I have not checked the other file."),
+    ]);
+    try {
+      await agent.submit("Check the first file");
+      assert.ok(agent.conversation.some(m => m.role === "user" && m.content === "Check the other file too"));
+      assert.deepEqual(endRuns(ui), renewed ? [["Finished", { done: true }]] : [["Partial", {}]]);
+    } finally { await agent.quit(); }
+  }
+});
+
 test("waiting on the user after the signal drops it", async () => {
   const { agent, ui } = await agentWith([calls(null, toolCall(MARK_DONE_NAME)), calls(null, toolCall("ask_user", { question: "Anything else?" })), final("Ok.")]);
   await agent.submit("Do it");

@@ -125,6 +125,22 @@ function skippedSlotBefore(schedule, date) {
   return false;
 }
 
+// On resume, intervals count from the previous start. Editing an active
+// interval starts a new period. A cron keeps its minimum gap in both cases.
+export function scheduleSlot(spec, now, lastRunAt, resuming = false) {
+  const schedule = typeof spec === "string" ? parseSchedule(spec) : spec;
+  const last = Date.parse(lastRunAt ?? "");
+  const useLast = schedule.kind === "cron" || (resuming && schedule.kind === "interval");
+  return nextRunAfter(schedule, now, useLast && Number.isFinite(last) ? last : null);
+}
+
+// Run now can start immediately and does not consume a future one-off.
+// The automatic slot after it still observes the minimum spacing.
+export function slotAfterStart(spec, started, manual = false) {
+  const schedule = typeof spec === "string" ? parseSchedule(spec) : spec;
+  return nextRunAfter(schedule, started, manual && schedule.kind === "once" ? null : started);
+}
+
 // The first run strictly after `after` (a timestamp), or null if none.
 export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
   const schedule = typeof scheduleText === "string" ? parseSchedule(scheduleText) : scheduleText;
@@ -133,6 +149,16 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
     const base = lastRun ?? after;
     return Math.max(base + schedule.minutes * 60_000, after + 60_000);
   }
+  // A delayed catch-up or a skipped hour can bring nominally distant
+  // slots together. Skip earlier minutes, but keep a qualifying minute
+  // when the last poll was a few seconds late (e.g. 12:00:15 → 12:05:15).
+  const earliest = Number.isFinite(lastRun) ? lastRun + MIN_INTERVAL_MINUTES * 60_000 : after;
+  const searchFrom = Math.max(after, Math.floor(earliest / 60_000) * 60_000 - 1);
+  const slot = nextCron(schedule, searchFrom);
+  return slot === null ? null : Math.max(slot, earliest);
+}
+
+function nextCron(schedule, after) {
   // A wildcard hour runs in both passes of the hour a clock change repeats
   // (fall back), so its minutes are counted on the clock, 60 seconds apart.
   // Setting local fields there would land on the first pass only and lose
@@ -143,7 +169,7 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
   const limit = after + 4 * 366 * 86_400_000;
   // Setting local fields during the hour a clock change repeats picks its
   // first pass, which can lie before `after`. A slot is never in the past.
-  const laterThan = (found) => (found > after ? found : nextRunAfter(schedule, after + 60_000, lastRun));
+  const laterThan = (found) => (found > after ? found : nextCron(schedule, after + 60_000));
   while (date.getTime() < limit) {
     if (!schedule.month.values.has(date.getMonth() + 1)) {
       date.setMonth(date.getMonth() + 1, 1); date.setHours(0, 0, 0, 0); continue;

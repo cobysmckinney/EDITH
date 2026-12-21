@@ -36,11 +36,11 @@ async function until(condition, label = "condition", timeoutMs = 10_000) {
 const typed = (content) => content.split(/\[User message[^\]]*\]\n/).at(-1).split("\n\nORION TURN CONTEXT")[0];
 const usersIn = (messages) => messages.filter((message) => message.role === "user" && typeof message.content === "string").map((message) => typed(message.content));
 
-async function managerWith(reply, tools = []) {
+async function managerWith(reply, tools = [], now = Date.now) {
   const events = [];
   const requests = [];
   const manager = createChatManager({
-    createAgent, send: (event) => events.push(event),
+    createAgent, now, send: (event) => events.push(event),
     agentDependencies: { executeLlmCall: (messages, _onText, signal) => { requests.push(messages); return reply(messages, signal); }, loadCustomTools: async () => tools },
   });
   const first = manager.start();
@@ -105,6 +105,31 @@ test("an idle chat shows a handed-back note queued as the user's message and sen
     assert.equal(MAX_HELD_NOTE_CHARS, MAX_HAND_BACK_NOTE_CHARS, "the panel's limit");
     const logged = JSON.stringify(diagnosticEvents());
     for (const text of ["afternoon slot", "saved the form", "old conversation"]) assert.equal(logged.includes(text), false, "never in diagnostics");
+  } finally { await manager.quitAll({ timeoutMs: 2000 }); }
+});
+
+test("a full queue rejects the extra note and holds the chat open until all accepted notes are sent", async () => {
+  let clock = Date.now();
+  const week = 7 * 86_400_000;
+  const { manager, first, events, requests } = await managerWith(async () => final("Noted."), [], () => clock);
+  try {
+    await manager.submit(first, "Start here").done;
+    const { id: other } = manager.create();
+    await manager.whenStarted(other);
+    clock += 2 * week;
+    const notes = Array.from({ length: 5 }, (_, i) => `My note ${i + 1}`);
+    for (const note of notes) assert.equal(await manager.handBackNote(first, note), "next-message");
+    assert.equal(manager.list().chats.find(chat => chat.id === first).lastActivity, clock);
+    await assert.rejects(manager.handBackNote(first, "My extra note"), /queue is full/);
+    assert.equal(followUps(events, first).at(-1).text, notes.join("\n\n"));
+    clock += 2 * week;
+    assert.deepEqual(manager.autoDone(7), []);
+    manager.activate(first);
+    await manager.submit(first, "Continue").done;
+    assert.equal(usersIn(requests.at(-1)).at(-1).trim(), [...notes, "Continue"].join("\n\n"));
+    manager.activate(other);
+    clock += 2 * week;
+    assert.deepEqual(manager.autoDone(7), [first]);
   } finally { await manager.quitAll({ timeoutMs: 2000 }); }
 });
 

@@ -80,7 +80,7 @@ test("a note handed back while no operation waited there goes into the tab's own
   try {
     const opened = await browser.run("open", { url: "https://contoso.example/pricing" }, chat);
     browser.user.takeOver(opened.tab);
-    browser.user.handBack(opened.tab, ` ${NOTE}\n`);
+    await browser.user.handBack(opened.tab, ` ${NOTE}\n`);
     assert.deepEqual(posted, [{ chat: "chat-a", tab: opened.tab, note: NOTE }], "one plain line, to the tab's chat");
     // It is the chat's message now: no browser result carries it as well.
     assert.equal((await browser.run("tabs", {}, chat)).taken_over, undefined);
@@ -90,7 +90,7 @@ test("a note handed back while no operation waited there goes into the tab's own
     browser.showChat("chat-b");
     const other = await browser.run("open", { url: "https://b.example/" }, { chat: "chat-b" });
     browser.user.takeOver(other.tab);
-    browser.user.handBack(other.tab, "for chat b only");
+    await browser.user.handBack(other.tab, "for chat b only");
     assert.deepEqual(posted.at(-1), { chat: "chat-b", tab: other.tab, note: "for chat b only" });
     assert.equal((await browser.run("tabs", {}, chat)).taken_over, undefined);
     browser.showChat("chat-a");
@@ -108,14 +108,34 @@ test("a note handed back while no operation waited there goes into the tab's own
     browser.user.handBack(opened.tab, "");
     assert.equal(posted.length, 2);
 
-    // A chat that cannot take it does not break the hand-back, and nothing logs the text.
+    // A rejected note keeps the tab and draft with the user, who can retry without it.
     browser.user.takeOver(opened.tab);
-    assert.equal(browser.user.handBack(opened.tab, "lost in a closed chat"), true);
+    await assert.rejects(browser.user.handBack(opened.tab, "lost in a closed chat"), /Could not deliver/);
+    assert.ok(tabOf(browser, opened.tab).takenOver);
+    assert.equal(browser.user.handBack(opened.tab), true);
     assert.equal(tabOf(browser, opened.tab).takenOver, null);
     assert.equal(posted.length, 2);
     assert.equal((await browser.run("tabs", {}, chat)).taken_over, undefined, "and not kept for a result either");
     const logged = JSON.stringify(diagnosticEvents());
     for (const text of [NOTE, "for chat b only", "lost in a closed chat"]) assert.equal(logged.includes(text), false, "never in diagnostics");
+  } finally { browser.dispose(); }
+});
+
+test("hand-back waits for chat acceptance and a full queue leaves the tab with the user", { skip }, async () => {
+  const pending = Promise.withResolvers();
+  const browser = manager("take-over-queue", { onHandBackNote: () => pending.promise });
+  try {
+    const { tab } = await browser.run("open", { url: "https://example.org/" }, chat);
+    browser.user.takeOver(tab);
+    const handing = browser.user.handBack(tab, NOTE);
+    assert.ok(tabOf(browser, tab).takenOver);
+    assert.throws(() => browser.user.handBack(tab), /being delivered/);
+    pending.reject(Object.assign(new Error("The browser note queue is full."), { code: "NOTE_QUEUE_FULL" }));
+    await assert.rejects(handing, /queue is full/);
+    assert.ok(tabOf(browser, tab).takenOver);
+    assert.equal(browser.user.handBack(tab), true);
+    assert.equal(tabOf(browser, tab).takenOver, null);
+    assert.equal(JSON.stringify(diagnosticEvents()).includes(NOTE), false);
   } finally { browser.dispose(); }
 });
 

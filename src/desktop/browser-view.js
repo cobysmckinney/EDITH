@@ -1077,6 +1077,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       const text = handBackNote(note);
       const tab = userTab(id, { wake: false });
       if (!tab.takenOver) return false;
+      if (tab.takenOver.posting) throw new Error("This note is still being delivered.");
+      if (text && !tab.takenOver.waiters.size && !tab.run && tab.scope.startsWith("chat:")) return postNote(tab, text);
       endTakeOver(tab, "handed_back", text);
       return true;
     },
@@ -1306,23 +1308,30 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // --- Take over and hand back (#848) ----------------------------------------
 
   // Ends a take-over: every operation waiting there learns how (outcome
-  // "handed_back", "closed", "window_closed"). A note nobody waited for goes
-  // into the tab's own chat as the user's message, and nowhere else.
+  // "handed_back", "closed", "window_closed").
   function endTakeOver(tab, outcome, note = "") {
     const takeOver = tab.takenOver;
     if (!takeOver) return;
     tab.takenOver = null;
     recordDiagnostic("browser_take_over", { kind: outcome, count: takeOver.waiters.size });
     if (takeOver.waiters.size) for (const waiter of takeOver.waiters) waiter(outcome, note);
-    else if (note && outcome === "handed_back" && !tab.run && tab.scope.startsWith("chat:")) postNote(tab, note);
     if (!disposed) publish();
   }
 
-  // The chat's own listener must not break the hand-back; a note it could
-  // not take is not kept anywhere else (and never logged).
-  function postNote(tab, note) {
-    try { onHandBackNote({ chat: tab.scope.slice(5), tab: tab.id, note }); }
-    catch { recordDiagnostic("browser_take_over", { kind: "note_not_posted" }); }
+  // Keep the tab and the user's draft until the chat accepts the note.
+  // A browser operation arriving meanwhile must not receive another copy.
+  async function postNote(tab, note) {
+    const takeOver = tab.takenOver;
+    takeOver.posting = true;
+    try {
+      await onHandBackNote({ chat: tab.scope.slice(5), tab: tab.id, note });
+    } catch (error) {
+      recordDiagnostic("browser_take_over", { kind: "note_not_posted" });
+      if (error?.code === "NOTE_QUEUE_FULL") throw error;
+      throw new Error("Could not deliver this note to the chat. Try again or hand back without a note.");
+    } finally { takeOver.posting = false; }
+    if (tab.takenOver === takeOver) endTakeOver(tab, "handed_back");
+    return true;
   }
 
   // A note as Orion is given it: one plain paragraph, at most MAX_HAND_BACK_NOTE_CHARS.

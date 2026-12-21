@@ -82,6 +82,16 @@ export function markCurated() {
   stateStore().update((state) => ({ ...state, lastCurate: new Date().toISOString() }));
 }
 
+// The next group to compare belongs to this bot, just like lastCurate.
+export function curatorOffset() {
+  const offset = readState().curatorOffset;
+  return Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
+}
+
+export function setCuratorOffset(offset) {
+  stateStore().update(state => ({ ...state, curatorOffset: offset }));
+}
+
 // The review queue. A missing file is an empty queue. One that cannot be
 // read at all (held by another program) throws, so changing the queue never
 // replaces the pending suggestions with an empty list.
@@ -106,10 +116,17 @@ function changeSuggestions(change) {
   return queue;
 }
 
-export function queueSuggestion(suggestion) {
+export function queueSuggestion(suggestion, { ifRoom = false } = {}) {
   const entry = { id: `s-${randomUUID().slice(0, 12)}`, createdAt: new Date().toISOString(), ...suggestion };
-  changeSuggestions((queue) => [...queue, entry].slice(-MAX_SUGGESTIONS));
-  return entry;
+  const saved = changeSuggestions((queue) => {
+    // A library-wide review can find more unused skills than fit. Do not
+    // displace pending decisions or queue the same archive on every pass.
+    if (ifRoom && (queue.length >= MAX_SUGGESTIONS || (entry.kind === "archive" && queue.some(item =>
+      item.kind === "archive" && item.name === entry.name && item.expected?.revision === entry.expected?.revision &&
+      item.lastUsed === entry.lastUsed)))) return undefined;
+    return [...queue, entry].slice(-MAX_SUGGESTIONS);
+  });
+  return saved ? entry : null;
 }
 
 // A pending suggestion, left in the queue.
