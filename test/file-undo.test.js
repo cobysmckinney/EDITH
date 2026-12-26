@@ -5,7 +5,7 @@ import {
   existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
+import { agentFixture, baseConfig, removeTree, spyOnFs } from "./helpers/fixture-home.js";
 import { approvingUi } from "./helpers/agent-ui.js";
 
 const { workspace, quitAfter } = agentFixture("file-undo");
@@ -196,6 +196,26 @@ test("undo checks the move destination, the original folder and both paths under
   await assert.rejects(undo(entry.id), /original folder/);
   assert.equal(readFileSync("sent.txt", "utf8"), "original");
   assert.equal(existsSync(source), false);
+});
+
+test("undo preserves an editor save made as Orion removes the moved name", async t => {
+  const source = file("undo-before.txt"), destination = file("undo-after.txt");
+  writeFileSync(source, "original");
+  assert.equal((await move(source, destination)).action, "moved");
+  const [entry] = await list();
+  const pending = file("editor.tmp");
+  writeFileSync(pending, "new work");
+  const rename = renameSync;
+  const { spy, restore } = spyOnFs(t, "renameSync");
+  spy.mock.mockImplementation((from, to) => {
+    if (from === destination) rename(pending, destination);
+    return rename(from, to);
+  });
+  try { await assert.rejects(undo(entry.id), /check both locations/i); } finally { restore(); }
+  assert.equal(readFileSync(source, "utf8"), "original");
+  assert.equal(readFileSync(destination, "utf8"), "new work");
+  assert.equal((await list())[0].undoneAt, undefined);
+  assert.deepEqual(readdirSync(workspace).filter(name => name.startsWith(".move-")), []);
 });
 
 test("private backups stay out of file tools and cross-bot history, even through a hard link", async () => {

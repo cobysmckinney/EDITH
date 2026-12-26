@@ -1,13 +1,14 @@
 import {
   readFileSync, readdirSync, existsSync, statSync, lstatSync,
-  rmdirSync, mkdirSync, mkdtempSync, renameSync, cpSync, copyFileSync, readlinkSync, symlinkSync,
-  chmodSync, utimesSync, linkSync, unlinkSync, constants as fsConstants,
+  rmdirSync, mkdirSync, mkdtempSync, renameSync, cpSync, readlinkSync, symlinkSync,
+  chmodSync, linkSync, constants as fsConstants,
 } from "node:fs";
 import { copyFile, cp, link, mkdtemp, readdir, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
 import { deleteApprovalChanged, moveSourceRevision } from "./file-change-preview.js";
 import { retryBusyFile, retryBusyFileSync } from "./file-destination.js";
+import { finishLinkedMove, moveFileByCopy } from "./file-move.js";
 import { beforeFileChange, rememberFileChange } from "./file-undo.js";
 import { join, basename, dirname, relative } from "node:path";
 import {
@@ -563,8 +564,7 @@ export function movePathTool(args = {}, context = {}) {
         // FAT volumes and some shares cannot create hard links. The copy
         // path also creates the file exclusively, even on the same drive.
         if (!["EXDEV", "ENOTSUP", "ENOSYS", "EISDIR", "EPERM", "UNKNOWN"].includes(err.code)) throw err;
-        if (!sameMoveFile(source, entry)) throw new Error("The source changed before the copy. Nothing moved.");
-        return copyThenRemove(source, destination, signal, err.code === "EXDEV");
+        return moveFileByCopy(source, destination, entry, err.code === "EXDEV");
       }
       finishLinkedMove(source, destination, entry);
     } else {
@@ -580,26 +580,6 @@ export function movePathTool(args = {}, context = {}) {
     return change ? rememberFileChange(change, result) : result;
   } catch (err) {
     return { source, destination, error: err.message };
-  }
-}
-
-function sameMoveFile(path, entry) {
-  const current = lstatSync(path, { bigint: true });
-  return current.isFile() && current.dev === entry.dev && current.ino === entry.ino;
-}
-
-// A rename can overwrite a file created while undo was reading the source.
-// The exclusive link claimed the destination. Only drop the original name
-// if both names still identify the file we started with.
-function finishLinkedMove(source, destination, entry) {
-  const linked = () => entry.ino && sameMoveFile(destination, entry) && sameMoveFile(source, entry);
-  try {
-    if (!linked()) throw new Error("A file changed during the move.");
-    unlinkSync(source);
-  } catch (error) {
-    // Undo only the link we made, and only while the original still exists.
-    try { if (linked()) unlinkSync(destination); } catch { /* Check both locations. */ }
-    throw new Error(`Could not finish moving the file. Check both locations before retrying. ${error.message}`);
   }
 }
 
@@ -632,22 +612,20 @@ function publishFolder(staging, destination, mode) {
 const COPY_TREE_OPTIONS = Object.freeze({ recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true });
 const COPY_CLEANUP = { maxRetries: 4, retryDelay: 50 };
 
-function finishMove(source, destination, unchanged, crossVolume) {
+function finishMove(source, destination, unchanged) {
   if (!unchanged) {
     return { source, destination, error: `Copied to ${destination}, but the source changed or could not be checked during the copy. The source was not removed. Check both locations before retrying.` };
   }
   try { removeTreeSync(source); }
   catch (err) { return { source, destination, error: `Copied to ${destination} but could not finish removing the source: ${err.message}` }; }
-  const note = crossVolume ? "Moved across volumes by copying and then deleting the source."
-    : "Hard links unavailable. Moved by copying and then deleting the source.";
-  return { source, destination, action: "moved", note };
+  return { source, destination, action: "moved", note: "Moved across volumes by copying and then deleting the source." };
 }
 
-function copyThenRemove(source, destination, signal, crossVolume = true) {
+function copyThenRemove(source, destination, signal) {
   const before = moveSourceRevision(source);
   let staging;
   const failed = (err) => {
-    const reason = signal?.aborted ? "Move cancelled." : `${crossVolume ? "Cross-volume move" : "Move"} failed while copying: ${err.message}`;
+    const reason = signal?.aborted ? "Move cancelled." : `Cross-volume move failed while copying: ${err.message}`;
     if (staging) {
       try { removeTreeSync(staging, COPY_CLEANUP); }
       catch { return { source, destination, error: `${reason} The source was not changed. A partial copy may remain at ${staging}.` }; }
@@ -664,10 +642,6 @@ function copyThenRemove(source, destination, signal, crossVolume = true) {
       // too. Only the staging root exists, never an entry passed to cp.
       const options = { ...COPY_TREE_OPTIONS, preserveTimestamps: true };
       for (const name of readdirSync(source)) cpSync(join(source, name), join(staging, name), options);
-    } else if (stats.isFile()) {
-      copyFileSync(source, destination, fsConstants.COPYFILE_EXCL);
-      try { utimesSync(destination, stats.atime, stats.mtime); }
-      catch (error) { throw new Error(`Could not set the copy's dates. Check the file at ${destination}: ${error.message}`); }
     } else {
       throw new Error("Only files, folders and links can be moved across volumes.");
     }
@@ -679,7 +653,7 @@ function copyThenRemove(source, destination, signal, crossVolume = true) {
       if (staging) publishFolder(staging, destination, stats.mode);
       // Finish in the same turn as the check, without an await between
       // publication and removal. Removal failures are returned as results.
-      return finishMove(source, destination, unchanged, crossVolume);
+      return finishMove(source, destination, unchanged);
     };
     if (!staging) return publish();
     if (signal) return retryBusyFile(publish, signal).catch(failed);

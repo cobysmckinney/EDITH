@@ -17,26 +17,31 @@ function checkTarget(current, previous) {
       (previous.size !== undefined && current.size !== previous.size)) throw changed();
 }
 
-// Replacement checks need only the digest. Read through one descriptor,
-// bounded by the size at open even if another program keeps appending.
+// Hash from a newly opened descriptor, bounded by the size at open even
+// if another program keeps appending. Callers check the file's identity.
+export function readFileRevision(fd, size) {
+  const hash = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, size));
+  let remaining = size;
+  while (remaining > 0) {
+    const read = readSync(fd, chunk, 0, Math.min(remaining, chunk.length), null);
+    if (!read) throw changed();
+    hash.update(chunk.subarray(0, read));
+    remaining -= read;
+  }
+  return hash.digest("hex");
+}
+
 export function fileRevisionOnDisk(path, expected) {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const opened = fstatSync(fd);
     checkTarget(opened, expected);
-    const hash = createHash("sha256");
-    const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, opened.size));
-    let remaining = opened.size;
-    while (remaining > 0) {
-      const read = readSync(fd, chunk, 0, Math.min(remaining, chunk.length), null);
-      if (!read) throw changed();
-      hash.update(chunk.subarray(0, read));
-      remaining -= read;
-    }
+    const revision = readFileRevision(fd, opened.size);
     const current = lstatSync(path);
     checkTarget(current, opened);
     if (current.mtimeMs !== opened.mtimeMs) throw changed();
-    return hash.digest("hex");
+    return revision;
   } finally { closeSync(fd); }
 }
 

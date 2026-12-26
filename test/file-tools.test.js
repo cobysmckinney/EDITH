@@ -760,21 +760,99 @@ for (const replaced of ["source", "destination"]) {
   });
 }
 
-test("a failed source removal rolls back the new link only while both names still match", t => {
+test("a busy source leaves both names intact instead of trying to unlink a public path", t => {
   const root = folder("move-rollback");
   const source = join(root, "source"), destination = join(root, "destination");
   writeFileSync(source, "original");
-  const unlink = fs.unlinkSync;
-  const restore = mockFs(t, "unlinkSync", path => {
-    if (path === source) throw new Error("source is busy");
-    unlink(path);
-  });
+  const restore = mockFs(t, "renameSync", () => { throw new Error("source is busy"); });
   let result;
   try { result = movePathTool({ source, destination }); } finally { restore(); }
   assert.match(result.error, /source is busy/);
   assert.equal(readFileSync(source, "utf8"), "original");
-  assert.equal(existsSync(destination), false);
+  assert.equal(readFileSync(destination, "utf8"), "original");
+  assert.deepEqual(readdirSync(root).sort(), ["destination", "source"]);
 });
+
+test("a rename that reports failure after capturing a new save leaves a recovery path", t => {
+  const root = folder("move-ambiguous");
+  const source = join(root, "source"), destination = join(root, "destination");
+  writeFileSync(source, "original");
+  const rename = fs.renameSync;
+  let held;
+  const restore = mockFs(t, "renameSync", (from, to) => {
+    held = to;
+    writeFileSync(join(root, "save"), "new work");
+    rename(join(root, "save"), source);
+    rename(from, to);
+    throw new Error("lost connection");
+  });
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restore(); }
+  assert.match(result.error, /lost connection/);
+  assert.ok(result.error.includes(held));
+  assert.equal(readFileSync(held, "utf8"), "new work");
+  assert.equal(readFileSync(destination, "utf8"), "original");
+});
+
+for (const fallback of [false, true]) {
+  for (const replacement of ["save", "folder", "second save"]) {
+    test(`a file move by ${fallback ? "copy" : "link"} protects a ${replacement} at the final source rename`, t => {
+      const root = folder("move-capture");
+      const source = join(root, "source"), destination = join(root, "destination"), pending = join(root, "pending");
+      writeFileSync(source, "original");
+      const rename = fs.renameSync;
+      const restoreLink = fallback ? crossVolumes(t, source) : null;
+      let captured;
+      const restoreRename = mockFs(t, "renameSync", (from, to) => {
+        if (from !== source) return rename(from, to);
+        captured = to;
+        if (replacement === "folder") {
+          fs.unlinkSync(source);
+          mkdirSync(source);
+          writeFileSync(join(source, "notes"), "new work");
+        } else {
+          writeFileSync(pending, "new work");
+          rename(pending, source);
+        }
+        rename(from, to);
+        if (replacement === "second save") writeFileSync(source, "even newer", { flag: "wx" });
+      });
+      let result;
+      try { result = movePathTool({ source, destination }); } finally { restoreRename(); restoreLink?.(); }
+      assert.ok(captured);
+      assert.match(result.error, /check both locations/i);
+      assert.equal(readFileSync(destination, "utf8"), "original");
+      if (replacement === "second save") {
+        assert.ok(result.error.includes(captured), result.error);
+        assert.equal(readFileSync(captured, "utf8"), "new work");
+        assert.equal(readFileSync(source, "utf8"), "even newer");
+      } else {
+        assert.equal(readFileSync(replacement === "folder" ? join(source, "notes") : source, "utf8"), "new work");
+        assert.deepEqual(readdirSync(root).sort(), ["destination", "source"]);
+      }
+    });
+  }
+
+  test(`a save during the last unlink of a file move by ${fallback ? "copy" : "link"} survives`, t => {
+    const root = folder("move-late-save");
+    const source = join(root, "source"), destination = join(root, "destination");
+    writeFileSync(source, "original");
+    const restoreLink = fallback ? crossVolumes(t, source) : null;
+    const unlink = fs.unlinkSync;
+    const restoreUnlink = mockFs(t, "unlinkSync", path => {
+      assert.notEqual(path, source);
+      assert.notEqual(path, destination);
+      writeFileSync(source, "saved", { flag: "wx" });
+      unlink(path);
+    });
+    let result;
+    try { result = movePathTool({ source, destination }); } finally { restoreUnlink(); restoreLink?.(); }
+    assert.equal(result.action, "moved", JSON.stringify(result));
+    assert.equal(readFileSync(destination, "utf8"), "original");
+    assert.equal(readFileSync(source, "utf8"), "saved");
+    assert.deepEqual(readdirSync(root).sort(), ["destination", "source"]);
+  });
+}
 
 test("a file move on a drive without hard links still uses an exclusive destination", t => {
   const root = folder("no-move-links");
@@ -961,8 +1039,8 @@ test("a failed date update on a moved file leaves a replacement at the destinati
   const source = join(root, "source"), destination = join(root, "destination");
   writeFileSync(source, "original");
   const restoreRename = crossVolumes(t, source);
-  const restoreDates = mockFs(t, "utimesSync", () => {
-    fs.unlinkSync(destination);
+  const restoreDates = mockFs(t, "futimesSync", () => {
+    fs.renameSync(destination, join(root, "moved-away"));
     writeFileSync(destination, "replacement");
     throw new Error("cannot set dates");
   });
@@ -972,6 +1050,34 @@ test("a failed date update on a moved file leaves a replacement at the destinati
   assert.equal(readFileSync(destination, "utf8"), "replacement");
   assert.equal(readFileSync(source, "utf8"), "original");
 });
+
+for (const when of ["before verification", "after dates", "in place", "during source rename"]) {
+  test(`a move without hard links keeps the source if the copy changes ${when}`, t => {
+    const root = folder("move-copy-replaced");
+    const source = join(root, "source"), destination = join(root, "destination");
+    writeFileSync(source, "original");
+    const link = fs.linkSync, rename = fs.renameSync;
+    const restoreLink = mockFs(t, "linkSync", (from, to) => {
+      if (from === source) return failing("EISDIR")();
+      return link(from, to);
+    });
+    const operation = { "before verification": "copyFileSync", "during source rename": "renameSync" }[when] ?? "futimesSync";
+    const original = fs[operation];
+    const restore = mockFs(t, operation, (...args) => {
+      original(...args);
+      if (when === "in place") return writeFileSync(destination, "replaced");
+      rename(destination, join(root, "moved-away"));
+      if (when !== "after dates") writeFileSync(destination, "replaced");
+    });
+    let result;
+    try { result = movePathTool({ source, destination }); } finally { restore(); restoreLink(); }
+    assert.match(result.error, /check both locations/i);
+    assert.equal(readFileSync(source, "utf8"), "original");
+    if (when === "after dates") assert.equal(existsSync(destination), false);
+    else assert.equal(readFileSync(destination, "utf8"), "replaced");
+    assert.deepEqual(readdirSync(root).filter(name => name.startsWith(".move-")), []);
+  });
+}
 
 test("moving a single file across volumes preserves the file and its modification time", (t) => {
   const root = folder("file-move");
@@ -988,18 +1094,29 @@ test("moving a single file across volumes preserves the file and its modificatio
   assert.equal(statSync(destination).mtimeMs, modified.getTime());
 });
 
+test("a cross-volume move of a hard link copies its bytes and leaves its other name alone", t => {
+  const root = folder("move-linked-copy");
+  const source = join(root, "source"), destination = join(root, "destination"), other = join(root, "other");
+  const bytes = crypto.randomBytes(160_123);
+  writeFileSync(source, bytes);
+  linkSync(source, other);
+  const restore = crossVolumes(t, source);
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restore(); }
+  assert.equal(result.action, "moved", JSON.stringify(result));
+  assert.equal(existsSync(source), false);
+  assert.deepEqual(readFileSync(destination), bytes);
+  assert.deepEqual(readFileSync(other), bytes);
+});
+
 test("a cross-volume move reports the completed copy when removing the source fails", (t) => {
   const root = folder("locked-source");
   const source = join(root, "source"), destination = join(root, "destination");
   writeFileSync(source, "original");
   const restoreRename = crossVolumes(t, source);
-  const unlink = fs.unlinkSync;
-  const restoreUnlink = mockFs(t, "unlinkSync", (path) => {
-    if (path === source) throw Object.assign(new Error("in use"), { code: "EBUSY" });
-    return unlink(path);
-  });
+  const restoreRemoval = mockFs(t, "renameSync", failing("EBUSY"));
   let result;
-  try { result = movePathTool({ source, destination }); } finally { restoreRename(); restoreUnlink(); }
+  try { result = movePathTool({ source, destination }); } finally { restoreRename(); restoreRemoval(); }
   assert.match(result.error, /copied to .*could not finish removing the source/i);
   assert.equal(readFileSync(source, "utf8"), "original");
   assert.equal(readFileSync(destination, "utf8"), "original");
