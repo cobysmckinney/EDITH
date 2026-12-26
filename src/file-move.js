@@ -1,24 +1,88 @@
 import {
-  closeSync, constants, copyFileSync, fstatSync, futimesSync, linkSync, lstatSync,
-  mkdtempSync, openSync, renameSync, rmdirSync, unlinkSync,
+  closeSync, constants, copyFileSync, fstatSync, fsyncSync, futimesSync, linkSync, lstatSync,
+  mkdtempSync, openSync, readSync, renameSync, rmdirSync, unlinkSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
-import { readFileRevision } from "./file-writes.js";
+import { readFileRevision, writeAll } from "./file-writes.js";
+import { shellEnvironment } from "./shell-environment.js";
+import { powerShellChildEnv, powerShellHost } from "./windows-system.js";
 
 const stat = path => lstatSync(path, { bigint: true, throwIfNoEntry: false });
 const sameFile = (current, expected) => current?.isFile() && expected?.isFile() && expected.ino !== 0n &&
   current.dev === expected.dev && current.ino === expected.ino && current.birthtimeNs === expected.birthtimeNs;
 
+// Windows can rename a whole folder over a file. When we captured one,
+// or the volume cannot link a captured file back, use the non-overwriting
+// .NET move. Node's rename would replace another save at the old name.
+// Only this exceptional recovery starts PowerShell. Paths are data.
+function restoreWindowsEntry(held, source) {
+  const current = stat(held);
+  if (stat(source) || !(current?.isDirectory() || current?.isFile())) return false;
+  const host = powerShellHost();
+  const move = current.isDirectory() ? "[IO.Directory]::Move" : "[IO.File]::Move";
+  const command = `try { ${move}($env:ORION_HELD, $env:ORION_ORIGINAL) } catch { exit 1 }`;
+  const env = powerShellChildEnv(host, shellEnvironment({ ORION_HELD: held, ORION_ORIGINAL: source }));
+  const result = spawnSync(host.path, ["-NoProfile", "-NonInteractive", "-Command", command],
+    { env, windowsHide: true, stdio: "ignore", timeout: 15_000 });
+  return result.status === 0 && !stat(held);
+}
+
+function restoreCapturedEntry(held, source) {
+  try { linkSync(held, source); }
+  catch {
+    return process.platform === "win32" && restoreWindowsEntry(held, source);
+  }
+  unlinkSync(held);
+  return true;
+}
+
+// If the destination disappears in the unlink itself, the open handle
+// still owns the original bytes. Make a private recovery copy, even if
+// another editor has already taken the source name.
+function recoverBytes(fd, path) {
+  const out = openSync(path, "wx", 0o600);
+  try {
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let remaining = fstatSync(fd).size;
+    while (remaining > 0) {
+      const n = readSync(fd, buffer, 0, Math.min(remaining, buffer.length), null);
+      if (!n) throw new Error("Could not read the original file.");
+      remaining -= writeAll(out, buffer, n);
+    }
+    fsyncSync(out);
+  } finally { closeSync(out); }
+}
+
+function dropCapturedFile(held, destination, check) {
+  const file = stat(held);
+  if (!file?.isFile()) throw new Error("The source changed during the move.");
+  const fd = openSync(held, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!sameFile(fstatSync(fd, { bigint: true }), file)) throw new Error("The source changed during the move.");
+    const published = stat(destination);
+    check(held);
+    unlinkSync(held);
+    try { if (sameFile(stat(destination), published)) return; } catch { /* Recover below. */ }
+    const recovered = join(dirname(held), "recovered");
+    try { recoverBytes(fd, recovered); }
+    catch (error) {
+      throw new Error(`The destination changed and recovery failed. A partial copy may remain at ${recovered}. ${error.message}`);
+    }
+    return recovered;
+  } finally { closeSync(fd); }
+}
+
 // A check followed by unlink(source) can delete an editor's new save.
 // Capture that directory entry first. Only unlink a verified file inside
 // our own folder, never either public name, even when rolling back.
-export function retireMoveSource(source, check) {
+export function retireMoveSource(source, destination, check) {
   const folder = mkdtempSync(join(dirname(source), ".move-"));
   const held = join(folder, "original");
   try {
     check(source);
-    // A directory cannot be renamed over a file. Leave a newly arrived
-    // directory (and everything in it) exactly where it is.
+    // On POSIX a directory cannot be renamed over a file. Windows can
+    // take it, so check the captured entry on every platform.
     closeSync(openSync(held, "wx"));
     const placeholder = stat(held);
     try { renameSync(source, held); }
@@ -28,19 +92,19 @@ export function retireMoveSource(source, check) {
       unlinkSync(held);
       throw error;
     }
+    let recovery = held;
     try {
-      check(held);
-      unlinkSync(held);
+      const recovered = dropCapturedFile(held, destination, check);
+      if (!recovered) return;
+      recovery = recovered;
+      throw new Error("The destination changed as the move finished. Orion recovered the original bytes.");
     } catch (error) {
       // Put a captured replacement back only if the name is still free.
       // A second save or a volume without links can prevent recovery.
-      try {
-        linkSync(held, source);
-        unlinkSync(held);
-      } catch {
-        throw new Error(`${error.message} A file was kept at ${held}.`);
-      }
-      throw error;
+      let restored = false;
+      try { restored = !stat(recovery) || restoreCapturedEntry(recovery, source); } catch { /* Give the recovery path. */ }
+      if (restored) throw error;
+      throw new Error(`${error.message} Check the file or folder at ${recovery}.`);
     }
   } finally {
     try { rmdirSync(folder); } catch { /* Never remove a nonempty recovery folder. */ }
@@ -49,7 +113,7 @@ export function retireMoveSource(source, check) {
 
 export function finishLinkedMove(source, destination, entry) {
   try {
-    retireMoveSource(source, path => {
+    retireMoveSource(source, destination, path => {
       if (!sameFile(stat(path), entry) || !sameFile(stat(destination), entry)) {
         throw new Error("A file changed during the move.");
       }
@@ -110,7 +174,7 @@ export function moveFileByCopy(source, destination, entry, crossVolume) {
   try {
     checkSource(source);
     const copy = verifyCopy(source, destination, entry);
-    retireMoveSource(source, path => {
+    retireMoveSource(source, destination, path => {
       checkSource(path);
       const current = stat(destination);
       if (!unchanged(current, copy) || current.ctimeNs !== copy.ctimeNs) throw new Error("The destination changed.");

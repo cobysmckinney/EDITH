@@ -42,10 +42,11 @@ test("a renderer-only pull request runs the Windows tests but not the 5.1 lane",
   assert.deepEqual(classifyChanges(["src/agent/turn-loop.js"]), { linux: true, windows: true, powershell: false });
 });
 
-test("host selection, diagnostics and notifications each run their own checks in the 5.1 lane", () => {
+test("host selection, diagnostics, move recovery and notifications run their own checks in the 5.1 lane", () => {
   for (const [path, suite] of [
     ["src/constants.js", "shell-platform.test.js"],
     ["src/debug.js", "launcher-modes.test.js"],
+    ["src/file-move.js", "file-tools.test.js"],
     ["src/notify.js", "notify.test.js"],
   ]) {
     assert.deepEqual(classifyChanges([path]), { linux: true, windows: true, powershell: true }, path);

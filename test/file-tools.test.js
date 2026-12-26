@@ -852,6 +852,29 @@ for (const fallback of [false, true]) {
     assert.equal(readFileSync(source, "utf8"), "saved");
     assert.deepEqual(readdirSync(root).sort(), ["destination", "source"]);
   });
+
+  test(`a move by ${fallback ? "copy" : "link"} recovers the file if its destination disappears during unlink`, t => {
+    const root = folder("move-unlink-destination");
+    const source = join(root, "source"), destination = join(root, "destination");
+    const bytes = crypto.randomBytes(153_715);
+    writeFileSync(source, bytes);
+    const restoreLink = fallback ? crossVolumes(t, source) : null;
+    const unlink = fs.unlinkSync;
+    let removed = false;
+    const restoreUnlink = mockFs(t, "unlinkSync", path => {
+      if (!removed) {
+        unlink(destination);
+        removed = true;
+      }
+      unlink(path);
+    });
+    let result;
+    try { result = movePathTool({ source, destination }); } finally { restoreUnlink(); restoreLink?.(); }
+    assert.ok(removed);
+    assert.match(result.error, /recovered the original bytes/i);
+    assert.deepEqual(readFileSync(source), bytes);
+    assert.deepEqual(readdirSync(root), ["source"]);
+  });
 }
 
 test("a file move on a drive without hard links still uses an exclusive destination", t => {
@@ -865,6 +888,25 @@ test("a file move on a drive without hard links still uses an exclusive destinat
   assert.match(result.note, /hard links unavailable/i);
   assert.equal(existsSync(source), false);
   assert.equal(readFileSync(destination, "utf8"), "original");
+});
+
+test("a Windows volume without links restores a captured editor save without interpreting its name", { skip: !windows }, t => {
+  const root = folder("move-no-links");
+  const source = join(root, "Sam's $notes [1].txt"), destination = join(root, "destination");
+  writeFileSync(source, "original");
+  const rename = fs.renameSync;
+  const restoreLink = mockFs(t, "linkSync", failing("EISDIR"));
+  const restoreRename = mockFs(t, "renameSync", (from, to) => {
+    writeFileSync(join(root, "save"), "new work");
+    rename(join(root, "save"), from);
+    rename(from, to);
+  });
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restoreRename(); restoreLink(); }
+  assert.match(result.error, /check both locations/i);
+  assert.equal(readFileSync(source, "utf8"), "new work");
+  assert.equal(readFileSync(destination, "utf8"), "original");
+  assert.deepEqual(readdirSync(root).filter(name => name.startsWith(".move-")), []);
 });
 
 for (const directory of [false, true]) {

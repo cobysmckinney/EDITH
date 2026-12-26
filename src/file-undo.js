@@ -147,7 +147,7 @@ function moveBack({ path, originalPath, originalFolder, afterStamp }) {
   try { linkSync(path, originalPath); }
   catch { throw new UndoProblem("Could not restore the original name without overwriting another file. Nothing moved."); }
   try {
-    retireMoveSource(path, current => {
+    retireMoveSource(path, originalPath, current => {
       if (stamp(current, 2n) !== afterStamp || stamp(originalPath, 2n) !== afterStamp) throw changed();
     });
   } catch (error) {
