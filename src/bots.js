@@ -21,6 +21,7 @@ import { pruneFileChanges } from "./file-undo-store.js";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
+import { scheduleSlot } from "./schedule-spec.js";
 import { withComputer } from "./bot-computer.js";
 import { processAlive } from "./process-owner.js";
 import { BOTS_DIR } from "./constants.js";
@@ -33,6 +34,7 @@ import { recordDiagnostic } from "./diagnostics.js";
 import { defineStore, writeWholeFile } from "./core/store.js";
 import { withStoreLock, withStoreLockAsync } from "./store-file.js";
 import { clipLine } from "./plain-text.js";
+import { reportExcerpt, REPORT_NOTICE, UNSAVED_REPORT_NOTICE, REPORT_PAGE_CHARS } from "./run-report-text.js";
 import { isBotId } from "./bot-tasks.js";
 export { isBotId, BOT_ID_PATTERN } from "./bot-tasks.js";
 import { refusedStepsLine } from "./approval-wording.js";
@@ -198,7 +200,7 @@ function botEdit(id, changes, now) {
       // a scheduled task's is (resumeSlot): an interval keeps counting from
       // the last run.
       const queued = isRunNow(job);
-      const slot = !next.enabled || !next.schedule ? null : scheduleChanged ? nextRunAfter(next.schedule, now) : resumeSlot(next, now);
+      const slot = !next.enabled || !next.schedule ? null : scheduleChanged ? scheduleSlot(next.schedule, now, next.last_run_at) : resumeSlot(next, now);
       next.next_run_at = queued && next.enabled ? job.next_run_at : slot ? new Date(slot).toISOString() : null;
     }
     updated = next;
@@ -545,11 +547,12 @@ const runsOf = (id) => (isBotId(id) ? id : null);
 
 // One run as the Bots and Schedule pages show it (src/run-records.js reads
 // the record), or null when it cannot be read.
-export function readRunSummary(id, stem) {
+export function readRunSummary(id, stem, reportLimit = RUN_VIEW_REPORT_CHARS) {
   const run = readRunRecord(id, stem);
   if (!run) return null;
+  const excerpt = reportExcerpt(run.report, reportLimit);
   return { started: run.started, finished: run.finished, outcome: run.outcome, session: run.session,
-    report: run.report.slice(0, RUN_VIEW_REPORT_CHARS), errors: run.errors,
+    ...excerpt, ...(excerpt.truncated && { reportKey: `${id}/${stem}` }), errors: run.errors,
     ...(run.approval && { approval: run.approval }), ...(run.coverage && { coverage: run.coverage }) };
 }
 
@@ -565,8 +568,8 @@ function runNames(id, jobs) {
   return names.sort((a, b) => b.stem.localeCompare(a.stem));
 }
 
-function runFor(id, { stem, taskId, taskName }, written, forReport = false) {
-  const run = readRunSummary(taskId ?? id, stem);
+function runFor(id, { stem, taskId, taskName }, written, { forReport, reportLimit } = {}) {
+  const run = readRunSummary(taskId ?? id, stem, reportLimit);
   if (!run && !forReport) return null;
   const result = run ?? { outcome: "Unknown", report: "", errors: [] };
   if (forReport) result.started = runStartedOf(stem);
@@ -575,7 +578,7 @@ function runFor(id, { stem, taskId, taskName }, written, forReport = false) {
   return result;
 }
 
-export function recentRuns(id, limit = 10, jobs) {
+export function recentRuns(id, limit = 10, jobs, reportLimit) {
   let written = {};
   try {
     jobs ??= readJobs();
@@ -583,7 +586,7 @@ export function recentRuns(id, limit = 10, jobs) {
     const owner = isBotJob(job) ? id : job?.ownerBotId;
     if (owner) written = notebookVersionsByRun(owner);
   } catch { /* runs without it */ }
-  return runNames(id, jobs ?? []).slice(0, limit).map(name => runFor(id, name, written)).filter(Boolean);
+  return runNames(id, jobs ?? []).slice(0, limit).map(name => runFor(id, name, written, { reportLimit })).filter(Boolean);
 }
 
 function recentRunLines(id) {
@@ -635,7 +638,7 @@ export function unreportedRuns(id) {
   const names = unreportedNames(id);
   const written = notebookVersionsByRun(id);
   const runs = names.slice(0, MAX_REPORTS_AT_ONCE).reverse()
-    .map(name => runFor(id, name, written, true));
+    .map(name => runFor(id, name, written, { forReport: true }));
   return { runs, earlier: Math.max(0, names.length - MAX_REPORTS_AT_ONCE) };
 }
 
@@ -662,12 +665,15 @@ function reportedChange(id, started) {
 
 // A run's report as it is placed in the bot's chat: { note, text }. text is
 // the message the user reads; note tells the model what that message is.
-// run: { started?, outcome, report, approval? }. A run that refused steps
+// run: { started?, outcome, report, truncated?, recorded?, approval? }. A run that refused steps
 // says how many, and the mode it worked in (refusedStepsLine).
 export function runReportPost(run = {}) {
   const outcome = String(run.outcome ?? "Finished").replace(/\s+/g, " ").trim().slice(0, 40) || "Finished";
   const when = RUN_STARTED.test(run.started ?? "") ? new Date(run.started).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
-  const body = String(run.report ?? "").trim().slice(0, RUN_REPORT_CHARS);
+  const report = String(run.report ?? "").trim();
+  const warning = run.recorded === false ? UNSAVED_REPORT_NOTICE : REPORT_NOTICE;
+  const notice = run.truncated || report.length > RUN_REPORT_CHARS ? `**${warning}**\n\n` : "";
+  const body = notice + reportExcerpt(report, RUN_REPORT_CHARS - notice.length).report;
   const task = run.taskName ? ` · ${clipLine(String(run.taskName), 200).replace(/[\\*`_\[\]<>~]/g, "\\$&")}` : "";
   const refused = refusedStepsLine(run.approval);
   const footer = (refused ? `\n\n_${refused}_` : "") + (Number.isSafeInteger(run.notebookVersion) && run.notebookVersion > 0
@@ -844,8 +850,6 @@ export function botTeachPrompt() {
 // so it answers as the bot: from its mission, notebook and run reports.
 // ---------------------------------------------------------------------------
 
-const LATEST_REPORT_CHARS = 2_000;
-
 const localTime = (iso) => (iso ? new Date(iso).toLocaleString() : null);
 
 function botStateLine(bot, hasTasks) {
@@ -859,14 +863,15 @@ function botStateLine(bot, hasTasks) {
   return parts.join(" · ");
 }
 
-// The newest report in full, earlier ones as one line each.
+// The first page of the newest report, earlier ones as one line each.
 function chatRunLines(id) {
-  const runs = recentRuns(id, RECENT_RUNS_IN_PROMPT);
+  const runs = recentRuns(id, RECENT_RUNS_IN_PROMPT, undefined, REPORT_PAGE_CHARS);
   if (!runs.length) return "(no unattended runs yet)";
   return runs.map((run, index) => {
     const head = `- ${run.started ? localTime(run.started) : "unknown time"}${run.taskName ? ` · ${run.taskName}` : ""} · ${run.outcome}`;
     if (!run.report) return head;
-    return index === 0 ? `${head}\n${run.report.slice(0, LATEST_REPORT_CHARS)}` : `${head} · ${clipLine(run.report, RUN_SUMMARY_CHARS)}`;
+    if (index) return `${head} · ${clipLine(run.report, RUN_SUMMARY_CHARS)}`;
+    return `${head}\n${run.truncated ? REPORT_NOTICE + "\n" : ""}${run.report}`;
   }).join("\n");
 }
 

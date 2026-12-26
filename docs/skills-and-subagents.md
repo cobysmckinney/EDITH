@@ -37,7 +37,9 @@ Choose a different name for a personal variant of a built-in skill. If a file ex
 
 After a finished task with at least five tool calls, a correction from you, a skill whose steps failed and were then fixed, or “remember how to do this”, one background model call reviews a redacted record of the task. It uses the same provider and model with up to 2,000 output tokens and may create or update a personal skill or save a memory for that bot.
 
-Learned skills carry their origin, version and usage counts in front matter. Earlier versions stay in `.history` in that bot’s skills folder. Orion rejects skills containing secrets, approval bypasses or Orion settings and keeps built-in skills unchanged. Use `/skills undo <name>` to restore a previous version. The `/skills curate` command merges near-duplicate learned skills and moves those unused for 60 days to `.archive`. If the full text of a proposed merge is too long for one pass, the bot queues it for review under **Skills**.
+Learned skills carry their origin, version and usage counts in front matter. Earlier versions stay in `.history` in that bot’s skills folder. Orion rejects skills containing secrets, approval bypasses or Orion settings and keeps built-in skills unchanged. Use `/skills undo <name>` to restore a previous version.
+
+The `/skills curate` command checks all eligible learned skills for 60 days of inactivity and moves unused ones to `.archive`. It also compares up to 40 skills for near-duplicates, rotating through larger libraries on successive passes. If a proposed merge is too long for one pass, the bot queues it for review under **Skills**. In suggestion mode you review proposed merges and archives before they take effect.
 
 `LEARNING` and the `LEARNING_*` keys in [Configuration](configuration.md#learning) set how much the bots learn. They share a daily review limit. The `session_search` tool refreshes a local keyword index in `~/.orion/index` and searches the current bot’s sessions. Deleting or pruning a session removes it from the index.
 

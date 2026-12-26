@@ -121,11 +121,12 @@ export function formatGeneral(value) {
 const withThousands = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 // One section of a numeric format applied to a non-negative number.
+// Return null to fall back to the original signed value.
 function formatSection(value, section) {
   const literal = [];
   // Quoted text, escaped characters and currency markers ([$€-407]) are
   // literal. Ignore color markers.
-  let pattern = section.replace(/"([^"]*)"|\\(.)|\[\$([^\]-]*)[^\]]*\]|\[[^\]]*\]|_.|\*./g, (_match, quoted, escaped, currency) => {
+  const pattern = section.replace(/"([^"]*)"|\\(.)|\[\$([^\]-]*)[^\]]*\]|\[[^\]]*\]|_.|\*./g, (_match, quoted, escaped, currency) => {
     const text = quoted ?? escaped ?? currency;
     if (text === undefined) return "";
     literal.push(text);
@@ -133,8 +134,12 @@ function formatSection(value, section) {
     return String.fromCharCode(0xe000 + literal.length - 1);
   });
   const restore = (text) => text.replace(/[-]/g, (mark) => literal[mark.charCodeAt(0) - 0xe000] ?? "");
+  if (/general|@/i.test(pattern)) return null;
   const core = /[0#?][0#?,]*(?:\.[0#?]*)?,*|\.[0#?]+,*/.exec(pattern);
-  if (!core) return restore(pattern);
+  if (!core) return restore(pattern) || null;
+  // We format one group of digits. A second group (as in a phone number)
+  // would otherwise appear as literal placeholder digits beside the value.
+  if (/[0#?]/.test(pattern.slice(core.index + core[0].length))) return null;
   // Each comma after the last digit place scales the number by a thousand.
   const scaling = /,+$/.exec(core[0])?.[0].length ?? 0;
   const number = (pattern.includes("%") ? value * 100 : value) / 1000 ** scaling;
@@ -169,12 +174,13 @@ export function formatNumber(value, code = "General", { date1904 = false } = {})
     // A condition chooses sections by comparison, not by sign. Using the
     // wrong section can reverse a label or scale the value by a million.
     if (code.includes("[") && /\[\s*[<>=]/.test(code.replace(/"[^"]*"|\\./g, ""))) return formatGeneral(value);
-    if (isDateFormat(code)) return formatDate(value, code.split(";")[0], date1904);
-    if (/E[+-]|\?\/|#\/|\/\d/.test(bareCode(code))) return formatGeneral(value);
     const sections = code.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/);
-    if (value < 0 && sections.length > 1) return formatSection(-value, sections[1]);
-    if (value === 0 && sections.length > 2) return formatSection(0, sections[2]);
-    const text = formatSection(Math.abs(value), sections[0]);
-    return value < 0 ? `-${text}` : text;
+    const negative = value < 0 && sections.length > 1;
+    const section = negative ? sections[1] : value === 0 && sections.length > 2 ? sections[2] : sections[0];
+    if (isDateFormat(section)) return formatDate(value, section, date1904);
+    if (/e[+-]|\?\/|#\/|\/\d/i.test(bareCode(section))) return formatGeneral(value);
+    const text = formatSection(Math.abs(value), section);
+    if (text === null) return formatGeneral(value);
+    return value < 0 && !negative ? `-${text}` : text;
   } catch { return formatGeneral(value); }
 }

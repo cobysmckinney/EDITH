@@ -21,6 +21,7 @@ const { PowerShellSession, createMarkerReader, buildSessionScript, launchLocalHo
 const { powerShellPath } = await import("../src/windows-system.js");
 const { POWERSHELL_HOST } = await import("../src/constants.js");
 const { createOutputSpool, OUTPUT_DIR } = await import("../src/output-files.js");
+const { createShellCapture, createOutputBuffer } = await import("../src/shell.js");
 const { boundToolResult } = await import("../src/tool-results.js");
 const features = await import("../src/features/index.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
@@ -67,6 +68,53 @@ test("marker reader routes text per request and finds markers split across chunk
   stream.write("fake \n\u0001EDITH-END:abc:NOPE\nreal");
   reader.release();
   assert.equal(second, "fake \n\u0001EDITH-END:abc:NOPE\nreal");
+});
+
+test("the marker suffix preserves whole UTF-8 characters in memory, across the spill and on disk", () => {
+  const symbol = "🚀";
+  for (const length of [100, 24_000, 25_000]) {
+    const stream = new PassThrough();
+    const reader = createMarkerReader(stream);
+    const capture = createShellCapture();
+    const chunks = [];
+    reader.expect({ id: "a".repeat(24), onText(text) { chunks.push(text); capture.append("stdout", text); }, onMarker() {} });
+    const prefix = "x".repeat(length);
+    stream.write(Buffer.from(prefix));
+    const held = prefix.length - chunks.join("").length;
+    const bytes = Buffer.from(symbol + ".".repeat(held - 1));
+    stream.write(bytes.subarray(0, 2));
+    stream.write(bytes.subarray(2));
+    const suffix = "-".repeat(held + 10);
+    stream.write(Buffer.from(suffix));
+    reader.release();
+    stream.end();
+    const expected = prefix + bytes.toString() + suffix;
+    assert.ok(chunks.every(text => text.isWellFormed()));
+    assert.equal(chunks.join(""), expected);
+    const result = capture.applyTo({});
+    assert.ok(result.stdout.includes(symbol));
+    if (length === 100) assert.equal(result.stdout, expected);
+    else {
+      const saved = readFileSync(result.full_output_path);
+      assert.ok(saved.includes(Buffer.from(expected)));
+      assert.ok(!saved.includes(Buffer.from("\ufffd")));
+      assert.match(result.note, /complete stdout and stderr/);
+      assert.equal(result.full_output_truncated, undefined);
+    }
+  }
+  const shown = createOutputBuffer(3, 3);
+  shown.append(`ab${symbol}middle${symbol}cd`);
+  assert.equal(shown.text(), "ab\n… [10 characters omitted] …\ncd");
+});
+
+test("a capped shell output file is described as incomplete", () => {
+  const capture = createShellCapture({ spool: options => createOutputSpool({ ...options, maxBytes: 25_000 }) });
+  capture.append("stdout", "x".repeat(26_000) + "END-MARKER");
+  const result = capture.applyTo({});
+  assert.equal(result.full_output_truncated, true);
+  assert.doesNotMatch(readFileSync(result.full_output_path, "utf8"), /END-MARKER/);
+  assert.match(result.note, /full_output_path.*incomplete.*narrow.*redirect/);
+  assert.doesNotMatch(result.note, /complete stdout and stderr/);
 });
 
 test("session script keeps the one-off exit-code rules and quotes cwd literally", () => {

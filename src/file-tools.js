@@ -1,13 +1,14 @@
 import {
   readFileSync, readdirSync, existsSync, statSync, lstatSync,
-  rmdirSync, mkdirSync, mkdtempSync, renameSync, cpSync, copyFileSync, readlinkSync, symlinkSync,
-  chmodSync, utimesSync, constants as fsConstants,
+  rmdirSync, mkdirSync, mkdtempSync, renameSync, cpSync, readlinkSync, symlinkSync,
+  chmodSync, linkSync, constants as fsConstants,
 } from "node:fs";
 import { copyFile, cp, link, mkdtemp, readdir, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
 import { deleteApprovalChanged, moveSourceRevision } from "./file-change-preview.js";
 import { retryBusyFile, retryBusyFileSync } from "./file-destination.js";
+import { finishLinkedMove, moveFileByCopy } from "./file-move.js";
 import { beforeFileChange, rememberFileChange } from "./file-undo.js";
 import { join, basename, dirname, relative } from "node:path";
 import {
@@ -548,16 +549,32 @@ export function movePathTool(args = {}, context = {}) {
 
   try {
     // lstat: a link whose target is gone is still an entry, to move or to find in the way.
-    if (!lstatSync(source, { throwIfNoEntry: false })) return { source, destination, error: `Source does not exist: ${source}` };
-    if (lstatSync(destination, { throwIfNoEntry: false }) && !isCaseOnlyRename(source, destination)) {
+    const entry = lstatSync(source, { throwIfNoEntry: false, bigint: true });
+    if (!entry) return { source, destination, error: `Source does not exist: ${source}` };
+    const existing = lstatSync(destination, { throwIfNoEntry: false });
+    if (existing && !isCaseOnlyRename(source, destination)) {
       return { source, destination, error: `Destination already exists: ${destination}. Orion never overwrites on move.` };
     }
     const change = signal && beforeFileChange(context, source);
-    try {
-      renameSync(source, destination);
-    } catch (err) {
-      if (err.code !== "EXDEV") throw err;
-      return copyThenRemove(source, destination, signal);
+    if (signal?.aborted) return { source, destination, error: "Move cancelled. Nothing was moved." };
+    if (!existing && entry.isFile()) {
+      try { linkSync(source, destination); }
+      catch (err) {
+        if (err.code === "EEXIST") return { source, destination, error: `Destination already exists: ${destination}. Orion never overwrites on move.` };
+        // FAT volumes and some shares cannot create hard links. The copy
+        // path also creates the file exclusively, even on the same drive.
+        if (!["EXDEV", "ENOTSUP", "ENOSYS", "EISDIR", "EPERM", "UNKNOWN"].includes(err.code)) throw err;
+        return moveFileByCopy(source, destination, entry, err.code === "EXDEV");
+      }
+      finishLinkedMove(source, destination, entry);
+    } else {
+      // Keep native rename semantics for folders, links and a change in
+      // spelling of the same directory entry.
+      try { renameSync(source, destination); }
+      catch (err) {
+        if (err.code !== "EXDEV") throw err;
+        return copyThenRemove(source, destination, signal);
+      }
     }
     const result = { source, destination, action: "moved" };
     return change ? rememberFileChange(change, result) : result;
@@ -625,10 +642,6 @@ function copyThenRemove(source, destination, signal) {
       // too. Only the staging root exists, never an entry passed to cp.
       const options = { ...COPY_TREE_OPTIONS, preserveTimestamps: true };
       for (const name of readdirSync(source)) cpSync(join(source, name), join(staging, name), options);
-    } else if (stats.isFile()) {
-      copyFileSync(source, destination, fsConstants.COPYFILE_EXCL);
-      try { utimesSync(destination, stats.atime, stats.mtime); }
-      catch (error) { throw new Error(`Could not set the copy's dates. Check the file at ${destination}: ${error.message}`); }
     } else {
       throw new Error("Only files, folders and links can be moved across volumes.");
     }

@@ -1,6 +1,7 @@
 // Pure view logic for scheduled tasks, which the Bots page lists with the
 // bots (#757), kept out of JSX so it can be tested in Node.
-import { INTERVAL, ONE_TIME, nextRunAfter, sameSchedule } from '../../schedule-spec.js';
+import { INTERVAL, ONE_TIME } from '../../schedule-spec.js';
+import { previewSlot } from './schedule-preview-view.js';
 import { isFailure } from '../../outcomes.js';
 import { toneTagClass } from './outcome-tags.js';
 import { formatDate, formatTime } from './date-format.js';
@@ -30,10 +31,8 @@ export function describeSchedule(spec) {
 export function schedulePreview(spec, item, now = Date.now()) {
   if (!spec) return {};
   try {
-    const same = item && sameSchedule(spec, item.schedule);
-    const at = same ? Date.parse(item.nextRunAt) : nextRunAfter(spec, now);
-    if (!same && !at) return { error: 'Choose a date and time in the future.' };
-    if (!Number.isFinite(at) || item?.runsDisabled || (item?.schedule && !item.enabled)) return {};
+    const { first: at, paused } = previewSlot(spec, item, now);
+    if (!Number.isFinite(at) || item?.runsDisabled || paused) return {};
     return { at, text: formatDate(at, { weekday: 'short', month: 'short', day: 'numeric',
       year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric',
       hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) };

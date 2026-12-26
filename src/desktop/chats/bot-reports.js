@@ -112,7 +112,8 @@ export function createBotReports({ chats, bots, botChat, isWorking, isQuitting, 
   function botRunFinished(botId, { taskName, outcome, report, recorded = true } = {}) {
     const chat = botChat(botId);
     if (!chat) return false;
-    if (!recorded) chat.unrecordedRuns = [...chat.unrecordedRuns, { ...(taskName ? { taskName } : {}), outcome, report }].slice(-MAX_UNRECORDED_RUNS);
+    if (!recorded) chat.unrecordedRuns = [...chat.unrecordedRuns,
+      { ...(taskName ? { taskName } : {}), outcome, report, recorded: false }].slice(-MAX_UNRECORDED_RUNS);
     deliverRunReports(chat);
     return true;
   }

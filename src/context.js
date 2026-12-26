@@ -300,7 +300,7 @@ export function toolResultCalls(items) {
 }
 
 // Fields an action's shortened result keeps in its note: how it ended and
-// where its whole output is. Every request is built from the same message
+// where its output is and whether that file is complete. Every request is built from the same message
 // objects, often several times while compacting, so each is parsed once.
 const KEPT_ACTION_FIELDS = ["exit_code", "full_output_path"];
 const keptFieldsCache = new WeakMap();
@@ -316,8 +316,10 @@ function readKeptFields(message) {
   let result;
   try { result = JSON.parse(message.content.slice(message.role === "tool" ? 0 : at + marker.length)); } catch { return {}; }
   if (!result || typeof result !== "object" || Array.isArray(result)) return {};
-  return Object.fromEntries(KEPT_ACTION_FIELDS.filter((field) => ["number", "string"].includes(typeof result[field]))
+  const kept = Object.fromEntries(KEPT_ACTION_FIELDS.filter((field) => ["number", "string"].includes(typeof result[field]))
     .map((field) => [field, result[field]]));
+  if (kept.full_output_path && result.full_output_truncated === true) kept.full_output_truncated = true;
+  return kept;
 }
 
 // What a shortened earlier result tells the model to do (#785). A read can
@@ -325,8 +327,9 @@ function readKeptFields(message) {
 // kept: the action's fields to show beside the note ({} for a read).
 function shortenedResultAdvice(message, call, readOnly) {
   if (call && readOnly(call.name, parseArguments(call.rawArgs))) {
-    // A read saved whole (src/result-store.js) is paged from its file.
-    const { full_output_path: saved } = keptActionFields(message);
+    const { full_output_path: saved, full_output_truncated } = keptActionFields(message);
+    if (full_output_truncated) return { advice: "The saved output is incomplete. Narrow the read if you need more.",
+      kept: { full_output_path: saved, full_output_truncated } };
     return saved ? { advice: "Page it from full_output_path if you need it again.", kept: { full_output_path: saved } }
       : { advice: "Re-read or page it if you need it again.", kept: {} };
   }

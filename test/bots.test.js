@@ -466,6 +466,27 @@ test("a bot's chat is owed the report of every run it has not been given", async
   assert.equal(existsSync(join(BOTS_DIR, `${bot.id}.reported`)), false);
 });
 
+test("a shortened report stays visibly incomplete in chat and tools without losing the newest warning in the brief", async () => {
+  const { briefParts } = await import("../src/desktop/renderer/briefing.js");
+  const bot = bots.createBot({ name: "Updates", mission: "Summarize the inbox." });
+  const report = "## Decide today\n- Review\n## Meeting prep\nNone\n## Waiting on others\n- Quote\n  Draft: " +
+    "x".repeat(2000) + "\n## Could not check\nInbox offline.";
+  writeRun(bot.id, "2026-03-02T08:00:00.000Z", "Partial", report);
+  const [summary] = bots.unreportedRuns(bot.id).runs;
+  assert.equal(summary.truncated, true);
+  assert.match(summary.report, /…$/);
+  const post = bots.runReportPost(summary);
+  assert.match(post.text, /Report shortened.*Recent reports/);
+  assert.equal(briefParts(post.text), null, "never offer the unfinished draft");
+  assert.ok(briefParts(report).some(part => part.draft));
+  assert.match(bots.botChatBrief(bot), /Inbox offline\./);
+  const [recent] = botsFeature.handlers.bot_get({ id: bot.id }).recent_runs;
+  assert.equal(recent.truncated, true);
+  assert.equal(recent.report.length, 600);
+  writeRun(bot.id, "2026-03-03T08:00:00.000Z", "Finished", "x".repeat(20000));
+  assert.match(bots.botChatBrief(bot), /Report shortened\./);
+});
+
 test("a run report is written for the user, with a note that tells the model what it is", () => {
   const post = bots.runReportPost({ started: "2026-03-02T08:00:00.000Z", outcome: "Finished", report: "  Two new orders.  " });
   assert.match(post.text, /^\*\*Unattended run: Finished\*\* · .*2026.*\n\nTwo new orders\.$/);

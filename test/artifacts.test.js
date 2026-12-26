@@ -119,6 +119,22 @@ test("number formats show a value as Excel would", () => {
   assert.equal(isDateFormat("\"day\" 0"), false, "letters in quoted text are not date parts");
 });
 
+test("unsupported masks keep the original number in the formatter and rendered workbook", async () => {
+  const zip = await JSZip.loadAsync(await styledWorkbook());
+  const styles = await zip.file("xl/styles.xml").async("string");
+  const sheet = await zip.file("xl/worksheets/sheet1.xml").async("string");
+  for (const [code, value] of [["000-00-0000", 123456789], ["[Red]General", 123456789], ["0.00e+00", 0.000123],
+    ["[Blue]general", -123], ["0;[Red](000-000)", -123456], ["0;[Red]General", -17], ["0.0e-00", 0.0023]]) {
+    assert.equal(formatNumber(value, code), String(value), code);
+    zip.file("xl/styles.xml", styles.replace("&quot;$&quot;#,##0.00", code), { createFolders: false });
+    zip.file("xl/worksheets/sheet1.xml", sheet.replace("<v>1200.5</v>", `<v>${value}</v>`), { createFolders: false });
+    const html = renderWorkbookHtml(parseWorkbook(await zip.generateAsync({ type: "nodebuffer" })));
+    assert.ok(html.includes(`>${value}</td>`), code);
+  }
+  assert.equal(formatNumber(42, '0" General 00"'), "42 General 00");
+  assert.equal(formatNumber(12, '000"–"00'), "12");
+});
+
 test("conditional formats keep the signed number instead of applying the wrong label or scale", () => {
   const scaled = '[>=1000000]$#,##0.0,,"M";[>=1000]$#,##0.0,"K";$#,##0';
   const labelled = '[Red][<0]"Loss "$#,##0;"Gain "$#,##0';
@@ -653,6 +669,18 @@ test("files go to Orion's artifacts folder unless a path is given, and never ove
     ["//cdn.example.com/b.js", "https://cdn.example.com/a.css", "https://example.com/i.png", "https://fonts.example.com/f.css"]);
 });
 
+test("offline resource warnings read quoted attributes and responsive image candidates by exact name", () => {
+  assert.deepEqual(externalReferences(`<img alt="April > March" src="//a.example/chart.png">
+    <img data-src="https://ignored.example/image" title='src="https://ignored.example/quoted"'>
+    <img src="local.png" src="https://ignored.example/duplicate">
+    <source srcset="data:image/png;base64,AAAA 1x, https://b.example/large.png 2x">
+    <IMG SRCSET='//c.example/one.png, //d.example/two.png 2x' data-srcset="//ignored.example/other">
+    <link title='test > 1' data-href="//ignored.example/css" href="//e.example/sheet.css"> `),
+  ["//a.example/chart.png", "https://b.example/large.png", "//c.example/one.png", "//d.example/two.png", "//e.example/sheet.css"]);
+  assert.deepEqual(externalReferences('<img srcset="data:image/png;base64,//example.org/local 1x, local.png 2x">'), []);
+  assert.deepEqual(externalReferences('<img alt="open > src=//ignored.example/image>'), []);
+});
+
 test("finding a page's external references takes time linear in its length (#386)", () => {
   const started = Date.now();
   assert.deepEqual(externalReferences("<img ".repeat(600_000)), []);
@@ -765,10 +793,11 @@ test("create_artifact writes the file, lists it and tells the interface; a refus
   mkdirSync(folder);
   const context = { state, ui };
 
-  const page = await createArtifactTool({ type: "html", title: "Page", path: folder, html: "<!doctype html><script src=\"https://cdn.example.com/x.js\"></script><h1>Hi</h1>" }, context);
+  const page = await createArtifactTool({ type: "html", title: "Page", path: folder, html: '<!doctype html><script src="https://cdn.example.com/x.js"></script><h1>Hi</h1>' +
+    '<img alt="April > March" data-src="//ignored.example" src="//chart.example/a.png" srcset="//chart.example/b.png 2x">' }, context);
   assert.deepEqual([page.ok, page.action, page.id, page.type, page.path, page.shown_to_user], [true, "artifact_created", "a1", "html", join(folder, "Page.html"), false]);
   assert.equal(page.preview_status, "requested");
-  assert.deepEqual(page.not_loaded, ["https://cdn.example.com/x.js"]);
+  assert.deepEqual(page.not_loaded, ["https://cdn.example.com/x.js", "//chart.example/a.png", "//chart.example/b.png"]);
   assert.match(page.warning, /offline/);
   assert.equal(readFileSync(page.path, "utf8").includes("<h1>Hi</h1>"), true);
 

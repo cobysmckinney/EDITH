@@ -15,12 +15,15 @@ export const PROCESS_LANE = Object.freeze([
   "elevated-temp.test.js",
   "elevation.test.js",
   "eval-harness.test.js",
+  "file-tools.test.js",
   "health.test.js",
   "install-shortcut.test.js",
   "installer-update.test.js",
   "key-store.test.js",
   "launch.test.js",
+  "launcher-modes.test.js",
   "linked-kill-recovery.test.js",
+  "notify.test.js",
   "powershell-json.test.js",
   "powershell-reply.test.js",
   "powershell-run.test.js",
@@ -50,10 +53,10 @@ export const PROCESS_LANE_CONCURRENCY = 2;
 // (scripts/ci-changes.js); the nightly runs the whole suite both ways.
 export const POWERSHELL_LANE = Object.freeze([
   "agent-runtime-windows.test.js", "deployment.test.js", "elevated-node-options.test.js",
-  "key-store.test.js", "windows-events-tool.test.js",
+  "key-store.test.js", "windows-events-tool.test.js", "file-tools.test.js",
   "shell-platform.test.js", "shell-session.test.js", "ps-session.test.js", "powershell-run.test.js",
   "powershell-reply.test.js", "script-check.test.js", "elevation.test.js", "health.test.js",
   "remote-hosts.test.js", "windows-system.test.js", "elevated-temp.test.js",
   "launch.test.js", "uninstall.test.js", "update-elevate.test.js", "install-shortcut.test.js",
-  "installer-update.test.js", "site.test.js",
+  "installer-update.test.js", "site.test.js", "launcher-modes.test.js", "notify.test.js",
 ]);

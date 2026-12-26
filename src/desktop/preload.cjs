@@ -347,7 +347,7 @@ const METHODS = [
   {"path":"learning.source","channel":"learning-source","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]}],"invalid":"Invalid skill."},
   {"path":"learning.edit","channel":"learning-edit","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]},{"name":"text","check":["string"]},{"name":"version","check":["integer"]},{"name":"revision","check":["string",{"min":64,"max":64}],"optional":true}],"invalid":"Invalid skill edit."},
   {"path":"review.list","channel":"review-list","params":[]},
-  {"path":"review.detail","channel":"review-detail","params":[{"name":"id","check":["string",{"max":160,"nonBlank":true}]}],"invalid":"Invalid run."},
+  {"path":"review.detail","channel":"review-detail","params":[{"name":"id","check":["string",{"max":160,"nonBlank":true}]},{"name":"page","check":["integer",{"min":0}],"default":0}],"invalid":"Invalid run."},
   {"path":"review.mark","channel":"review-mark","params":[{"name":"id","check":["string",{"max":160,"nonBlank":true}]},{"name":"done","check":["boolean"]}],"invalid":"Invalid review."},
   {"path":"schedule","channel":"schedule","params":[]},
   {"path":"outlook.threads","channel":"outlook-threads","params":[{"name":"subject","check":["string",{"max":120}]}],"invalid":"Invalid Outlook subject."},

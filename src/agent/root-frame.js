@@ -199,7 +199,7 @@ export function installRootFrame(ctx) {
       if (clarifyLocalAccess(turn, reply, round)) return { continue: true };
       if (needsVerificationFollowUp(turn, round)) {
         turn.verificationFollowUp = true;
-        turn.history.push({ role: 'user', content: `${CLIENT_NOTE_PREFIX}\nHost evidence has an unverified submitted action. You have one bounded follow-up within this request's remaining tool rounds. Use read-only operations to check an exact target and expected result where possible; do not submit, repeat, or modify anything. If verification is unavailable, report the gap honestly.` });
+        turn.history.push({ role: 'user', content: `${CLIENT_NOTE_PREFIX}\nHost evidence has an unverified submitted action. You have one bounded follow-up within this request's remaining tool rounds. Use read-only operations to check an exact target and expected result where possible; do not submit, repeat, or modify anything. If verification is unavailable, report the gap honestly. This verification phase ends if the user revises the task.` });
         return { continue: true };
       }
       reportFinalReply(turn, reply);
@@ -247,6 +247,10 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
     }
     update.status = 'applied';
     current.lastUpdate = update;
+    // A saved user revision supersedes the previous answer and its
+    // read-only check. Keep the evidence, approvals and remaining budget.
+    ctx.dropDoneSignal();
+    turn.verificationFollowUp = false;
     if (turn.boardNote) {
       turn.boardNote = () => "The bot board closed when the user updated the request. No new invitations were sent.";
       turn.toolset = ctx.rootToolset();

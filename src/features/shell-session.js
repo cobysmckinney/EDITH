@@ -84,13 +84,13 @@ export default {
   readOnly: [],
   handlers: { run_shell: runShellInSession, shell_session: shellSessionTool },
   location: { run_shell: runShellLocation },
-  guidance: persistent
+  guidance: (persistent
     ? "Shell: run_shell keeps one PowerShell session per chat, so variables, functions, imported modules, PSSessions " +
       "and Set-Location persist between calls (ErrorActionPreference is Stop at the start of each call). Use fresh: true " +
       "for an isolated one-off process and shell_session {action: \"status\"|\"reset\"} to inspect or restart the session. " +
-      "If a result has session_reset, earlier state is gone. When output is shortened, full_output_path holds all of it: " +
-      "page it with read_file or search_files instead of re-running."
-    : "Shell: when run_shell output is shortened, full_output_path holds all of it: page it with read_file or search_files instead of re-running.",
+      "If a result has session_reset, earlier state is gone. "
+    : "Shell: ") +
+    "For long run_shell output, page full_output_path with read_file or search_files instead of re-running. If full_output_truncated is true, that file is incomplete.",
   createState: () => ({ session: null }),
   resetState: closeSession,
   // The next run_shell call starts a session in the chat's new folder.

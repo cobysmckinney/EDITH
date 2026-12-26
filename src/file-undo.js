@@ -3,10 +3,11 @@
 // The renderer supplies only its id. Paths and bytes come from local records,
 // never from a restored chat, tool arguments supplied to IPC, or an export.
 import { randomUUID } from "node:crypto";
-import { linkSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
+import { linkSync, lstatSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import { decideApproval, loadApprovalRules } from "./approvals.js";
 import { botKnowledge } from "./bot-knowledge.js";
+import { retireMoveSource } from "./file-move.js";
 import { atomicWriteFile, fileRevision, fileRevisionOnDisk } from "./file-writes.js";
 import {
   MAX_UNDO_FILE_BYTES, UNDO_KEEP_MS, belongsTo, readBefore, saveFileChange, updateFileChanges, validActionId, validUndoScope,
@@ -146,13 +147,11 @@ function moveBack({ path, originalPath, originalFolder, afterStamp }) {
   try { linkSync(path, originalPath); }
   catch { throw new UndoProblem("Could not restore the original name without overwriting another file. Nothing moved."); }
   try {
-    if (stamp(originalPath, 2n) !== afterStamp || stamp(path, 2n) !== afterStamp) throw changed();
-    unlinkSync(path);
-  } catch {
-    try {
-      if (stamp(originalPath, 2n) === afterStamp && stamp(path, 2n) === afterStamp) unlinkSync(originalPath);
-    } catch { /* The user must check both locations. */ }
-    throw new UndoProblem("Could not confirm the move. Check both locations before continuing.");
+    retireMoveSource(path, originalPath, current => {
+      if (stamp(current, 2n) !== afterStamp || stamp(originalPath, 2n) !== afterStamp) throw changed();
+    });
+  } catch (error) {
+    throw new UndoProblem(`Could not confirm the move. Check both locations before continuing. ${error.message}`);
   }
 }
 

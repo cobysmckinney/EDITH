@@ -33,6 +33,7 @@ const lanePattern = new RegExp(`^test/(?:${POWERSHELL_LANE.map(escape).join("|")
 // What starts PowerShell or installs Orion, and what decides how the tests run.
 const POWERSHELL_RELEVANT = [
   /\.ps[dm]?1$/i,
+  /^src\/(?:constants|debug|file-move|notify)\.js$/,
   /^src\/(?:shell[a-z-]*|ps-session|powershell-[a-z-]+|script-check[a-z-]*|elevation|health|remote|hosts|host-facts|command-scripts|data-transfer|windows-[a-z-]+|launcher-executable|protected-store)\.js$/,
   /^src\/features\/(?:windows-[a-z-]+|elevation|remote-hosts|health|script-check|shell[a-z-]*)\.js$/,
   /^src\/update\//,

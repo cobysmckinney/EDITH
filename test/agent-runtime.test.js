@@ -1407,6 +1407,33 @@ for (const mode of ['native', 'bridge']) {
   });
 }
 
+test("an applied update ends verification and the new work gets its own read-only check", async () => {
+  config("MAX_TOOL_ROUNDS=8\n");
+  const path = name => join(workspace, "revised-" + name + ".txt");
+  const write = name => callWith("edit_file", { path: path(name), old_str: "", new_str: name }, name);
+  let requests = 0;
+  const { agent } = await agentWith(async () => {
+    switch (++requests) {
+      case 1: return write("first");
+      case 2: return final("First file created.");
+      case 3:
+        await agent.submit("/update Create the second file too");
+        return write("discarded");
+      case 4: return write("second");
+      case 5: return final("Second file created.");
+      case 6: return write("unrequested");
+      default: return final("Still unverified.");
+    }
+  });
+  await agent.submit("Create the first file");
+  assert.equal(readFileSync(path("first"), "utf8"), "first");
+  assert.equal(readFileSync(path("second"), "utf8"), "second");
+  assert.equal(existsSync(path("discarded")), false);
+  assert.equal(existsSync(path("unrequested")), false);
+  assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 2);
+  assert.equal(agent.conversation.filter(m => m.role === "tool" && m.content?.includes("blocked_by_verification")).length, 1);
+});
+
 // A change nothing can verify (a custom tool's, a shell command's) is done:
 // Finished, never Verified, and no warning.
 test("a final answer after a change with no way to verify it finishes without a warning", async () => {

@@ -342,7 +342,7 @@ export function createChatManager(options) {
       unrecordedRuns: [], reportedRuns: new Set(),
       // Notes the user handed back with a browser tab while the chat was
       // idle, sent with their next message (handBackNote). In memory only.
-      heldNotes: [],
+      heldNotes: [], postingNote: false,
       // From the open-chat list (a path or null); undefined once applied.
       savedDirectory: directory,
     };
@@ -670,10 +670,12 @@ export function createChatManager(options) {
     const chat = get(chatId);
     assertCanSubmit(chat);
     const { message, notes } = withHeldNotes(chat, text);
+    const includedNotes = chat.heldNotes.length;
     const onMessageAccepted = () => {
       if (notes) {
-        chat.heldNotes = [];
+        chat.heldNotes.splice(0, includedNotes);
         chat.ui.followUp({ status: "applied", text: notes, next: true });
+        if (chat.heldNotes.length) showHeldNotes(chat);
       }
       onAttachmentsTaken?.();
     };
@@ -696,20 +698,37 @@ export function createChatManager(options) {
     const chat = get(chatId);
     const text = typeof note === "string" ? note.trim() : "";
     if (!text || text.length > MAX_HELD_NOTE_CHARS) throw new Error("Invalid note.");
+    if (chat.postingNote) throw new Error("Another browser note is still being delivered.");
+    if (chat.heldNotes.length >= MAX_HELD_NOTES) {
+      throw Object.assign(new Error("The browser note queue is full. Send the queued notes in chat first, or hand back without a note."),
+        { code: "NOTE_QUEUE_FULL" });
+    }
     // The note is the user's message: like a new one, it cancels a Done
     // Orion marked and that is still to happen.
     modelDoneRule.cancel(chat);
-    if (await followUpToTask(chat, text)) return "follow-up";
-    chat.heldNotes = [...chat.heldNotes, text].slice(-MAX_HELD_NOTES);
-    chat.ui.followUp({ status: "queued", text: chat.heldNotes.join("\n\n"), next: true });
+    chat.lastActivity = now();
+    persistList();
+    emitStatus(true);
+    if (!chat.background && chat.agent?.busy) {
+      chat.postingNote = true;
+      try {
+        if (await followUpToTask(chat, text)) return "follow-up";
+        get(chatId); // The chat may have closed during delivery.
+      } finally { chat.postingNote = false; }
+    }
+    chat.heldNotes.push(text);
+    showHeldNotes(chat);
     return "next-message";
+  }
+
+  function showHeldNotes(chat) {
+    chat.ui.followUp({ status: "queued", text: chat.heldNotes.join("\n\n"), next: true });
   }
 
   // The note (with any held before it) as a follow-up to the chat's running
   // task, as the composer sends one (chats:task-update). False when no task
   // runs or it was not taken.
   async function followUpToTask(chat, text) {
-    if (chat.background || !chat.agent?.busy) return false;
     const { taskEvidence, taskUpdate } = chat.agent.sessionSnapshot();
     const taskId = taskEvidence?.taskId;
     if (typeof taskId !== "string" || !taskId) return false;
@@ -803,7 +822,7 @@ export function createChatManager(options) {
   // shown, or finishing in another process.
   function idleEnough(chat, cutoff, browserWaits) {
     if (chat.closing || chat.opening || chat.settled || chat.botId || chat.background || chat.id === activeChatId) return false;
-    if (browserWaits.has(chat.id)) return false;
+    if (browserWaits.has(chat.id) || chat.heldNotes.length || chat.postingNote) return false;
     if (isWorking(chat) || chat.ui.prompting || chat.starting || chat.unseen) return false;
     if (!(chat.lastActivity < cutoff)) return false;
     if (chat.agent.conversation.length) return !chat.agent.kept;
@@ -820,7 +839,7 @@ export function createChatManager(options) {
     if (isWorking(chat) || chat.starting || chat.ui.prompting) return "busy";
     if (chat.unseen) return "unread";
     // A hand-back note queued for the next message is the user's own words, not read yet.
-    if (chat.heldNotes.length) return "queued";
+    if (chat.heldNotes.length || chat.postingNote) return "queued";
     if (!chat.agent?.ready || !chat.agent.conversation.length || chat.agent.kept) return "pinned";
     return "";
   }

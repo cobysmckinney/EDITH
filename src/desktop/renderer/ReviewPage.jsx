@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Button, Empty, useLoader, useMinute, useOfferedFilter } from './ui.jsx';
 import { BotAvatar } from './BotAvatar.jsx';
-import { Markdown } from './Markdown.jsx';
+import { RunReport } from './RunReport.jsx';
 import { Confirmation } from './Dialogs.jsx';
 import { LoadError } from './LoadError.jsx';
 import { useSubmission } from './EditorForm.jsx';
@@ -44,16 +44,13 @@ function Receipts({ actions }) {
 }
 
 function RunDetail({ id, onOpenSession }) {
-  const detail = useLoader(() => api.review.detail(id), null, id);
-  const run = detail.data;
   return <div className="review-details">
-    <LoadError request={detail} label="report" loading />
-    {run && <>
+    <RunReport id={id}>{(run, body) => <>
       <Receipts actions={run.actions} />
       {run.errors.length > 0 && <p>{run.errors.join('\n')}</p>}
-      <Markdown text={(run.report || 'No written report.') + (run.truncated ? '…' : '')} />
+      {body}
       {run.sessionId && onOpenSession && <Button small onClick={() => onOpenSession(run.sessionId)}>Open saved run</Button>}
-    </>}
+    </>}</RunReport>
   </div>;
 }
 

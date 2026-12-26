@@ -2,7 +2,7 @@
 // it is saved: the task editor's preview. Pure, with no side effects and no
 // model: the same rules as the scheduler (nextRunAfter, src/schedule-spec.js),
 // so the preview is what the scheduler will do. The renderer bundles it.
-import { parseSchedule, nextRunAfter } from "./schedule-spec.js";
+import { parseSchedule, nextRunAfter, slotAfterStart } from "./schedule-spec.js";
 
 // How long a due run that needs the model waits for the network before it
 // starts anyway and reports what failed (#777). The scheduler's wait
@@ -41,15 +41,16 @@ export function clockChangeAt(schedule, at, previous) {
 // still due, but the scheduler catches up only once and counts the next
 // time from the actual start (markStarted). Assume it can start now.
 // Throws when the text is not a schedule (parseSchedule's message).
-export function upcomingRuns(spec, { now = Date.now(), count = PREVIEW_RUNS, first = null } = {}) {
+export function upcomingRuns(spec, { now = Date.now(), count = PREVIEW_RUNS, first = null, manual = false } = {}) {
   const schedule = typeof spec === "string" ? parseSchedule(spec) : spec;
   const runs = [];
   let previous = now;
   let at = Number.isFinite(first) ? first : nextRunAfter(schedule, now);
   while (Number.isFinite(at) && runs.length < count) {
-    runs.push({ at, clock: at < now ? null : clockChangeAt(schedule, at, previous) });
+    const queued = manual && !runs.length;
+    runs.push({ at, clock: at < now || queued ? null : clockChangeAt(schedule, at, previous) });
     previous = Math.max(now, at);
-    at = nextRunAfter(schedule, previous);
+    at = slotAfterStart(schedule, previous, queued);
   }
   return runs;
 }

@@ -7,6 +7,7 @@ import { ownerOf } from '../bot-tasks.js';
 import { readJobs } from '../schedule.js';
 import { listRunStems, readRunAsync, runStartedOf, RUNS_KEPT_PER_JOB } from '../run-records.js';
 import { needsReview } from '../run-outcome.js';
+import { reportExcerpt, reportPage } from '../run-report-text.js';
 import { ORION_BOT } from '../bot-mentions.js';
 import { loadSession } from '../sessions.js';
 import { actionRows } from './action-rows.js';
@@ -39,6 +40,11 @@ function lookup(id) {
   return { owner, job, stem };
 }
 
+function reviewSummary(job, run) {
+  const text = run.errors[0] || (job.kind === 'outlook' ? run.report.split('\n\n', 1)[0] : run.report);
+  return reportExcerpt(text.replace(/\s+/g, ' '), 240).report;
+}
+
 export async function reviewList() {
   const seen = new Set(reviewed.read().ids);
   const candidates = retainedRuns(readJobs()).filter(item => !seen.has(item.id));
@@ -51,7 +57,7 @@ export async function reviewList() {
       if (run && !needsReview(run)) return;
       const preview = run && { started: run.started,
         outcome: run.outcome, refused: run.approval?.refused ?? 0, gaps: run.coverage?.gaps ?? 0,
-        summary: (run.errors[0] || (job.kind === 'outlook' ? run.report.split('\n\n', 1)[0] : run.report)).replace(/\s+/g, ' ').slice(0, 240) };
+        summary: reviewSummary(job, run) };
       rows.push({ id, jobId: job.id, stem, preview });
     }));
   }
@@ -84,7 +90,7 @@ async function readReviewRun(id) {
   return run;
 }
 
-export async function reviewDetail(id) {
+export async function reviewDetail(id, page = 0) {
   const run = await readReviewRun(id);
   // The task could have been removed or turned into a bot during the read.
   const { job } = lookup(id);
@@ -101,7 +107,7 @@ export async function reviewDetail(id) {
       }
     } catch { /* Reports outlive checkpoints. */ }
   }
-  return { report: run.report.slice(0, 12000), truncated: run.report.length > 12000, errors: run.errors, actions, sessionId };
+  return { ...reportPage(run.report, page), errors: run.errors, actions, sessionId };
 }
 
 export async function setReviewed(id, done) {

@@ -42,6 +42,19 @@ test("a renderer-only pull request runs the Windows tests but not the 5.1 lane",
   assert.deepEqual(classifyChanges(["src/agent/turn-loop.js"]), { linux: true, windows: true, powershell: false });
 });
 
+test("host selection, diagnostics, move recovery and notifications run their own checks in the 5.1 lane", () => {
+  for (const [path, suite] of [
+    ["src/constants.js", "shell-platform.test.js"],
+    ["src/debug.js", "launcher-modes.test.js"],
+    ["src/file-move.js", "file-tools.test.js"],
+    ["src/notify.js", "notify.test.js"],
+  ]) {
+    assert.deepEqual(classifyChanges([path]), { linux: true, windows: true, powershell: true }, path);
+    assert.ok(POWERSHELL_LANE.includes(suite), suite);
+    assert.equal(classifyChanges([`test/${suite}`]).powershell, true, suite);
+  }
+});
+
 test("what starts PowerShell, updates or installs runs the 5.1 lane", () => {
   for (const path of ["src/ps-session.js", "src/shell.js", "src/powershell-run.js", "src/script-check-worker.ps1", "src/windows-system.js",
     "src/features/remote-hosts.js", "src/features/windows-admin.js", "src/update/updater.js", "src/desktop/launch.js", "scripts/install-orion.ps1", "scripts/install-wingman.ps1", "scripts/install-edith.ps1",

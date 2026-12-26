@@ -76,7 +76,8 @@ on `orion:<channel>` and the main process rejects requests from any other frame.
 `review.list()` returns short summaries and an unreadable count across
 the current tasks. An Outlook watch also carries `watch: { id, subject }`
 for the user to open it. The subject stays out of the follow-up draft.
-`review.detail(id)` returns the report and errors. The
+`review.detail(id, page = 0)` returns a page of the report, the page count
+and errors. Pages start at zero and preserve whole Unicode characters. The
 action receipts and session id are available only when the saved run's
 job and owner match. `review.mark(id, done)` acknowledges one run or
 undoes its acknowledgement. None of these methods executes a task.
@@ -196,7 +197,9 @@ them newest first: `{ version, at, by, run, from, chars, diff, text }`, where
 ("  ", "- ", "+ " lines) from the version before it, or null. A bot's
 `recentRuns` are newest first, each `{ started, finished, outcome,
 session, report, errors, notebookVersion }`: `report` is the run's reply
-('' when it gave none), `errors` the list Orion recorded for the run
+('' when it gave none). A shortened reply includes `truncated: true` and
+`reportKey`. Prefix the key with the owner id and a slash for `review.detail`.
+`errors` is the list Orion recorded for the run
 (src/run-records.js), and `notebookVersion` the version that run wrote, or
 null. The tag colour of an `outcome` comes from src/outcomes.js.
 `action(id, 'restore-notebook-version', n)` makes version n current again
@@ -371,7 +374,7 @@ a different bot's browser.
 | `chooseCertificate(tabId, requestId, index = null)` | boolean | Answers a site's request for a client certificate (a smart card's, or one installed on this computer): `index` is the chosen one's place in the request's `choices`, `null` continues without a certificate. `false` when that request is no longer waiting. Only the user answers; the browser tool cannot. |
 | `handoff(tabId, done)` | boolean | Hands back a tab Orion handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
 | `takeOver(tabId)` | boolean | Take over (#848): Orion pauses in the tab; its next operations there (and `close_tab`, `show`) wait until `handBack`, the hand-off limit (10 minutes, then they report that nothing was done), the tab closing or Stop. Its other tabs go on. `false` when the tab is already the user's or a hand-off waits there. |
-| `handBack(tabId, note = '')` | boolean | Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Orion: the operation that waited gets it in its result's `taken_over` (`{ by, handed_back, paused_ms, note? }`). When none waited, it is the user's message in the tab's own chat and no other (`chats.handBackNote` in main): a running task reads it before its next step (a `follow-up` event, as `updateTask`); an idle chat shows it queued (`follow-up` with `next: true`) and sends it in front of the user's next message, without starting a turn by itself. It never reaches diagnostics. `false` when the tab is not taken over. |
+| `handBack(tabId, note = '')` | boolean | Ends a take-over. `note` is an optional plain line of at most 500 characters. A waiting operation gets it in `taken_over` (`{ by, handed_back, paused_ms, note? }`). Otherwise `chats.handBackNote` delivers it to this tab’s chat. A running task reads it before its next step (a `follow-up` event, as `updateTask`). An idle chat queues up to five notes (`follow-up` with `next: true`) for the user’s next message. A rejected note leaves the take-over and draft open. Notes never reach diagnostics. Returns `false` when the tab is not taken over. |
 | `clearData(chatId?, ownBrowser?)` | `true` | Clears the selected browser profile's site data, cache, history and timelines, then reloads its tabs. Other profiles are unaffected. |
 | `history(query = '', limit = 50, chatId?)` | `Visit[]` | Pages visited in the active browser profile (#848, `src/browser/visits.js`, `~/.orion/browser-visits.json` for the shared profile or `visits.json` beside a bot's profile), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
 | `clearHistory(chatId?, ownBrowser?)` | `true` | Forgets visited pages and timelines for the active profile, including recently closed tabs. Site sign-ins stay. |
@@ -1099,7 +1102,7 @@ in main.
 | `learning.source(botId, name)` | `learning-source` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text | Invalid skill. |
 | `learning.edit(botId, name, text, version, revision?)` | `learning-edit` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text; `text`: text; `version`: a safe integer; `revision`: text of 64 to 64 characters (optional) | Invalid skill edit. |
 | `review.list()` | `review-list` | none | |
-| `review.detail(id)` | `review-detail` | `id`: text of at most 160 characters, not blank | Invalid run. |
+| `review.detail(id, page = 0)` | `review-detail` | `id`: text of at most 160 characters, not blank; `page`: a safe integer, at least 0 (default `0`) | Invalid run. |
 | `review.mark(id, done)` | `review-mark` | `id`: text of at most 160 characters, not blank; `done`: a boolean | Invalid review. |
 | `schedule()` | `schedule` | none | |
 | `outlook.threads(subject)` | `outlook-threads` | `subject`: text of at most 120 characters | Invalid Outlook subject. |

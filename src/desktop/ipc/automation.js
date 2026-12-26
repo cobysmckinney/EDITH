@@ -6,7 +6,7 @@ const run = () => arg('id', v.string({ max: 160, nonBlank: true }));
 
 export default [
   method('review.list', 'review-list'),
-  method('review.detail', 'review-detail', { params: [run()], invalid: 'Invalid run.' }),
+  method('review.detail', 'review-detail', { params: [run(), arg('page', v.integer({ min: 0 }), { default: 0 })], invalid: 'Invalid run.' }),
   method('review.mark', 'review-mark', { params: [run(), arg('done', v.boolean())], invalid: 'Invalid review.' }),
   method('schedule', 'schedule'),
   method('outlook.threads', 'outlook-threads', {

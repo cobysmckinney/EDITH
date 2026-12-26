@@ -14,7 +14,8 @@ import { randomUUID } from "node:crypto";
 import { machinePolicy, SCHEDULE_BLOCKED } from "./machine-policy.js";
 import { ownerOf } from "./bot-tasks.js";
 import { botComputer, checkBotFolder, isManagedFolder } from "./bot-computer.js";
-import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, removeJobAsync, isBotJob, isRunNow, jobRunMode } from "./schedule.js";
+import { readJobs, updateJobs, findJob, removeJob, removeJobAsync, isBotJob, isRunNow, jobRunMode } from "./schedule.js";
+import { slotAfterStart } from "./schedule-spec.js";
 import { writeRunRecord, runRecordSince, removeRunRecords } from "./run-records.js";
 import { isSuccess, isCompleted } from "./outcomes.js";
 import { readTunables } from "./config.js";
@@ -252,7 +253,7 @@ function recordChildProcess(job, pid) {
 function nextSlotTime(job, now) {
   // An early Run now does not spend a future one-off. Intervals still
   // count from now, and a one-off already due has no future slot.
-  const next = nextRunAfter(job.schedule, now, isRunNow(job) ? null : now);
+  const next = slotAfterStart(job.schedule, now, isRunNow(job));
   if (job.kind === "outlook") return new Date(Math.min(next, job.outlook.deadline)).toISOString();
   return next ? new Date(next).toISOString() : null;
 }
@@ -278,7 +279,8 @@ function markStarted(job, now) {
     // pause_after_run: a paused bot queued with Run now (queueBotRun) runs
     // this once and stays paused. The slot's Run now and network-wait marks
     // end with it.
-    const { last_error: _earlierError, pause_after_run: pauseAfterRun, run_now_at: _runNow, waiting_for_network: _waited, ...rest } = entry;
+    const { last_error: _earlierError, pause_after_run: pauseAfterRun, run_now_at: _runNow,
+      waiting_for_network: _waited, disabled_reason: stoppedFor, ...rest } = entry;
     // Next run counts from now, so a job missed while Orion was closed runs
     // once on catch-up rather than once per missed slot.
     let next;
@@ -288,8 +290,10 @@ function markStarted(job, now) {
     // or the network check was pending. Use the entry we claimed.
     claimed = entry;
     // A bot with no further slot stays active and waits to be run again.
+    const enabled = !pauseAfterRun && Boolean(next || isBotJob(entry));
+    const paused = pauseAfterRun && stoppedFor !== "completed";
     return { ...withoutChild(rest), last_run_at: new Date(now).toISOString(), last_status: "running",
-      next_run_at: next, enabled: pauseAfterRun ? false : next || isBotJob(entry) ? entry.enabled : false };
+      next_run_at: next, enabled, ...(!enabled && !isBotJob(entry) && { disabled_reason: paused ? "paused" : "completed" }) };
   }));
   if (unreadable) recordDiagnostic("scheduled_job_schedule_unreadable", { job: job.id, phase: "scheduler" });
   return claimed;

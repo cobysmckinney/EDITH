@@ -29,7 +29,7 @@ export function Briefing({ text, owner, entry, active = false }) {
         <Button small variant="text" onClick={() => hide(hidden.filter(id => id !== index))}>Undo</Button></div>;
       return <div className="brief-item" key={index}>
         <Markdown text={item} />
-        {(!source || !checked) && <p className="caption">{[!source && 'No source link', !checked && 'Check time unavailable'].filter(Boolean).join(' · ')}</p>}
+        {(!source || !checked) && <p className="caption">{[!source && 'No source link', !checked && 'Check date or time unavailable'].filter(Boolean).join(' · ')}</p>}
         <div className="row-actions">
           {draft ? <Button small aria-expanded={shown === index} onClick={() => setShown(shown === index ? null : index)}>
             {shown === index ? 'Hide draft' : 'Draft in chat'}

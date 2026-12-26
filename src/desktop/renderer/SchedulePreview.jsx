@@ -29,9 +29,9 @@ export function SchedulePreview({ spec, item = null, owner = null, approvalMode 
   const times = useMemo(() => previewTimes(spec, item, now), [spec, item, now]);
   const facts = useMemo(() => previewFacts({ owner, item, approvalMode, scheduler: host?.scheduler, background: host?.background, microsoft, direct }),
     [owner, item, approvalMode, host, microsoft, direct]);
-  if (!spec) return null;
   if (times.error) return <p className="page-warning" role="status">{times.error}</p>;
-  const state = previewStateText({ item, scheduler: host?.scheduler });
+  if (!times.runs.length) return null;
+  const state = previewStateText({ item, scheduler: host?.scheduler, spec });
   return <section className="schedule-preview" aria-labelledby="schedule-preview-title">
     <h3 id="schedule-preview-title">Next {times.runs.length === 1 ? 'time' : `${times.runs.length} times`}</h3>
     {state && <p className="schedule-preview-state">{state}</p>}

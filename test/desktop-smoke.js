@@ -263,9 +263,9 @@ function fakeProvider(request, response, body) {
   }
   if (lastText.includes('Check my inbox for the day ahead')) {
     return say(response, [
-      '## Decide today', '- Review the [quote](https://example.org/quote). Checked 08:05.',
-      '## Meeting prep', '- Vendor call moved to 14:30. Read the [agenda](https://example.org/agenda). Checked 08:06.',
-      '## Waiting on others', '- Overdue [shipping promise](https://example.org/thread). Checked 08:07.',
+      '## Decide today', '- Review the [quote](https://example.org/quote). Checked 2026-12-01 08:05.',
+      '## Meeting prep', '- Vendor call moved to 14:30. Read the [agenda](https://example.org/agenda). Checked 2026-12-01 08:06.',
+      '## Waiting on others', '- Overdue [shipping promise](https://example.org/thread). Checked 2026-12-01 08:07.',
       '  Draft: Could you confirm the shipping date?',
       '## Could not check', '- The shared calendar was unavailable.',
     ].join('\n'));
@@ -2114,6 +2114,22 @@ try {
     assert.match(await js("document.querySelector('.queued-follow-up .queued-label').textContent"), /reads this with your next message$/);
     assert.equal(await js(idle), true, 'the note starts no turn');
     await shot('browser-hand-back-note-queued');
+    for (let index = 2; index <= 5; index++) {
+      assert.equal(await js(`window.orion.browser.takeOver(${quotedTab})`), true);
+      assert.equal(await js(`window.orion.browser.handBack(${quotedTab}, 'Extra note ${index}')`), true);
+    }
+    assert.equal(await js(`window.orion.browser.takeOver(${quotedTab})`), true);
+    await until("!!document.getElementById('browser-hand-back')");
+    await js("document.getElementById('browser-hand-back').click()");
+    await until("document.activeElement?.id === 'browser-hand-back-note'");
+    await fill('#browser-hand-back-note', 'Keep this draft');
+    await js("document.getElementById('browser-hand-back-strip').requestSubmit()");
+    await until("document.body.textContent.includes('note queue is full')");
+    assert.equal(await js("document.getElementById('browser-hand-back-note')?.value"), 'Keep this draft');
+    assert.ok((await browserState()).tabs.find(tab => tab.id === handedTab)?.takenOver);
+    await fill('#browser-hand-back-note', '');
+    await js("document.getElementById('browser-hand-back-strip').requestSubmit()");
+    await until("!document.getElementById('browser-hand-back-strip')");
     smokePauseTab = handedTab;
     assert.equal(await js(`window.orion.browser.takeOver(${quotedTab})`), true);
     await js("document.getElementById('input').focus()");
@@ -2539,7 +2555,7 @@ try {
     const jobs = readJobs();
     let supplierSession;
     for (const [id, outcome, reply, hour] of [
-      ['f1f1f1f1', 'Blocked', 'Two invoices need a reply. The drafts are ready for your review.', 9],
+      ['f1f1f1f1', 'Blocked', 'Two invoices need a reply. The drafts are ready for your review.\n' + 'Invoice details. '.repeat(750) + 'Inbox offline.', 9],
       ['b0b0b0b0', 'Unknown', 'The supplier portal stopped responding after the order update. Check the order before retrying.', 8],
       ['b1b1b1b1', 'Partial', 'Checked three of four suppliers. The Northwind price sheet was unavailable.', 7],
     ]) {
@@ -2563,6 +2579,8 @@ try {
     await shot('needs-review');
     await click('.review-row [aria-expanded]');
     await until("document.querySelector('.review-details')?.textContent.includes('invoices')");
+    await click('.review-details .row-actions button:last-child');
+    await until("document.querySelector('.review-details .report-page')?.textContent.endsWith('Inbox offline.')");
     await click('.review-row .page-actions button:last-child');
     await until("document.querySelectorAll('.review-row').length === 2");
     await click('.review-notice button');
@@ -2706,6 +2724,10 @@ try {
     assert.doesNotMatch(await js("document.getElementById('input').value"), /shipping quotes/);
     await botOptions('main', 'Scheduled tasks');
     await click('.row[data-task-id=f1f1f1f1] .row-head');
+    await click('.row[data-task-id=f1f1f1f1] .bot-run-head');
+    await click('.row[data-task-id=f1f1f1f1] .report .row-actions button:last-child');
+    await until("document.querySelector('.bot-run .report-page')?.textContent.endsWith('Inbox offline.')");
+    await click('.row[data-task-id=f1f1f1f1] .bot-run-head');
     await click('.row[data-task-id=f1f1f1f1] button[aria-label="Edit Morning inbox summary"]');
     await until("document.querySelector('.task-dialog .schedule-preview time')?.textContent.includes('Due since')");
     await shot('schedule-overdue');

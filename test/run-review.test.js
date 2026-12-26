@@ -9,7 +9,7 @@ import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
 fixtureHome("run-review", { workspace: true });
 const { CONFIG_DIR } = await import("../src/constants.js");
-const { createBot, markRunsReported, unreportedRuns } = await import("../src/bots.js");
+const { createBot, markRunsReported, unreportedRuns, runReportPost } = await import("../src/bots.js");
 const { addJob, removeJob, convertJobToBot } = await import("../src/schedule.js");
 const { writeRunRecord, readRun, runStem } = await import("../src/run-records.js");
 const { needsReview } = await import("../src/run-outcome.js");
@@ -125,6 +125,26 @@ test("review restores a damaged acknowledgement store, preserves unknown fields 
   assert.deepEqual((await reviewList()).items, [a, b]);
 });
 
+test("an expanded task report without a saved chat can be read to the end, including across Unicode boundaries", async () => {
+  const { scheduleView } = await import("../src/desktop/data.js");
+  const job = task("Inbox");
+  const reply = "x".repeat(1998) + "🚀" + "a".repeat(9999) + "🚀" + "b".repeat(12000) + "Inbox offline.";
+  record(job, 0, { reply });
+  const [summary] = scheduleView().jobs.find(item => item.id === job.id).recentRuns;
+  assert.equal(summary.truncated, true);
+  assert.equal(summary.report, "x".repeat(1998) + "…");
+  const id = "main/" + summary.reportKey;
+  const pages = await Promise.all([0, 1, 2].map(page => reviewDetail(id, page)));
+  for (const page of pages) {
+    assert.equal(page.pageCount, 3);
+    assert.equal(page.sessionId, null);
+    assert.ok(page.report.isWellFormed());
+  }
+  assert.equal(pages.map(page => page.report).join(""), reply);
+  for (const page of [-1, 0.5, 3]) await assert.rejects(reviewDetail(id, page), /Invalid report page/);
+  await assert.rejects(reviewDetail("wrong/" + summary.reportKey, 1), /no longer available/);
+});
+
 test("detail checks the owning bot and job, excludes unrelated actions and survives expired sessions", async () => {
   const inbox = profile("Inbox"), research = profile("Research");
   const one = task("Invoices", inbox), two = task("Meetings", inbox);
@@ -139,6 +159,7 @@ test("detail checks the owning bot and job, excludes unrelated actions and survi
     const item = items.find(row => row.started === time(i));
     const detail = await reviewDetail(item.id);
     assert.equal(item.summary.length, 240);
+    assert.ok(item.summary.endsWith("…"));
     assert.equal(detail.truncated, true);
     assert.equal(detail.report.length, 12000);
     assert.equal(detail.sessionId, i === 0 || i === 4 ? ids[i] : null, "only offer a reference to a matching checkpoint");
@@ -193,7 +214,7 @@ test("review recovers refusals from Markdown, ignores simulated header lines in 
   await assert.rejects(setReviewed(stale.id, true), /no longer available/);
 });
 
-function delivery() {
+function delivery(post = run => ({ text: run.outcome })) {
   const posted = [], marked = [], notices = [];
   const chat = { id: "chat", botId: "12345678", agent: { ready: true, postMessage: item => { posted.push(item); return true; } },
     reportedRuns: new Set(), unrecordedRuns: [], ui: { message: (_, message) => notices.push(message) } };
@@ -201,10 +222,20 @@ function delivery() {
   const manager = createBotReports({
     chats: new Map([[chat.id, chat]]), botChat: () => chat, isWorking: () => chat.busy, isQuitting: () => false,
     activeChatId: () => "another-chat", now: () => 1, persistList: () => !chat.cannotSave, emitStatus: () => {},
-    bots: { reports: () => owed, post: run => ({ text: run.outcome }), reported: (_, started) => marked.push(started) },
+    bots: { reports: () => owed, post, reported: (_, started) => marked.push(started) },
   });
   return { ...manager, chat, posted, marked, notices, owed };
 }
+
+test("a shortened report that could not be recorded does not offer a missing file or an incomplete draft", async () => {
+  const { briefParts } = await import("../src/desktop/renderer/briefing.js");
+  const { chat, posted, botRunFinished } = delivery(runReportPost);
+  const report = "## Decide today\n- Review\n## Meeting prep\nNone\n## Waiting on others\n- Quote\n  Draft: " + "x".repeat(2200);
+  botRunFinished(chat.botId, { outcome: "Failed", report, recorded: false });
+  assert.match(posted[0].text, /could not save this run/);
+  assert.doesNotMatch(posted[0].text, /Open Recent reports/);
+  assert.equal(briefParts(posted[0].text), null);
+});
 
 test("unread attention survives either report order, separate deliveries and list-save retries", () => {
   for (const order of [["Blocked", "Finished"], ["Finished", "Blocked"]]) {

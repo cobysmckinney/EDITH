@@ -146,8 +146,8 @@ const handlers = {
     const tasks = tasksOf(bot.id);
     return { ...botSummary(bot, tasks), mission: bot.prompt, workspace: bot.workspace, notebook: readNotebook(bot.id) || "(empty)",
       tasks: tasks.map(({ id, name, schedule, enabled, next_run_at }) => ({ id, name, schedule, enabled, next_run_at })),
-      recent_runs: recentRuns(bot.id, 5).map(({ started, outcome, report, taskName }) => ({ started, outcome,
-        ...(taskName ? { task: taskName } : {}), report: report.slice(0, 600) })) };
+      recent_runs: recentRuns(bot.id, 5, undefined, 600).map(({ started, outcome, report, truncated, taskName }) => ({ started, outcome,
+        ...(taskName ? { task: taskName } : {}), report, ...(truncated && { truncated }) })) };
   }),
   bot_update: guarded((args) => {
     requireBot(args.id);

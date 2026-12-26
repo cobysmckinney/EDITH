@@ -235,20 +235,22 @@ export function createOutputBuffer(headLimit = SHELL_HEAD_CHARS, tailLimit = SHE
     get truncated() { return totalChars > headLimit + tailLimit; },
     text() {
       if (totalChars <= headLimit + tailLimit) return head + tail;
-      const omitted = totalChars - headLimit - tailLimit;
-      return `${head}\n… [${omitted.toLocaleString("en-US")} characters omitted] …\n${tail.slice(-tailLimit)}`;
+      const first = head.replace(/[\ud800-\udbff]$/, "");
+      const last = tail.slice(-tailLimit).replace(/^[\udc00-\udfff]/, "");
+      const omitted = totalChars - first.length - last.length;
+      return `${first}\n… [${omitted.toLocaleString("en-US")} characters omitted] …\n${last}`;
     },
   };
 }
 
-function truncationNote(buffers, fullOutputPath) {
+function truncationNote(buffers, saved) {
   const parts = Object.entries(buffers)
     .filter(([, buffer]) => buffer.truncated)
     .map(([name, buffer]) => `${name} had ${buffer.totalChars.toLocaleString("en-US")} characters`);
-  const next = fullOutputPath
-    ? "The complete stdout and stderr are saved, labeled, in the file at full_output_path; read it in pages with read_file or search it with search_files instead of re-running the command."
-    : "Redirect output to a file and read it in pages for the full text.";
-  return `Output was shortened: ${parts.join(", ")}. Each shortened stream keeps its first ${SHELL_HEAD_CHARS.toLocaleString("en-US")} and last ${SHELL_TAIL_CHARS.toLocaleString("en-US")} characters; the middle is omitted. ${next}`;
+  const next = !saved?.path ? "Redirect output to a file and read it in pages for the full text."
+    : saved.truncated ? "The file at full_output_path also reached its size limit and is incomplete. For future commands, narrow the output or redirect it directly to a file."
+    : "The complete stdout and stderr are saved, labeled, in the file at full_output_path. Read it in pages with read_file or search it with search_files.";
+  return `Output was shortened. ${parts.join(", ")}. Each shortened stream shows up to the first ${SHELL_HEAD_CHARS.toLocaleString("en-US")} and last ${SHELL_TAIL_CHARS.toLocaleString("en-US")} characters. The middle is omitted. ${next}`;
 }
 
 // Collects a command's stdout and stderr: head+tail text for the tool result,
@@ -280,7 +282,7 @@ export function createShellCapture({ kind = "run_shell", spool = createOutputSpo
         result.full_output_path = saved.path;
         if (saved.truncated) result.full_output_truncated = true;
       }
-      result.note = truncationNote(buffers, saved?.path);
+      result.note = truncationNote(buffers, saved);
       return result;
     },
     discard() { fullOutput?.discard(); },
