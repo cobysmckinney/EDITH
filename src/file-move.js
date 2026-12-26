@@ -37,16 +37,30 @@ function restoreCapturedEntry(held, source) {
   return true;
 }
 
-// If the destination disappears in the unlink itself, the open handle
-// still owns the original bytes. Make a private recovery copy, even if
-// another editor has already taken the source name.
+// A hard link follows even an in-place edit through an open handle.
+// A separate copy cannot. Compare the two after removing the private
+// name, while the handle still lets us recover a save made during unlink.
+function moveIntact(fd, file, destination, published) {
+  if (!sameFile(stat(destination), published)) return false;
+  if (sameFile(file, published)) return true;
+  const current = fstatSync(fd, { bigint: true });
+  if (current.size !== published.size) return false;
+  const size = Number(current.size);
+  const copy = withMoveFile(destination, published, false, target => readFileRevision(target, size));
+  if (readFileRevision(fd, size) !== copy) return false;
+  const final = stat(destination);
+  return unchanged(final, published) && final.ctimeNs === published.ctimeNs && unchanged(fstatSync(fd, { bigint: true }), current);
+}
+
+// Copy from offset zero even after reading the file to compare it.
 function recoverBytes(fd, path) {
   const out = openSync(path, "wx", 0o600);
   try {
     const buffer = Buffer.allocUnsafe(64 * 1024);
-    let remaining = fstatSync(fd).size;
+    const size = fstatSync(fd).size;
+    let remaining = size;
     while (remaining > 0) {
-      const n = readSync(fd, buffer, 0, Math.min(remaining, buffer.length), null);
+      const n = readSync(fd, buffer, 0, Math.min(remaining, buffer.length), size - remaining);
       if (!n) throw new Error("Could not read the original file.");
       remaining -= writeAll(out, buffer, n);
     }
@@ -63,11 +77,11 @@ function dropCapturedFile(held, destination, check) {
     const published = stat(destination);
     check(held);
     unlinkSync(held);
-    try { if (sameFile(stat(destination), published)) return; } catch { /* Recover below. */ }
+    try { if (moveIntact(fd, file, destination, published)) return; } catch { /* Recover below. */ }
     const recovered = join(dirname(held), "recovered");
     try { recoverBytes(fd, recovered); }
     catch (error) {
-      throw new Error(`The destination changed and recovery failed. A partial copy may remain at ${recovered}. ${error.message}`);
+      throw new Error(`A file changed and recovery failed. A partial copy may remain at ${recovered}. ${error.message}`);
     }
     return recovered;
   } finally { closeSync(fd); }
@@ -97,7 +111,7 @@ export function retireMoveSource(source, destination, check) {
       const recovered = dropCapturedFile(held, destination, check);
       if (!recovered) return;
       recovery = recovered;
-      throw new Error("The destination changed as the move finished. Orion recovered the original bytes.");
+      throw new Error("A file changed as the move finished. Orion recovered the source file's contents.");
     } catch (error) {
       // Put a captured replacement back only if the name is still free.
       // A second save or a volume without links can prevent recovery.
@@ -146,19 +160,13 @@ function verifyCopy(source, destination, entry) {
   if (!copy?.isFile() || copy.nlink !== 1n || copy.size !== entry.size) throw new Error("The destination changed.");
   const size = Number(entry.size);
   const revision = withMoveFile(source, entry, false, fd => readFileRevision(fd, size));
-  const dated = withMoveFile(destination, copy, true, fd => {
+  return withMoveFile(destination, copy, true, fd => {
     if (readFileRevision(fd, size) !== revision || fstatSync(fd, { bigint: true }).ctimeNs !== copy.ctimeNs) {
       throw new Error("The copy differs from the source.");
     }
     futimesSync(fd, entry.atime, entry.mtime);
     return fstatSync(fd, { bigint: true });
   });
-  // Setting dates changes ctime too. It can mask a concurrent write, so
-  // don't adopt the new timestamps as proof that the bytes are unchanged.
-  if (dated.size !== entry.size || withMoveFile(destination, dated, false, fd => readFileRevision(fd, size)) !== revision) {
-    throw new Error("The destination changed while preserving file dates.");
-  }
-  return dated;
 }
 
 export function moveFileByCopy(source, destination, entry, crossVolume) {

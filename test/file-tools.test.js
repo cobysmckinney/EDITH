@@ -871,7 +871,7 @@ for (const fallback of [false, true]) {
     let result;
     try { result = movePathTool({ source, destination }); } finally { restoreUnlink(); restoreLink?.(); }
     assert.ok(removed);
-    assert.match(result.error, /recovered the original bytes/i);
+    assert.match(result.error, /recovered the source file/i);
     assert.deepEqual(readFileSync(source), bytes);
     assert.deepEqual(readdirSync(root), ["source"]);
   });
@@ -908,6 +908,44 @@ test("a Windows volume without links restores a captured editor save without int
   assert.equal(readFileSync(destination, "utf8"), "original");
   assert.deepEqual(readdirSync(root).filter(name => name.startsWith(".move-")), []);
 });
+
+for (const code of ["EXDEV", "EISDIR"]) {
+  for (const edited of ["source", "destination"]) {
+    test(`a file move after ${code} keeps a same-size edit to the open ${edited} during unlink`, t => {
+      const root = folder("move-open-writer");
+      const source = join(root, "source"), destination = join(root, "destination");
+      const original = Buffer.alloc(130_010, 65), saved = Buffer.alloc(original.length, 66);
+      writeFileSync(source, original);
+      let writer = edited === "source" ? fs.openSync(source, "r+") : null;
+      const link = fs.linkSync, unlink = fs.unlinkSync;
+      const restoreLink = mockFs(t, "linkSync", (from, to) => from === source ? failing(code)() : link(from, to));
+      let changed = false;
+      const restoreUnlink = mockFs(t, "unlinkSync", path => {
+        if (!changed) {
+          writer ??= fs.openSync(destination, "r+");
+          fs.writeFileSync(writer, saved);
+          fs.fsyncSync(writer);
+          fs.closeSync(writer);
+          writer = null;
+          changed = true;
+        }
+        unlink(path);
+      });
+      let result;
+      try { result = movePathTool({ source, destination }); }
+      finally {
+        restoreUnlink();
+        restoreLink();
+        if (writer !== null) fs.closeSync(writer);
+      }
+      assert.ok(changed);
+      assert.match(result.error, /check both locations/i);
+      assert.deepEqual(readFileSync(source), edited === "source" ? saved : original);
+      assert.deepEqual(readFileSync(destination), edited === "destination" ? saved : original);
+      assert.deepEqual(readdirSync(root).sort(), ["destination", "source"]);
+    });
+  }
+}
 
 for (const directory of [false, true]) {
   test(`a cross-volume move leaves a ${directory ? "directory" : "file"} that appeared after the first check alone`, (t) => {
